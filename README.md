@@ -83,3 +83,7 @@ pyftsubset i.ttf --unicodes="U+0020-007E,U+00A0-024F,U+2010-2027,U+2030-205E,U+2
 ```
 
 Static files are used because Compose didn't apply the variable font's axes on this device.
+
+## Author
+
+Built by [Hassan Aziz](https://hassandev.me).

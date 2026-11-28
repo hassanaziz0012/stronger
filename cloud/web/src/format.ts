@@ -1,0 +1,168 @@
+// Display helpers, ported from the app's Format.kt so numbers read the same on both.
+import type { Exercise, SetWithWorkout, Tracking, WorkoutSet } from './api';
+
+export type Unit = 'KG' | 'LB';
+export const LB_PER_KG = 2.2046226218;
+export const unitLabel = (u: Unit) => (u === 'KG' ? 'kg' : 'lbs');
+export const fromKg = (kg: number, u: Unit) => (u === 'KG' ? kg : kg * LB_PER_KG);
+
+export function clean(v: number, decimals = 2): string {
+  const f = 10 ** decimals;
+  const r = Math.round(v * f) / f;
+  return Number.isInteger(r) ? String(r) : String(r);
+}
+
+export const formatWeight = (kg: number | null, u: Unit) => (kg == null ? '' : clean(fromKg(kg, u), 2));
+export const formatOneRm = (kg: number, u: Unit) => clean(fromKg(kg, u), 1);
+
+export function formatCompact(v: number): string {
+  if (v >= 1_000_000) return `${clean(v / 1_000_000, 1)}M`;
+  if (v >= 10_000) return `${clean(v / 1_000, 1)}k`;
+  return Math.round(v).toLocaleString();
+}
+
+export function formatClock(totalSeconds: number): string {
+  const s = Math.max(0, Math.floor(totalSeconds));
+  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = s % 60;
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return h > 0 ? `${h}:${pad(m)}:${pad(sec)}` : `${m}:${pad(sec)}`;
+}
+
+export function formatDurationShort(ms: number): string {
+  const totalMin = Math.floor(ms / 60_000);
+  const h = Math.floor(totalMin / 60), m = totalMin % 60;
+  if (h > 0 && m > 0) return `${h}h ${m}m`;
+  if (h > 0) return `${h}h`;
+  return `${m}m`;
+}
+
+export const formatSeconds = (sec: number) => (sec >= 60 ? formatClock(sec) : `${sec}s`);
+
+export const pauseReps = (s: WorkoutSet): number[] => {
+  try { return JSON.parse(s.pause_reps || '[]'); } catch { return []; }
+};
+
+export function formatReps(s: WorkoutSet): string {
+  const total = s.reps ?? 0;
+  const p = pauseReps(s);
+  if (!p.length) return String(total);
+  return [Math.max(0, total - p.reduce((a, b) => a + b, 0)), ...p].join('+');
+}
+
+export function formatSet(s: WorkoutSet, tracking: Tracking, u: Unit, equipment?: string): string {
+  switch (tracking) {
+    case 'WEIGHT_REPS': {
+      const sign = equipment === 'ASSISTED_BODYWEIGHT' ? '−' : equipment === 'WEIGHTED_BODYWEIGHT' ? '+' : '';
+      return `${sign}${formatWeight(s.weight_kg ?? 0, u)} ${unitLabel(u)} × ${formatReps(s)}`;
+    }
+    case 'REPS': return `${formatReps(s)} reps`;
+    case 'DURATION': return formatSeconds(s.seconds ?? 0);
+    case 'DISTANCE_DURATION': return `${clean(s.distance_km ?? 0)} km · ${formatClock(s.seconds ?? 0)}`;
+  }
+}
+
+/** Epley, single reps are their own max; goes by reps before any rest-pause. */
+export function oneRm(s: WorkoutSet): number {
+  const w = s.weight_kg ?? 0;
+  const reps = Math.max(0, (s.reps ?? 0) - pauseReps(s).reduce((a, b) => a + b, 0));
+  if (reps <= 0 || w <= 0) return 0;
+  return reps === 1 ? w : w * (1 + reps / 30);
+}
+
+export const volume = (s: WorkoutSet) => (s.weight_kg ?? 0) * (s.reps ?? 0);
+
+/** Volume that means something: weight × reps on loaded exercises, not assistance. */
+export const countsVolume = (e?: Exercise) => !!e && e.tracking === 'WEIGHT_REPS' && e.equipment !== 'ASSISTED_BODYWEIGHT';
+
+export const PR_LABELS: [number, string][] = [[2, 'Est. 1RM'], [1, 'Weight'], [4, 'Volume'], [8, 'Reps'], [16, 'Duration'], [32, 'Distance']];
+export const prLabels = (mask: number) => PR_LABELS.filter(([bit]) => mask & bit).map(([, l]) => l);
+
+export const SET_SHORT: Record<string, string> = { NORMAL: '', WARMUP: 'W', DROP: 'D', FAILURE: 'F' };
+
+export const BODY_PARTS: Record<string, string> = {
+  CHEST: 'Chest', BACK: 'Back', SHOULDERS: 'Shoulders', ARMS: 'Arms', LEGS: 'Legs', CORE: 'Core',
+  FULL_BODY: 'Full Body', CARDIO: 'Cardio', OLYMPIC: 'Olympic', OTHER: 'Other',
+};
+
+export const EQUIPMENT: Record<string, string> = {
+  BARBELL: 'Barbell', DUMBBELL: 'Dumbbell', MACHINE: 'Machine', CABLE: 'Cable', KETTLEBELL: 'Kettlebell', BAND: 'Band',
+  WEIGHTED_BODYWEIGHT: 'Weighted bodyweight', ASSISTED_BODYWEIGHT: 'Assisted bodyweight', REPS_ONLY: 'Reps only',
+  DURATION: 'Duration', CARDIO: 'Cardio', OTHER: 'Other',
+};
+
+export const MEASURES: { kind: string; label: string; length?: boolean }[] = [
+  { kind: 'WEIGHT', label: 'Body weight' }, { kind: 'BODY_FAT', label: 'Body fat' },
+  { kind: 'WAIST', label: 'Waist', length: true }, { kind: 'CHEST', label: 'Chest', length: true },
+  { kind: 'SHOULDERS', label: 'Shoulders', length: true }, { kind: 'ARMS', label: 'Arms', length: true },
+  { kind: 'THIGHS', label: 'Thighs', length: true }, { kind: 'CALVES', label: 'Calves', length: true },
+  { kind: 'HIPS', label: 'Hips', length: true }, { kind: 'NECK', label: 'Neck', length: true },
+];
+
+export function measureToDisplay(kind: string, value: number, u: Unit): number {
+  if (kind === 'WEIGHT') return fromKg(value, u);
+  if (kind !== 'BODY_FAT' && u === 'LB') return value / 2.54;
+  return value;
+}
+
+export function measureUnit(kind: string, u: Unit): string {
+  if (kind === 'WEIGHT') return unitLabel(u);
+  if (kind === 'BODY_FAT') return '%';
+  return u === 'LB' ? 'in' : 'cm';
+}
+
+export function formatMeasure(kind: string, value: number, u: Unit): string {
+  const n = clean(measureToDisplay(kind, value, u), 1);
+  return kind === 'BODY_FAT' ? `${n}%` : `${n} ${measureUnit(kind, u)}`;
+}
+
+// ---- Dates ----
+
+const dayMs = 86_400_000;
+export const startOfDay = (t: number) => { const d = new Date(t); d.setHours(0, 0, 0, 0); return d.getTime(); };
+export const fmt = (t: number, o: Intl.DateTimeFormatOptions) => new Date(t).toLocaleString(undefined, o);
+export const formatDate = (t: number) => fmt(t, { weekday: 'short', month: 'short', day: 'numeric', year: new Date(t).getFullYear() === new Date().getFullYear() ? undefined : 'numeric' });
+export const formatTime = (t: number) => fmt(t, { hour: 'numeric', minute: '2-digit' });
+export const formatMonth = (t: number) => fmt(t, { month: 'long', year: 'numeric' });
+
+export function relativeDay(t: number, now = Date.now()): string {
+  const days = Math.round((startOfDay(now) - startOfDay(t)) / dayMs);
+  if (days <= 0) return 'Today';
+  if (days === 1) return 'Yesterday';
+  if (days < 7) return `${days} days ago`;
+  if (days < 14) return 'Last week';
+  if (days < 60) return `${Math.floor(days / 7)} weeks ago`;
+  if (days < 365) return `${Math.floor(days / 30)} months ago`;
+  return fmt(t, { month: 'short', day: 'numeric', year: 'numeric' });
+}
+
+/** Monday-start weeks, like the app's default. */
+export function startOfWeek(t: number): number {
+  const d = new Date(startOfDay(t));
+  const dow = (d.getDay() + 6) % 7;
+  d.setDate(d.getDate() - dow);
+  return d.getTime();
+}
+
+export const plural = (n: number, word: string, many = word + 's') => `${n.toLocaleString()} ${n === 1 ? word : many}`;
+
+/** Sets grouped by exercise in workout order. */
+export function groupByExercise<T extends WorkoutSet>(sets: T[]): { exerciseId: number; index: number; sets: T[] }[] {
+  const out: { exerciseId: number; index: number; sets: T[] }[] = [];
+  for (const s of sets) {
+    const last = out[out.length - 1];
+    if (last && last.index === s.exercise_index && last.exerciseId === s.exercise_id) last.sets.push(s);
+    else out.push({ exerciseId: s.exercise_id, index: s.exercise_index, sets: [s] });
+  }
+  return out;
+}
+
+/** History sets grouped by workout, newest first (they arrive that way). */
+export function groupByWorkout(sets: SetWithWorkout[]): { workoutId: number; startedAt: number; name: string; sets: SetWithWorkout[] }[] {
+  const out: { workoutId: number; startedAt: number; name: string; sets: SetWithWorkout[] }[] = [];
+  for (const s of sets) {
+    const last = out[out.length - 1];
+    if (last && last.workoutId === s.workout_id) last.sets.push(s);
+    else out.push({ workoutId: s.workout_id, startedAt: s.started_at, name: s.workout_name, sets: [s] });
+  }
+  return out;
+}

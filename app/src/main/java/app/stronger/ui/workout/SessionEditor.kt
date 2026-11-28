@@ -232,6 +232,7 @@ fun SessionEditorScreen(
     var effortKey by remember { mutableStateOf<Long?>(null) }
     val bests by (if (live) c.active.bests else remember { MutableStateFlow(emptyMap<Long, Bests>()) }).collectAsStateWithLifecycle()
     val pace by (if (live) c.active.pace else remember { MutableStateFlow<Long?>(null) }).collectAsStateWithLifecycle()
+    val finishing by (if (live) c.active.finishing else remember { MutableStateFlow(false) }).collectAsStateWithLifecycle()
     val now = rememberNow()
     val scope = rememberCoroutineScope()
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
@@ -271,6 +272,7 @@ fun SessionEditorScreen(
                                 if (suspects.isEmpty()) confirmFinish = true
                             }
                         },
+                        enabled = !finishing,
                         modifier = Modifier.padding(end = 8.dp),
                         shapes = ButtonDefaults.shapes(),
                     ) { Text(if (live) "Finish" else "Save") }

@@ -81,9 +81,42 @@ fun List<SessionExercise>.freshCopy() = map { ex ->
 
 val Session.doneSetCount get() = exercises.sumOf { ex -> ex.sets.count { it.done } }
 
-fun Session.volumeKg() = exercises.sumOf { ex ->
+// ---- Volume ----
+
+/**
+ * The one rule for "volume lifted": weight × reps of working (not warm-up) sets on loaded lifts.
+ * Assistance isn't lifted, and bodyweight, timed and cardio exercises have no weight to count;
+ * weighted bodyweight counts the added weight. Mirrored in the Worker (`/api/overview` in
+ * cloud/worker/index.ts) and the web app (`countsVolume` in cloud/web/src/format.ts): change them
+ * together.
+ */
+fun countsVolume(tracking: TrackingType?, assisted: Boolean) = tracking == TrackingType.WEIGHT_REPS && !assisted
+
+fun countsVolume(e: ExerciseEntity?) = e != null && countsVolume(e.tracking, e.isAssisted)
+
+/** Volume lifted by [sets] under [countsVolume], given whether each exercise id [counts]. */
+fun volumeLiftedKg(sets: Iterable<SetEntity>, counts: (exerciseId: Long) -> Boolean): Double =
+    sets.sumOf { if (it.type != SetType.WARMUP && counts(it.exerciseId)) it.volumeKg else 0.0 }
+
+fun Session.volumeKg(exercise: (Long) -> ExerciseEntity?) = exercises.filter { countsVolume(exercise(it.exerciseId)) }.sumOf { ex ->
     ex.sets.filter { it.done && it.type != SetType.WARMUP }.sumOf { (it.weightKg ?: 0.0) * (it.reps ?: 0) }
 }
+
+// ---- Assisted ----
+
+/** On an assisted machine the weight is help: less of it is the stronger lift. */
+val ExerciseEntity.isAssisted get() = equipment == Equipment.ASSISTED_BODYWEIGHT
+
+/**
+ * The load your muscles moved in a set: the weight, or for assisted lifts your body weight less
+ * the assistance. Null for an assisted set when there's no body weight to go on.
+ */
+fun movedKg(weightKg: Double?, assisted: Boolean, bodyKg: Double?): Double? =
+    if (!assisted) weightKg ?: 0.0 else bodyKg?.let { (it - (weightKg ?: 0.0)).coerceAtLeast(0.0) }
+
+/** Est. 1RM of [movedKg]; 0 for an assisted set without a body weight. */
+fun SetEntity.strengthKg(assisted: Boolean, bodyKg: Double?): Double =
+    movedKg(weightKg, assisted, bodyKg)?.let { estimatedOneRepMax(it, straightReps) } ?: 0.0
 
 /**
  * The matching set from last time: warm-ups pair with warm-ups and working sets with working
@@ -298,6 +331,8 @@ fun effortOneRepMax(weightKg: Double, reps: Int, rir: Int?): Double = estimatedO
 
 data class Bests(
     val weight: Double = 0.0,
+    /** Least assistance on a set with reps, for assisted lifts; null when none was weighed. */
+    val assist: Double? = null,
     val oneRm: Double = 0.0,
     val volume: Double = 0.0,
     val reps: Int = 0,
@@ -307,10 +342,15 @@ data class Bests(
 
 private fun counts(type: SetType) = type != SetType.WARMUP
 
+/** The least assistance among sets with reps and a weight typed in. */
+private fun <T> List<T>.leastAssist(reps: (T) -> Int?, kg: (T) -> Double?): Double? =
+    filter { (reps(it) ?: 0) > 0 }.mapNotNull(kg).minOrNull()
+
 fun bestsOf(sets: List<SetEntity>): Bests {
     val working = sets.filter { counts(it.type) }
     return Bests(
         weight = working.filter { (it.reps ?: 0) > 0 }.maxOfOrNull { it.weightKg ?: 0.0 } ?: 0.0,
+        assist = working.leastAssist({ it.reps }, { it.weightKg }),
         oneRm = working.maxOfOrNull { it.oneRm } ?: 0.0,
         volume = working.maxOfOrNull { it.volumeKg } ?: 0.0,
         reps = working.maxOfOrNull { it.straightReps } ?: 0,
@@ -323,8 +363,11 @@ fun bestsOf(sets: List<SetEntity>): Bests {
  * Marks the single best done set per record type when it beats [previous]. Rep and 1RM records go
  * by reps before any rest-pause; volume counts them all. With no history at
  * all there is nothing to beat, so a first-ever session sets no records.
+ *
+ * [assisted] lifts have two records instead of weight, 1RM and volume: least assistance (on a set
+ * with reps) and most reps.
  */
-fun computePrMasks(sets: List<SessionSet>, tracking: TrackingType, previous: Bests?, hasHistory: Boolean): List<SessionSet> {
+fun computePrMasks(sets: List<SessionSet>, tracking: TrackingType, previous: Bests?, hasHistory: Boolean, assisted: Boolean = false): List<SessionSet> {
     val masks = mutableMapOf<Long, Int>()
     if (hasHistory && previous != null) {
         val candidates = sets.filter { it.done && counts(it.type) }
@@ -332,15 +375,22 @@ fun computePrMasks(sets: List<SessionSet>, tracking: TrackingType, previous: Bes
             val best = candidates.maxByOrNull(value) ?: return
             if (value(best) > prev + 1e-9) masks[best.key] = (masks[best.key] ?: 0) or bit
         }
-        when (tracking) {
-            TrackingType.WEIGHT_REPS -> {
+        when {
+            tracking == TrackingType.WEIGHT_REPS && assisted -> {
+                val least = candidates.filter { (it.reps ?: 0) > 0 && it.weightKg != null }.minByOrNull { it.weightKg!! }
+                if (least != null && (previous.assist == null || least.weightKg!! < previous.assist - 1e-9)) {
+                    masks[least.key] = (masks[least.key] ?: 0) or Pr.ASSIST
+                }
+                mark(Pr.REPS, { (it.straightReps ?: 0).toDouble() }, previous.reps.toDouble())
+            }
+            tracking == TrackingType.WEIGHT_REPS -> {
                 mark(Pr.WEIGHT, { if ((it.reps ?: 0) > 0) it.weightKg ?: 0.0 else 0.0 }, previous.weight)
                 mark(Pr.ONE_RM, { estimatedOneRepMax(it.weightKg ?: 0.0, it.straightReps ?: 0) }, previous.oneRm)
                 mark(Pr.VOLUME, { (it.weightKg ?: 0.0) * (it.reps ?: 0) }, previous.volume)
             }
-            TrackingType.REPS -> mark(Pr.REPS, { (it.straightReps ?: 0).toDouble() }, previous.reps.toDouble())
-            TrackingType.DURATION -> mark(Pr.DURATION, { (it.seconds ?: 0).toDouble() }, previous.seconds.toDouble())
-            TrackingType.DISTANCE_DURATION -> mark(Pr.DISTANCE, { it.distanceKm ?: 0.0 }, previous.distance)
+            tracking == TrackingType.REPS -> mark(Pr.REPS, { (it.straightReps ?: 0).toDouble() }, previous.reps.toDouble())
+            tracking == TrackingType.DURATION -> mark(Pr.DURATION, { (it.seconds ?: 0).toDouble() }, previous.seconds.toDouble())
+            tracking == TrackingType.DISTANCE_DURATION -> mark(Pr.DISTANCE, { it.distanceKm ?: 0.0 }, previous.distance)
         }
     }
     return sets.map { it.copy(prMask = masks[it.key] ?: 0) }
@@ -351,7 +401,7 @@ fun computePrMasks(sets: List<SessionSet>, tracking: TrackingType, previous: Bes
  * or deleting an old workout moves the trophies on later ones too. Returns only the sets whose
  * trophies changed.
  */
-fun recomputePrMasks(rows: List<SetWithWorkout>, tracking: TrackingType): List<SetEntity> {
+fun recomputePrMasks(rows: List<SetWithWorkout>, tracking: TrackingType, assisted: Boolean = false): List<SetEntity> {
     val history = mutableListOf<SetEntity>()
     val changed = mutableListOf<SetEntity>()
     rows.groupBy { it.set.workoutId }.values
@@ -366,7 +416,7 @@ fun recomputePrMasks(rows: List<SetWithWorkout>, tracking: TrackingType): List<S
                         done = true, pauseReps = it.pauseReps,
                     )
                 }
-                computePrMasks(session, tracking, bests, bests != null).zip(sets).forEach { (marked, s) ->
+                computePrMasks(session, tracking, bests, bests != null, assisted).zip(sets).forEach { (marked, s) ->
                     if (marked.prMask != s.prMask) changed += s.copy(prMask = marked.prMask)
                 }
             }
@@ -380,6 +430,7 @@ private fun Bests.with(sets: List<SessionSet>): Bests {
     val working = sets.filter { it.done && counts(it.type) }
     return Bests(
         weight = maxOf(weight, working.filter { (it.reps ?: 0) > 0 }.maxOfOrNull { it.weightKg ?: 0.0 } ?: 0.0),
+        assist = listOfNotNull(assist, working.leastAssist({ it.reps }, { it.weightKg })).minOrNull(),
         oneRm = maxOf(oneRm, working.maxOfOrNull { estimatedOneRepMax(it.weightKg ?: 0.0, it.straightReps ?: 0) } ?: 0.0),
         volume = maxOf(volume, working.maxOfOrNull { (it.weightKg ?: 0.0) * (it.reps ?: 0) } ?: 0.0),
         reps = maxOf(reps, working.maxOfOrNull { it.straightReps ?: 0 } ?: 0),
@@ -394,16 +445,18 @@ enum class RecordChance { NOW, ONE_MORE_REP }
  * target or last time's), or with one more rep. Measured against [bests] from before the workout
  * plus the sets already ticked today. Null when it wouldn't, or there's no history to beat.
  */
-fun recordChance(ex: SessionExercise, index: Int, hint: SessionSet?, tracking: TrackingType, bests: Bests?): RecordChance? {
+fun recordChance(ex: SessionExercise, index: Int, hint: SessionSet?, tracking: TrackingType, bests: Bests?, assisted: Boolean = false): RecordChance? {
     val set = ex.sets[index]
     if (set.done || !counts(set.type) || bests == null) return null
     val b = bests.with(ex.sets)
     val reps = set.straightReps ?: hint?.reps ?: return null
     if (reps <= 0) return null
-    val w = set.weightKg ?: hint?.weightKg ?: 0.0
-    fun beats(r: Int) = when (tracking) {
-        TrackingType.WEIGHT_REPS -> w > 0 && (w > b.weight + 1e-9 || estimatedOneRepMax(w, r) > b.oneRm + 1e-9 || w * r > b.volume + 1e-9)
-        TrackingType.REPS -> r > b.reps
+    val typed = set.weightKg ?: hint?.weightKg
+    val w = typed ?: 0.0
+    fun beats(r: Int) = when {
+        tracking == TrackingType.WEIGHT_REPS && assisted -> (typed != null && (b.assist == null || typed < b.assist - 1e-9)) || r > b.reps
+        tracking == TrackingType.WEIGHT_REPS -> w > 0 && (w > b.weight + 1e-9 || estimatedOneRepMax(w, r) > b.oneRm + 1e-9 || w * r > b.volume + 1e-9)
+        tracking == TrackingType.REPS -> r > b.reps
         else -> false
     }
     return when {

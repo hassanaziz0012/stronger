@@ -27,12 +27,15 @@ data class ProgressStatus(val trend: Trend, val sessionsSinceBest: Int, val best
 /**
  * How well a session went: best est. 1RM, or most reps or seconds when there's no weight. Reps in
  * reserve count as reps, so the same weight feeling harder shows up as a drop before it shows in
- * the numbers.
+ * the numbers. [assisted] lifts go by the load moved (see [movedKg]), so they need [bodyKg]; without
+ * it they score 0 and aren't judged.
  */
-fun sessionScore(sets: List<SetEntity>, tracking: TrackingType): Double {
+fun sessionScore(sets: List<SetEntity>, tracking: TrackingType, assisted: Boolean = false, bodyKg: Double? = null): Double {
     val working = sets.filter { it.type != SetType.WARMUP }
     return when (tracking) {
-        TrackingType.WEIGHT_REPS -> working.maxOfOrNull { effortOneRepMax(it.weightKg ?: 0.0, it.straightReps, it.rir) } ?: 0.0
+        TrackingType.WEIGHT_REPS -> working.maxOfOrNull { s ->
+            movedKg(s.weightKg, assisted, bodyKg)?.let { effortOneRepMax(it, s.straightReps, s.rir) } ?: 0.0
+        } ?: 0.0
         TrackingType.REPS -> working.maxOfOrNull { (it.straightReps + (it.rir ?: 0)).toDouble() } ?: 0.0
         TrackingType.DURATION -> working.maxOfOrNull { (it.seconds ?: 0).toDouble() } ?: 0.0
         TrackingType.DISTANCE_DURATION -> 0.0
@@ -66,16 +69,22 @@ fun progressStatus(
     return ProgressStatus(trend, since, best, recent[bestIndex].first)
 }
 
-/** Status for every exercise that has enough recent history to judge. */
+/**
+ * Status for every exercise that has enough recent history to judge. [assisted] exercise ids are
+ * scored against [bodyKg] (see [sessionScore]).
+ */
 fun progressByExercise(
     sets: List<SetEntity>,
     startedAt: Map<Long, Long>,
     tracking: Map<Long, TrackingType>,
     now: Long = System.currentTimeMillis(),
+    assisted: Set<Long> = emptySet(),
+    bodyKg: Double? = null,
 ): Map<Long, ProgressStatus> =
     sets.groupBy { it.exerciseId }.mapNotNull { (exId, exSets) ->
         val t = tracking[exId] ?: return@mapNotNull null
-        val sessions = exSets.groupBy { it.workoutId }.mapNotNull { (wid, s) -> startedAt[wid]?.let { it to sessionScore(s, t) } }
+        val a = exId in assisted
+        val sessions = exSets.groupBy { it.workoutId }.mapNotNull { (wid, s) -> startedAt[wid]?.let { it to sessionScore(s, t, a, bodyKg) } }
         progressStatus(sessions, now)?.let { exId to it }
     }.toMap()
 
@@ -210,13 +219,16 @@ data class MonthRecap(
     val durationMillis: Long,
     val volumeKg: Double,
     val records: Int,
-    /** Exercise id to est. 1RM gain in kg over its best in the 3 months before, biggest first. */
+    /**
+     * Exercise id to est. 1RM gain in kg over its best in the 3 months before, biggest first.
+     * Assisted lifts go by the load moved at your latest body weight (see [movedKg]).
+     */
     val gains: List<Pair<Long, Double>>,
     /** Change in smoothed body weight over the month, in kg. */
     val bodyWeightChange: Double?,
 )
 
-/** A summary of [month], or null if you didn't train in it. */
+/** A summary of [month], or null if you didn't train in it. [assisted] holds assisted exercise ids. */
 fun monthRecap(
     month: YearMonth,
     workouts: List<WorkoutEntity>,
@@ -224,6 +236,7 @@ fun monthRecap(
     tracking: Map<Long, TrackingType>,
     bodyWeights: List<Pair<Long, Double>>,
     zone: ZoneId,
+    assisted: Set<Long> = emptySet(),
 ): MonthRecap? {
     fun startOf(m: YearMonth) = m.atDay(1).atStartOfDay(zone).toInstant().toEpochMilli()
     val from = startOf(month)
@@ -235,13 +248,15 @@ fun monthRecap(
     val startedAt = workouts.associate { it.id to it.startedAt }
     val monthIds = inMonth.map { it.id }.toSet()
     val monthSets = sets.filter { it.workoutId in monthIds }
+    val bodyKg = bodyWeights.maxByOrNull { it.first }?.second
     val gains = monthSets.filter { tracking[it.exerciseId] == TrackingType.WEIGHT_REPS && it.type != SetType.WARMUP }
         .groupBy { it.exerciseId }
         .mapNotNull { (exId, exSets) ->
+            val a = exId in assisted
             val before = sets.filter {
                 it.exerciseId == exId && it.type != SetType.WARMUP && (startedAt[it.workoutId] ?: 0) in baseFrom until from
-            }.maxOfOrNull { it.oneRm } ?: return@mapNotNull null
-            val gain = exSets.maxOf { it.oneRm } - before
+            }.maxOfOrNull { it.strengthKg(a, bodyKg) } ?: return@mapNotNull null
+            val gain = exSets.maxOf { it.strengthKg(a, bodyKg) } - before
             if (before > 0 && gain > 0.05) exId to gain else null
         }
         .sortedByDescending { it.second }
@@ -253,9 +268,13 @@ fun monthRecap(
         workouts = inMonth.size,
         previousWorkouts = workouts.count { it.startedAt in prevFrom until from },
         durationMillis = inMonth.sumOf { it.durationMillis },
-        volumeKg = monthSets.filter { it.type != SetType.WARMUP }.sumOf { it.volumeKg },
+        volumeKg = volumeLiftedKg(monthSets) { countsVolume(tracking[it], it in assisted) },
         records = monthSets.count { it.prMask != 0 },
         gains = gains,
         bodyWeightChange = if (weightStart != null && weightEnd != null && trend.any { it.first in from until to }) weightEnd - weightStart else null,
     )
 }
+
+/** Your most recently logged body weight in kg, for scoring assisted lifts (see [movedKg]). */
+fun latestBodyWeightKg(measurements: List<MeasurementEntity>): Double? =
+    measurements.filter { it.kind == MeasureKind.WEIGHT }.maxByOrNull { it.takenAt }?.value

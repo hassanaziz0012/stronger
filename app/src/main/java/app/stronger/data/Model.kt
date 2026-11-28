@@ -68,10 +68,13 @@ object Pr {
     const val REPS = 8
     const val DURATION = 16
     const val DISTANCE = 32
+    /** Least assistance, on assisted exercises (see [isAssisted]). */
+    const val ASSIST = 64
 
     fun labels(mask: Int): List<String> = buildList {
         if (mask and ONE_RM != 0) add("Est. 1RM")
         if (mask and WEIGHT != 0) add("Weight")
+        if (mask and ASSIST != 0) add("Least assistance")
         if (mask and VOLUME != 0) add("Volume")
         if (mask and REPS != 0) add("Reps")
         if (mask and DURATION != 0) add("Duration")

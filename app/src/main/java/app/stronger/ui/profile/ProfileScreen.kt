@@ -76,6 +76,8 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.stronger.container
 import app.stronger.data.AppSettings
+import app.stronger.data.countsVolume
+import app.stronger.data.volumeLiftedKg
 import app.stronger.data.BackupManager
 import app.stronger.data.Pr
 import app.stronger.data.StrongCsvImporter
@@ -159,7 +161,7 @@ fun ProfileScreen(nav: Nav) {
                         StatRow(
                             workouts.size.toString() to "Workouts",
                             "${workouts.sumOf { it.durationMillis } / 3_600_000}h" to "Time",
-                            "${formatCompact(unit.fromKg(sets.sumOf { it.volumeKg }))} ${unit.label}" to "Lifted",
+                            "${formatCompact(unit.fromKg(volumeLiftedKg(sets) { countsVolume(exercises[it]) }))} ${unit.label}" to "Lifted",
                             "${weekStreak(workouts)}w" to "Streak",
                         )
                     }

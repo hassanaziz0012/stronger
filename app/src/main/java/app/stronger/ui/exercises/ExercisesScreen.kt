@@ -83,6 +83,10 @@ import app.stronger.data.Trend
 import app.stronger.data.progressStatus
 import app.stronger.data.repTarget
 import app.stronger.data.sessionScore
+import app.stronger.data.isAssisted
+import app.stronger.data.latestBodyWeightKg
+import app.stronger.data.strengthKg
+import app.stronger.data.volumeLiftedKg
 import app.stronger.data.targetFor
 import app.stronger.ui.plural
 import app.stronger.ui.workout.TargetsSheet
@@ -230,32 +234,47 @@ fun ExercisesScreen(nav: Nav) {
 
 private data class ExerciseSession(val workoutId: Long, val startedAt: Long, val name: String, val sets: List<app.stronger.data.SetEntity>)
 
-private enum class Metric(val label: String) { ONE_RM("Est. 1RM"), WEIGHT("Max weight"), VOLUME("Volume"), REPS("Max reps"), STRAIGHT("Unbroken reps"), TIME("Longest"), DISTANCE("Distance") }
+private enum class Metric(val label: String) {
+    ONE_RM("Est. 1RM"), WEIGHT("Max weight"), ASSIST("Least assist"), VOLUME("Volume"), REPS("Max reps"),
+    TOTAL_REPS("Total reps"), STRAIGHT("Unbroken reps"), TIME("Longest"), DISTANCE("Distance");
 
-/** Unbroken reps shows once the exercise has been rest-paused, to track working toward no pauses. */
-private fun metricsFor(t: TrackingType, restPaused: Boolean) = when (t) {
+    /** Charted in kg, so shown in the display unit. */
+    val isKg get() = this == ONE_RM || this == WEIGHT || this == ASSIST || this == VOLUME
+}
+
+/**
+ * Unbroken reps shows once the exercise has been rest-paused, to track working toward no pauses.
+ * Assisted lifts chart least assistance and reps (less help is progress), plus est. 1RM of the load
+ * moved once there's a body weight (see [movedKg]); assistance isn't volume.
+ */
+private fun metricsFor(e: ExerciseEntity, restPaused: Boolean, bodyKg: Double?) = when (e.tracking) {
+    TrackingType.WEIGHT_REPS if e.isAssisted -> listOfNotNull(Metric.ONE_RM.takeIf { bodyKg != null }, Metric.ASSIST, Metric.REPS)
     TrackingType.WEIGHT_REPS -> listOf(Metric.ONE_RM, Metric.WEIGHT, Metric.VOLUME) + if (restPaused) listOf(Metric.STRAIGHT) else emptyList()
-    TrackingType.REPS -> listOf(Metric.REPS, Metric.VOLUME)
+    TrackingType.REPS -> listOf(Metric.REPS, Metric.TOTAL_REPS)
     TrackingType.DURATION -> listOf(Metric.TIME)
     TrackingType.DISTANCE_DURATION -> listOf(Metric.DISTANCE, Metric.TIME)
 }
 
-private fun ExerciseSession.value(m: Metric): Double {
+/** A session's value for [m]; null when it has nothing to show (no weighed assisted set). */
+private fun ExerciseSession.value(m: Metric, assisted: Boolean = false, bodyKg: Double? = null): Double? {
     val working = sets.filter { it.type != SetType.WARMUP }.ifEmpty { sets }
     return when (m) {
-        Metric.ONE_RM -> working.maxOf { it.oneRm }
+        Metric.ONE_RM -> working.maxOf { it.strengthKg(assisted, bodyKg) }
         Metric.WEIGHT -> working.maxOf { it.weightKg ?: 0.0 }
-        Metric.VOLUME -> working.sumOf { if (it.weightKg != null) it.volumeKg else (it.reps ?: 0).toDouble() }
+        Metric.ASSIST -> working.filter { (it.reps ?: 0) > 0 }.mapNotNull { it.weightKg }.minOrNull()
+        Metric.VOLUME -> volumeLiftedKg(working) { true }
+        Metric.TOTAL_REPS -> working.sumOf { it.reps ?: 0 }.toDouble()
         Metric.REPS, Metric.STRAIGHT -> working.maxOf { it.straightReps.toDouble() }
         Metric.TIME -> working.maxOf { (it.seconds ?: 0).toDouble() }
         Metric.DISTANCE -> working.sumOf { it.distanceKm ?: 0.0 }
     }
 }
 
-private fun Metric.format(v: Double, unit: WeightUnit, tracking: TrackingType): String = when (this) {
+private fun Metric.format(v: Double, unit: WeightUnit): String = when (this) {
     Metric.ONE_RM -> "${formatOneRm(v, unit)} ${unit.label}"
-    Metric.WEIGHT -> "${formatWeight(v, unit)} ${unit.label}"
-    Metric.VOLUME -> if (tracking == TrackingType.REPS) "${v.toInt()} reps" else "${app.stronger.ui.formatCompact(unit.fromKg(v))} ${unit.label}"
+    Metric.WEIGHT, Metric.ASSIST -> "${formatWeight(v, unit)} ${unit.label}"
+    Metric.VOLUME -> "${app.stronger.ui.formatCompact(unit.fromKg(v))} ${unit.label}"
+    Metric.TOTAL_REPS -> "${v.toInt()} reps"
     Metric.REPS, Metric.STRAIGHT -> "${v.toInt()} reps"
     Metric.TIME -> formatSeconds(v.toInt())
     Metric.DISTANCE -> "${v.clean()} km"
@@ -267,6 +286,8 @@ fun ExerciseDetailScreen(id: Long, nav: Nav) {
     val exercise by c.repo.exercise(id).collectAsStateWithLifecycle(null)
     val rows by c.repo.exerciseSets(id).collectAsStateWithLifecycle(emptyList<SetWithWorkout>())
     val settings by c.settings.settings.collectAsStateWithLifecycle(AppSettings())
+    val measurements by c.repo.measurements.collectAsStateWithLifecycle(emptyList())
+    val bodyKg = remember(measurements) { latestBodyWeightKg(measurements) }
     var tab by rememberSaveable { mutableIntStateOf(0) }
     var editing by remember { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
@@ -305,7 +326,7 @@ fun ExerciseDetailScreen(id: Long, nav: Nav) {
                 }
             }
             when (tab) {
-                0 -> SummaryTab(e, sessions, settings, onSaveExercise = { scope.launch { c.repo.updateExercise(it) } })
+                0 -> SummaryTab(e, sessions, settings, bodyKg, onSaveExercise = { scope.launch { c.repo.updateExercise(it) } })
                 1 -> HistoryTab(e, sessions, settings, nav)
                 else -> RecordsTab(e, sessions, settings)
             }
@@ -335,11 +356,11 @@ fun ExerciseDetailScreen(id: Long, nav: Nav) {
 }
 
 @Composable
-private fun SummaryTab(e: ExerciseEntity, sessions: List<ExerciseSession>, settings: AppSettings, onSaveExercise: (ExerciseEntity) -> Unit) {
-    val metrics = metricsFor(e.tracking, sessions.any { s -> s.sets.any { it.pauseReps.isNotEmpty() } })
+private fun SummaryTab(e: ExerciseEntity, sessions: List<ExerciseSession>, settings: AppSettings, bodyKg: Double?, onSaveExercise: (ExerciseEntity) -> Unit) {
+    val metrics = metricsFor(e, sessions.any { s -> s.sets.any { it.pauseReps.isNotEmpty() } }, bodyKg)
     var targets by remember { mutableStateOf(false) }
     if (targets) TargetsSheet(e, settings.unit, onSave = { targets = false; onSaveExercise(it) }, onDismiss = { targets = false })
-    var metric by remember(e.tracking) { mutableStateOf(metrics.first()) }
+    var metric by remember(e.tracking, e.equipment, metrics.size) { mutableStateOf(metrics.first()) }
     LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -357,7 +378,7 @@ private fun SummaryTab(e: ExerciseEntity, sessions: List<ExerciseSession>, setti
         if (e.notes.isNotBlank()) item {
             Text(e.notes, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        if (e.tracking != TrackingType.DISTANCE_DURATION) item { ProgressCard(e, sessions, settings) { targets = true } }
+        if (e.tracking != TrackingType.DISTANCE_DURATION) item { ProgressCard(e, sessions, settings, bodyKg) { targets = true } }
         if (sessions.isEmpty()) {
             item { EmptyState(Icons.Outlined.FitnessCenter, "Not done yet", "Log this exercise in a workout and your progress shows up here.") }
             return@LazyColumn
@@ -383,8 +404,8 @@ private fun SummaryTab(e: ExerciseEntity, sessions: List<ExerciseSession>, setti
                         VSpace(12.dp)
                     }
                     val asc = sessions.sortedBy { it.startedAt }.takeLast(40)
-                    val pts = asc.map { s -> ChartPoint(s.startedAt, s.value(metric), metric.format(s.value(metric), settings.unit, e.tracking)) }
-                    val toDisplay: (Double) -> Double = { if (metric in listOf(Metric.ONE_RM, Metric.WEIGHT, Metric.VOLUME) && e.tracking == TrackingType.WEIGHT_REPS) settings.unit.fromKg(it) else it }
+                    val pts = asc.mapNotNull { s -> s.value(metric, e.isAssisted, bodyKg)?.let { v -> ChartPoint(s.startedAt, v, metric.format(v, settings.unit)) } }
+                    val toDisplay: (Double) -> Double = { if (metric.isKg) settings.unit.fromKg(it) else it }
                     Text(metric.label, style = MaterialTheme.typography.titleMediumEmphasized)
                     Text("Last ${asc.size} workouts", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     VSpace(8.dp)
@@ -410,9 +431,9 @@ private fun SummaryTab(e: ExerciseEntity, sessions: List<ExerciseSession>, setti
 
 /** Plateau status, rep targets and what to aim for next time. */
 @Composable
-private fun ProgressCard(e: ExerciseEntity, sessions: List<ExerciseSession>, settings: AppSettings, onEditTargets: () -> Unit) {
+private fun ProgressCard(e: ExerciseEntity, sessions: List<ExerciseSession>, settings: AppSettings, bodyKg: Double?, onEditTargets: () -> Unit) {
     val unit = settings.unit
-    val status = remember(sessions) { progressStatus(sessions.map { it.startedAt to sessionScore(it.sets, e.tracking) }) }
+    val status = remember(sessions, e, bodyKg) { progressStatus(sessions.map { it.startedAt to sessionScore(it.sets, e.tracking, e.isAssisted, bodyKg) }) }
     val target = e.repTarget(unit)
     val next = remember(sessions, e, unit) {
         val last = sessions.firstOrNull() ?: return@remember null
@@ -425,6 +446,11 @@ private fun ProgressCard(e: ExerciseEntity, sessions: List<ExerciseSession>, set
             Text("Progress", style = MaterialTheme.typography.titleMediumEmphasized)
             VSpace(8.dp)
             val (headline, detail, color) = when (status?.trend) {
+                null if e.isAssisted && bodyKg == null -> Triple(
+                    "Needs your body weight",
+                    "Log your body weight on the Profile tab, and progress on assisted lifts shows up here.",
+                    MaterialTheme.colorScheme.onSurfaceVariant,
+                )
                 null -> Triple(
                     "Not enough recent data",
                     "After four sessions within ten weeks, you'll see here whether this lift is still moving.",
@@ -467,6 +493,7 @@ private fun ProgressCard(e: ExerciseEntity, sessions: List<ExerciseSession>, set
                     when {
                         e.tracking == TrackingType.DURATION -> "You hit every goal last session. Aim longer next time, or move to a harder variation."
                         e.tracking == TrackingType.REPS -> "You hit every goal last session. Add reps or load next time, or move to a harder variation."
+                        e.isAssisted -> "You hit every goal last session. Use less assistance next time."
                         else -> "You hit every goal last session. Go heavier next time."
                     },
                     style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -534,7 +561,7 @@ private fun HistoryTab(e: ExerciseEntity, sessions: List<ExerciseSession>, setti
                         Row(Modifier.padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
                             Text(label, Modifier.padding(end = 12.dp).size(width = 20.dp, height = 20.dp), style = MaterialTheme.typography.labelLargeEmphasized, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             Text(formatSet(set, e.tracking, settings.unit) + (set.rir?.let { " · ${rirLabel(it)}" } ?: ""), style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
-                            if (e.tracking == TrackingType.WEIGHT_REPS && set.oneRm > 0) {
+                            if (e.tracking == TrackingType.WEIGHT_REPS && !e.isAssisted && set.oneRm > 0) {
                                 Text("${formatOneRm(set.oneRm, settings.unit)} 1RM", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                             if (set.prMask != 0) {
@@ -560,15 +587,20 @@ private fun RecordsTab(e: ExerciseEntity, sessions: List<ExerciseSession>, setti
     data class Rec(val title: String, val value: String, val date: Long)
     val records = buildList {
         when (e.tracking) {
+            TrackingType.WEIGHT_REPS if e.isAssisted -> {
+                all.filter { (it.second.reps ?: 0) > 0 && it.second.weightKg != null }.minByOrNull { it.second.weightKg!! }
+                    ?.let { (s, set) -> add(Rec("Least assistance", "${formatWeight(set.weightKg, unit)} ${unit.label}", s.startedAt)) }
+                all.maxByOrNull { it.second.straightReps }?.let { (s, set) -> add(Rec("Max reps", formatSet(set, e.tracking, unit), s.startedAt)) }
+            }
             TrackingType.WEIGHT_REPS -> {
                 all.maxByOrNull { it.second.oneRm }?.let { (s, set) -> add(Rec("Estimated 1RM", "${formatOneRm(set.oneRm, unit)} ${unit.label}", s.startedAt)) }
                 all.filter { (it.second.reps ?: 0) > 0 }.maxByOrNull { it.second.weightKg ?: 0.0 }?.let { (s, set) -> add(Rec("Max weight", "${formatWeight(set.weightKg, unit)} ${unit.label}", s.startedAt)) }
                 all.maxByOrNull { it.second.volumeKg }?.let { (s, set) -> add(Rec("Best set", formatSet(set, e.tracking, unit), s.startedAt)) }
-                sessions.maxByOrNull { it.value(Metric.VOLUME) }?.let { s -> add(Rec("Best workout volume", Metric.VOLUME.format(s.value(Metric.VOLUME), unit, e.tracking), s.startedAt)) }
+                sessions.maxByOrNull { it.value(Metric.VOLUME)!! }?.let { s -> add(Rec("Best workout volume", Metric.VOLUME.format(s.value(Metric.VOLUME)!!, unit), s.startedAt)) }
             }
             TrackingType.REPS -> {
                 all.maxByOrNull { it.second.straightReps }?.let { (s, set) -> add(Rec("Max reps", "${set.straightReps} reps", s.startedAt)) }
-                sessions.maxByOrNull { it.value(Metric.VOLUME) }?.let { s -> add(Rec("Most reps in a workout", "${s.value(Metric.VOLUME).toInt()} reps", s.startedAt)) }
+                sessions.maxByOrNull { it.value(Metric.TOTAL_REPS)!! }?.let { s -> add(Rec("Most reps in a workout", Metric.TOTAL_REPS.format(s.value(Metric.TOTAL_REPS)!!, unit), s.startedAt)) }
             }
             TrackingType.DURATION -> all.maxByOrNull { it.second.seconds ?: 0 }?.let { (s, set) -> add(Rec("Longest", formatSeconds(set.seconds ?: 0), s.startedAt)) }
             TrackingType.DISTANCE_DURATION -> {
@@ -594,11 +626,16 @@ private fun RecordsTab(e: ExerciseEntity, sessions: List<ExerciseSession>, setti
                 Surface(shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.surfaceContainerLow) {
                     Column(Modifier.padding(16.dp)) {
                         Text("Rep records", style = MaterialTheme.typography.titleMediumEmphasized)
-                        Text("Heaviest weight you've moved for each rep count", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(
+                            if (e.isAssisted) "Least assistance you've needed for each rep count" else "Heaviest weight you've moved for each rep count",
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                         VSpace(8.dp)
                         (1..12).forEach { reps ->
-                            val best = all.filter { it.second.straightReps >= reps }.maxByOrNull { it.second.weightKg ?: 0.0 }
-                            if (best != null && (best.second.weightKg ?: 0.0) > 0) {
+                            val reached = all.filter { it.second.straightReps >= reps }
+                            val best = if (e.isAssisted) reached.filter { it.second.weightKg != null }.minByOrNull { it.second.weightKg!! }
+                                else reached.maxByOrNull { it.second.weightKg ?: 0.0 }?.takeIf { (it.second.weightKg ?: 0.0) > 0 }
+                            if (best != null) {
                                 Row(Modifier.padding(vertical = 4.dp)) {
                                     Text("$reps RM", Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
                                     Text("${formatWeight(best.second.weightKg, unit)} ${unit.label}", style = MaterialTheme.typography.titleSmallEmphasized)

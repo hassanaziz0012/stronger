@@ -17,6 +17,8 @@ data class WorkoutSummary(
     val workoutNumber: Int,
 )
 
+private const val RECORDS_VERSION = 1
+
 class Repository(private val db: AppDatabase, val settings: SettingsStore, private val health: HealthSync) {
     private val exerciseDao = db.exercises()
     private val workoutDao = db.workouts()
@@ -35,6 +37,16 @@ class Repository(private val db: AppDatabase, val settings: SettingsStore, priva
     suspend fun updateExercise(e: ExerciseEntity) = exerciseDao.update(e)
     suspend fun archiveExercise(id: Long) {
         exerciseDao.get(id)?.let { exerciseDao.update(it.copy(isArchived = true)) }
+    }
+
+    /**
+     * Recalculates saved trophies once after the record rules change. Version 1: assisted lifts
+     * earn least-assistance and rep records instead of weight, 1RM and volume.
+     */
+    suspend fun migrateRecords() {
+        if (settings.recordsVersion() >= RECORDS_VERSION) return
+        refreshRecords(exerciseDao.all().filter { it.isAssisted }.map { it.id })
+        settings.setRecordsVersion(RECORDS_VERSION)
     }
 
     suspend fun seedIfNeeded() {
@@ -90,9 +102,9 @@ class Repository(private val db: AppDatabase, val settings: SettingsStore, priva
     private suspend fun refreshRecords(exerciseIds: Collection<Long>) {
         val ids = exerciseIds.distinct()
         if (ids.isEmpty()) return
-        val tracking = ids.associateWith { exerciseDao.get(it)?.tracking ?: TrackingType.WEIGHT_REPS }
+        val info = ids.associateWith { exerciseDao.get(it) }
         val changed = workoutDao.exerciseSets(ids).groupBy { it.set.exerciseId }
-            .flatMap { (exId, rows) -> recomputePrMasks(rows, tracking.getValue(exId)) }
+            .flatMap { (exId, rows) -> recomputePrMasks(rows, info[exId]?.tracking ?: TrackingType.WEIGHT_REPS, info[exId]?.isAssisted == true) }
         if (changed.isNotEmpty()) workoutDao.updateSets(changed)
     }
 
@@ -156,9 +168,9 @@ class Repository(private val db: AppDatabase, val settings: SettingsStore, priva
         val exById = exercises.map { it.exerciseId }.distinct().associateWith { exerciseDao.get(it) }
         val bests = bests(exById.keys.toList(), before = session.startedAt)
         return exercises.flatMapIndexed { exIndex, ex ->
-            val tracking = exById[ex.exerciseId]?.tracking ?: TrackingType.WEIGHT_REPS
+            val info = exById[ex.exerciseId]
             val done = ex.sets.filter { it.done }
-            val marked = computePrMasks(done, tracking, bests[ex.exerciseId], bests.containsKey(ex.exerciseId))
+            val marked = computePrMasks(done, info?.tracking ?: TrackingType.WEIGHT_REPS, bests[ex.exerciseId], bests.containsKey(ex.exerciseId), info?.isAssisted == true)
             marked.mapIndexed { setIndex, s ->
                 SetEntity(
                     workoutId = workoutId, exerciseId = ex.exerciseId, exerciseIndex = exIndex, setIndex = setIndex,
@@ -176,19 +188,25 @@ class Repository(private val db: AppDatabase, val settings: SettingsStore, priva
             startedAt = session.startedAt, endedAt = endedAt, templateId = session.templateId,
         )
         val sets = toSetEntities(session, 0)
-        val id = workoutDao.insertWithSets(workout, sets)
-        health.workoutSaved(id)
-        session.templateId?.let { markTemplateUsed(it) }
-        val names = sets.map { it.exerciseId }.distinct().associateWith { exerciseDao.get(it)?.name ?: "Exercise" }
+        val (id, isNew) = workoutDao.insertFinished(workout, sets)
+        if (isNew) {
+            health.workoutSaved(id)
+            session.templateId?.let { markTemplateUsed(it) }
+        }
+        val info = sets.map { it.exerciseId }.distinct().associateWith { exerciseDao.get(it) }
+        val names = info.mapValues { it.value?.name ?: "Exercise" }
         val records = sets.filter { it.prMask != 0 }.groupBy { it.exerciseId }.map { (exId, rows) ->
             names.getValue(exId) to Pr.labels(rows.fold(0) { acc, s -> acc or s.prMask })
         }
         return WorkoutSummary(
             workoutId = id, name = workout.name, durationMillis = workout.durationMillis,
-            volumeKg = sets.filter { it.type != SetType.WARMUP }.sumOf { it.volumeKg }, setCount = sets.size,
+            volumeKg = volumeLiftedKg(sets) { countsVolume(info[it]) }, setCount = sets.size,
             records = records, workoutNumber = workoutDao.count(),
         )
     }
+
+    /** Whether a workout that started at [startedAt] is already in history. */
+    suspend fun isSaved(startedAt: Long) = workoutDao.idStartedAt(startedAt) != null
 
     suspend fun updateWorkout(id: Long, session: Session, endedAt: Long) {
         val w = workoutDao.get(id) ?: return

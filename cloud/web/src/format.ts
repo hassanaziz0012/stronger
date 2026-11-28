@@ -71,10 +71,16 @@ export function oneRm(s: WorkoutSet): number {
 
 export const volume = (s: WorkoutSet) => (s.weight_kg ?? 0) * (s.reps ?? 0);
 
-/** Volume that means something: weight × reps on loaded exercises, not assistance. */
+/**
+ * Volume that means something: weight × reps on loaded exercises, not assistance. Same rule as
+ * countsVolume() in the app's SessionOps.kt and /api/overview in the Worker: change them together.
+ */
 export const countsVolume = (e?: Exercise) => !!e && e.tracking === 'WEIGHT_REPS' && e.equipment !== 'ASSISTED_BODYWEIGHT';
 
-export const PR_LABELS: [number, string][] = [[2, 'Est. 1RM'], [1, 'Weight'], [4, 'Volume'], [8, 'Reps'], [16, 'Duration'], [32, 'Distance']];
+/** Volume lifted in a set under [countsVolume]; warm-ups don't count. */
+export const liftedKg = (s: WorkoutSet, e?: Exercise) => (countsVolume(e) && s.type !== 'WARMUP' ? volume(s) : 0);
+
+export const PR_LABELS: [number, string][] = [[2, 'Est. 1RM'], [1, 'Weight'], [64, 'Least assistance'], [4, 'Volume'], [8, 'Reps'], [16, 'Duration'], [32, 'Distance']];
 export const prLabels = (mask: number) => PR_LABELS.filter(([bit]) => mask & bit).map(([, l]) => l);
 
 export const SET_SHORT: Record<string, string> = { NORMAL: '', WARMUP: 'W', DROP: 'D', FAILURE: 'F' };

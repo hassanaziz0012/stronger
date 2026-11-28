@@ -83,6 +83,8 @@ import app.stronger.data.deloadSuggested
 import app.stronger.data.monthRecap
 import app.stronger.data.nextTemplate
 import app.stronger.data.progressByExercise
+import app.stronger.data.isAssisted
+import app.stronger.data.latestBodyWeightKg
 import app.stronger.data.typicalDuration
 import app.stronger.data.WeightUnit
 import app.stronger.ui.clean
@@ -140,21 +142,24 @@ fun WorkoutHomeScreen(nav: Nav) {
     val settings by c.settings.settings.collectAsStateWithLifecycle(AppSettings())
     val active by c.active.session.collectAsStateWithLifecycle()
     val sets by c.repo.allSets.collectAsStateWithLifecycle(emptyList())
-    val plateaus = remember(sets, workouts, exercises) {
-        progressByExercise(sets, workouts.associate { it.id to it.startedAt }, exercises.mapValues { it.value.tracking })
-            .filterValues { it.trend != Trend.PROGRESSING }
+    val measurements by c.repo.measurements.collectAsStateWithLifecycle(emptyList())
+    val assisted = remember(exercises) { exercises.filterValues { it.isAssisted }.keys }
+    val plateaus = remember(sets, workouts, exercises, measurements) {
+        progressByExercise(
+            sets, workouts.associate { it.id to it.startedAt }, exercises.mapValues { it.value.tracking },
+            assisted = assisted, bodyKg = latestBodyWeightKg(measurements),
+        ).filterValues { it.trend != Trend.PROGRESSING }
     }
     val deload = deloadSuggested(plateaus.values) && System.currentTimeMillis() - settings.deloadDismissedAt > 21 * 86_400_000L
     val upNext = remember(templates, workouts) { nextTemplate(templates, workouts) }
     val ordered = remember(templates, upNext) { templates.sortedByDescending { it.id == upNext } }
-    val measurements by c.repo.measurements.collectAsStateWithLifecycle(emptyList())
     // Last month's recap shows for the first week of the new one.
     val recapMonth = YearMonth.now().minusMonths(1)
     val recap = remember(workouts, sets, exercises, measurements) {
         if (LocalDate.now().dayOfMonth > 7) null
         else monthRecap(
             recapMonth, workouts, sets, exercises.mapValues { it.value.tracking },
-            measurements.filter { it.kind == MeasureKind.WEIGHT }.map { it.takenAt to it.value }, ZoneId.systemDefault(),
+            measurements.filter { it.kind == MeasureKind.WEIGHT }.map { it.takenAt to it.value }, ZoneId.systemDefault(), assisted,
         )
     }?.takeIf { settings.recapDismissed != recapMonth.toString() }
     var preview by remember { mutableStateOf<TemplateEntity?>(null) }

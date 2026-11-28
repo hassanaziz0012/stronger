@@ -59,6 +59,7 @@ class SettingsStore(private val context: Context) {
         val recapDismissed = stringPreferencesKey("recap_dismissed")
         val nudgedOn = stringPreferencesKey("nudged_on")
         val seeded = booleanPreferencesKey("seeded")
+        val recordsVersion = intPreferencesKey("records_version")
         val hcToken = stringPreferencesKey("hc_changes_token")
     }
 
@@ -108,6 +109,10 @@ class SettingsStore(private val context: Context) {
 
     suspend fun isSeeded(): Boolean = context.dataStore.data.first()[K.seeded] == true
     suspend fun markSeeded() { context.dataStore.edit { it[K.seeded] = true } }
+
+    /** Which revision of the record rules saved trophies were last recalculated with. */
+    suspend fun recordsVersion(): Int = context.dataStore.data.first()[K.recordsVersion] ?: 0
+    suspend fun setRecordsVersion(v: Int) { context.dataStore.edit { it[K.recordsVersion] = v } }
 
     /** The day ("2026-10-30") the last weekly-goal reminder went out, so there's one a day at most. */
     suspend fun nudgedOn(): String? = context.dataStore.data.first()[K.nudgedOn]

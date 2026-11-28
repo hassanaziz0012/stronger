@@ -63,7 +63,7 @@ class StrongCsvImporter(private val repo: Repository) {
                 ).also { existing[name.lowercase()] = ExerciseEntity(id = it, name = name, bodyPart = BodyPart.OTHER, equipment = Equipment.OTHER) }
             }
         }
-        val tracking = repo.allExercises().associate { it.id to it.tracking }
+        val info = repo.allExercises().associateBy { it.id }
 
         val workouts = rows.groupBy { it.date to it.name }.entries.mapNotNull { (key, wRows) ->
             val start = parseDate(key.first) ?: return@mapNotNull null
@@ -94,7 +94,7 @@ class StrongCsvImporter(private val repo: Repository) {
                             distanceKm = it.dist?.takeIf { d -> d != 0.0 }, done = true, rir = it.rir,
                         )
                     }
-                    val marked = computePrMasks(session, tracking[exId] ?: TrackingType.WEIGHT_REPS, running[exId], running.containsKey(exId))
+                    val marked = computePrMasks(session, info[exId]?.tracking ?: TrackingType.WEIGHT_REPS, running[exId], running.containsKey(exId), info[exId]?.isAssisted == true)
                     marked.mapIndexed { setIndex, s ->
                         SetEntity(
                             workoutId = 0, exerciseId = exId, exerciseIndex = exIndex, setIndex = setIndex, type = s.type,

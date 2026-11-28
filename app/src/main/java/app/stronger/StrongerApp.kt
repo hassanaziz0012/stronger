@@ -35,7 +35,7 @@ class AppContainer(private val app: Application) {
     val cloud = CloudSync(app, db, settings)
 
     init {
-        scope.launch { repo.seedIfNeeded() }
+        scope.launch { repo.seedIfNeeded(); repo.migrateRecords() }
         scope.launch { GoalReminder.schedule(app) }
         cloud.start(scope)
         scope.launch {

@@ -60,6 +60,8 @@ import androidx.graphics.shapes.toPath
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.stronger.container
 import app.stronger.data.AppSettings
+import app.stronger.data.countsVolume
+import app.stronger.data.volumeLiftedKg
 import app.stronger.data.Pr
 import app.stronger.data.SetType
 import app.stronger.ui.Nav
@@ -94,7 +96,7 @@ fun FinishedScreen(workoutId: Long, nav: Nav) {
     val w = workout ?: return
 
     val records = sets.filter { it.prMask != 0 }.groupBy { it.exerciseId }
-    val volume = sets.filter { it.type != SetType.WARMUP }.sumOf { it.volumeKg }
+    val volume = volumeLiftedKg(sets) { countsVolume(exercises[it]) }
 
     Column(
         Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface).verticalScroll(rememberScrollState())

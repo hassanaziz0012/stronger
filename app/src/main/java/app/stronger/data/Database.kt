@@ -323,6 +323,18 @@ interface WorkoutDao {
         insertSets(sets.map { it.copy(id = 0, workoutId = id) })
         return id
     }
+
+    @Query("SELECT id FROM workouts WHERE startedAt = :startedAt LIMIT 1")
+    suspend fun idStartedAt(startedAt: Long): Long?
+
+    /**
+     * Inserts a finished live workout unless one with the same start time is already saved; a live
+     * workout's start is to the millisecond, so a match means this one was saved before (a double
+     * tap, or a kill before the in-progress file was cleared). Returns the id and whether it's new.
+     */
+    @Transaction
+    suspend fun insertFinished(w: WorkoutEntity, sets: List<SetEntity>): Pair<Long, Boolean> =
+        idStartedAt(w.startedAt)?.let { it to false } ?: (insertWithSets(w, sets) to true)
 }
 
 @Dao

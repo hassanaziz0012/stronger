@@ -1,5 +1,5 @@
 import type { Workout, WorkoutSet } from '../api';
-import { countsVolume, formatCompact, formatDate, formatDurationShort, formatSet, formatTime, fromKg, groupByExercise, oneRm, unitLabel, volume } from '../format';
+import { liftedKg, formatCompact, formatDate, formatDurationShort, formatSet, formatTime, fromKg, groupByExercise, oneRm, unitLabel } from '../format';
 import { Icon } from '../icons';
 import { Link, useApp } from '../ui';
 
@@ -14,7 +14,7 @@ export function bestSet(sets: WorkoutSet[]): WorkoutSet | undefined {
 export function WorkoutCard({ workout, sets }: { workout: Workout; sets: WorkoutSet[] }) {
   const { unit, exercises } = useApp();
   const groups = groupByExercise(sets);
-  const vol = sets.reduce((a, s) => a + (countsVolume(exercises.get(s.exercise_id)) ? volume(s) : 0), 0);
+  const vol = sets.reduce((a, s) => a + liftedKg(s, exercises.get(s.exercise_id)), 0);
   const prs = sets.filter((s) => s.pr_mask).length;
   return (
     <Link href={`/workouts/${workout.id}`} class="card">

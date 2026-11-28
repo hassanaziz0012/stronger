@@ -8,7 +8,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
 import java.io.File
+import java.io.FileOutputStream
 
 /** Something a session editor screen can read and edit. */
 interface SessionStore {
@@ -21,9 +23,14 @@ interface SessionStore {
  * every change, so a killed app resumes exactly where you left off.
  */
 class ActiveWorkout(context: Context, private val repo: Repository, private val scope: CoroutineScope) : SessionStore {
-    private val file = File(context.filesDir, "active_session.json")
-    private val _session = MutableStateFlow(load())
+    private val mirror = SessionFile(File(context.filesDir, "active_session.json"))
+    private val _session = MutableStateFlow(mirror.load())
     override val session: StateFlow<Session?> = _session.asStateFlow()
+
+    private val finishLock = Mutex()
+    private val _finishing = MutableStateFlow(false)
+    /** True while a finished workout is being saved, so Finish can't be tapped twice. */
+    val finishing: StateFlow<Boolean> = _finishing.asStateFlow()
 
     private val _previous = MutableStateFlow<Map<Long, List<SetEntity>>>(emptyMap())
     /** Last workout's sets per exercise, for the "Previous" column. */
@@ -36,34 +43,31 @@ class ActiveWorkout(context: Context, private val repo: Repository, private val 
     /** Your usual milliseconds per set for this kind of workout, for estimating when it ends. */
     val pace: StateFlow<Long?> = _pace.asStateFlow()
     private val _exercises = mutableMapOf<Long, ExerciseEntity>()
-    private val _tracking get() = _exercises.mapValues { it.value.tracking }
 
     private var unit = WeightUnit.KG
     private var countdownSeconds = AppSettings().setCountdownSeconds
     private var goalGraceSeconds = AppSettings().goalGraceSeconds
 
     init {
-        _session.value?.let { refreshHistory(it) }
+        // One writer, always the latest state: a conflated StateFlow collected in order, so an
+        // older snapshot can never land after a newer one (or after the file is deleted).
+        scope.launch(Dispatchers.IO) { _session.collect { mirror.save(it) } }
+        _session.value?.let { loaded ->
+            // Killed after saving but before clearing the file: it's already in history.
+            scope.launch {
+                if (repo.isSaved(loaded.startedAt)) _session.update { if (it?.startedAt == loaded.startedAt) null else it }
+            }
+            refreshHistory(loaded)
+        }
         // Keep exercise details fresh so target changes apply mid-workout.
         scope.launch { repo.exerciseIndex.collect { _exercises.putAll(it) } }
         scope.launch { repo.settings.settings.collect { unit = it.unit; countdownSeconds = it.setCountdownSeconds; goalGraceSeconds = it.goalGraceSeconds } }
-    }
-
-    private fun load(): Session? = runCatching {
-        if (file.exists()) AppJson.decodeFromString<Session>(file.readText()) else null
-    }.getOrNull()
-
-    private fun persist(s: Session?) {
-        scope.launch(Dispatchers.IO) {
-            runCatching { if (s == null) file.delete() else file.writeText(AppJson.encodeToString(s)) }
-        }
     }
 
     val isActive get() = _session.value != null
 
     fun start(session: Session) {
         _session.value = session
-        persist(session)
         refreshHistory(session, starting = true)
     }
 
@@ -76,7 +80,6 @@ class ActiveWorkout(context: Context, private val repo: Repository, private val 
                 withPrs(new).withoutStaleTimer()
             }
         }
-        persist(_session.value)
     }
 
     /** Drops the set timer once its set is deleted or its exercise removed. */
@@ -89,8 +92,8 @@ class ActiveWorkout(context: Context, private val repo: Repository, private val 
     private fun withPrs(s: Session): Session {
         val bests = _bests.value
         return s.copy(exercises = s.exercises.map { ex ->
-            val tracking = _tracking[ex.exerciseId] ?: return@map ex
-            ex.copy(sets = computePrMasks(ex.sets, tracking, bests[ex.exerciseId], bests.containsKey(ex.exerciseId)))
+            val info = _exercises[ex.exerciseId] ?: return@map ex
+            ex.copy(sets = computePrMasks(ex.sets, info.tracking, bests[ex.exerciseId], bests.containsKey(ex.exerciseId), info.isAssisted))
         })
     }
 
@@ -110,7 +113,6 @@ class ActiveWorkout(context: Context, private val repo: Repository, private val 
                 current?.let { if (starting) it.withGoals { id -> _exercises[id]?.tracking } else it }
                     ?.let { if (fromTemplate) it.clearForTargets(s, targeted) else it }?.let(::withPrs)
             }
-            if (starting) persist(_session.value)
         }
     }
 
@@ -225,13 +227,25 @@ class ActiveWorkout(context: Context, private val repo: Repository, private val 
     /** Ticked sets that look like typos, to check before they're saved. */
     fun suspects(): List<Suspect> = _session.value?.let { suspiciousSets(it, _bests.value, ::exerciseInfo) }.orEmpty()
 
+    /**
+     * Saves the workout to history and clears it. A second call while one is saving does nothing,
+     * and saving is idempotent (see [Repository.finishWorkout]), so a kill between the save and
+     * clearing the file can't produce a duplicate either.
+     */
     suspend fun finish(): WorkoutSummary? {
-        val s = _session.value ?: return null
-        val defaultRest = repo.settings.current().defaultRestSeconds
-        val endedAt = s.realEnd(System.currentTimeMillis()) { ex -> ex.restSeconds ?: _exercises[ex.exerciseId]?.restSeconds ?: defaultRest }
-        val summary = repo.finishWorkout(s.copy(restEndsAt = null), endedAt)
-        discard()
-        return summary
+        if (!finishLock.tryLock()) return null
+        _finishing.value = true
+        try {
+            val s = _session.value ?: return null
+            val defaultRest = repo.settings.current().defaultRestSeconds
+            val endedAt = s.realEnd(System.currentTimeMillis()) { ex -> ex.restSeconds ?: _exercises[ex.exerciseId]?.restSeconds ?: defaultRest }
+            val summary = repo.finishWorkout(s.copy(restEndsAt = null), endedAt)
+            discard()
+            return summary
+        } finally {
+            _finishing.value = false
+            finishLock.unlock()
+        }
     }
 
     fun discard() {
@@ -239,6 +253,36 @@ class ActiveWorkout(context: Context, private val repo: Repository, private val 
         _previous.value = emptyMap()
         _bests.value = emptyMap()
         _pace.value = null
-        persist(null)
+    }
+}
+
+/**
+ * The JSON file mirroring the workout in progress. Writes go to a temp file that's then renamed
+ * over the real one, so a kill mid-write leaves the last good copy. A file that won't parse is
+ * moved aside to `<name>.bad.json` instead of being silently dropped.
+ */
+class SessionFile(private val file: File) {
+    private val temp = File(file.parentFile, file.name + ".tmp")
+
+    fun load(): Session? {
+        if (!file.exists()) return null
+        return runCatching { AppJson.decodeFromString<Session>(file.readText()) }.getOrElse {
+            runCatching { file.renameTo(File(file.parentFile, file.nameWithoutExtension + ".bad.json")) }
+            null
+        }
+    }
+
+    fun save(s: Session?) {
+        runCatching {
+            if (s == null) {
+                file.delete()
+                return
+            }
+            FileOutputStream(temp).use { out ->
+                out.write(AppJson.encodeToString(s).toByteArray())
+                out.fd.sync()
+            }
+            if (!temp.renameTo(file)) error("rename failed")
+        }
     }
 }

@@ -2,6 +2,7 @@ package app.stronger.ui.workout
 
 import app.stronger.ui.components.ReadyBadge
 import app.stronger.data.readyNextTime
+import app.stronger.data.isAssisted
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
@@ -437,7 +438,7 @@ fun ExerciseBlock(
                             previous = previousFor(ex, i, previous),
                             hint = hint,
                             targeted = target != null,
-                            chance = if (live) recordChance(ex, i, hint, tracking, bests) else null,
+                            chance = if (live) recordChance(ex, i, hint, tracking, bests, info?.isAssisted == true) else null,
                             onChange = { f -> store.update { it.updateSet(ex.key, set.key, f) } },
                             onToggle = { onToggleSet(ex.key, set.key) },
                             onDelete = { store.update { it.removeSet(ex.key, set.key) } },

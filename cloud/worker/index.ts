@@ -126,7 +126,8 @@ async function read(env: Env, path: string, params: URLSearchParams): Promise<Re
                 (SELECT COALESCE(SUM(ended_at - started_at), 0) FROM workouts) AS duration_ms,
                 (SELECT MIN(started_at) FROM workouts) AS first_at,
                 COUNT(*) AS sets,
-                COALESCE(SUM(CASE WHEN e.tracking = 'WEIGHT_REPS' AND e.equipment != 'ASSISTED_BODYWEIGHT' THEN s.weight_kg * s.reps END), 0) AS volume_kg
+                -- Volume lifted: same rule as countsVolume() in SessionOps.kt and web/src/format.ts.
+                COALESCE(SUM(CASE WHEN e.tracking = 'WEIGHT_REPS' AND e.equipment != 'ASSISTED_BODYWEIGHT' AND s.type != 'WARMUP' THEN s.weight_kg * s.reps END), 0) AS volume_kg
          FROM sets s LEFT JOIN exercises e ON e.id = s.exercise_id`,
       ),
       db.prepare('SELECT started_at FROM workouts ORDER BY started_at'),

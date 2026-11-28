@@ -62,6 +62,9 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.stronger.container
 import app.stronger.data.rirLabel
 import app.stronger.data.AppSettings
+import app.stronger.data.countsVolume
+import app.stronger.data.isAssisted
+import app.stronger.data.volumeLiftedKg
 import app.stronger.data.ExerciseEntity
 import app.stronger.data.SetEntity
 import app.stronger.data.SetType
@@ -103,11 +106,13 @@ fun buildCards(workouts: List<WorkoutEntity>, sets: List<SetEntity>, exercises: 
         val ws = byWorkout[w.id].orEmpty()
         WorkoutCardData(
             workout = w,
-            volumeKg = ws.filter { it.type != SetType.WARMUP }.sumOf { it.volumeKg },
+            volumeKg = volumeLiftedKg(ws) { countsVolume(exercises[it]) },
             records = ws.count { it.prMask != 0 },
             lines = ws.groupBy { it.exerciseIndex }.toSortedMap().values.map { group ->
                 val e = exercises[group.first().exerciseId]
-                val best = group.maxWith(compareBy<SetEntity>({ it.oneRm }, { it.reps ?: 0 }, { it.seconds ?: 0 }, { it.distanceKm ?: 0.0 }))
+                // Assisted: the least help on a set with reps, then the most reps.
+                val best = if (e?.isAssisted == true) group.maxWith(compareBy<SetEntity>({ (it.reps ?: 0) > 0 }, { -(it.weightKg ?: 0.0) }, { it.reps ?: 0 }))
+                    else group.maxWith(compareBy<SetEntity>({ it.oneRm }, { it.reps ?: 0 }, { it.seconds ?: 0 }, { it.distanceKm ?: 0.0 }))
                 Triple(e, group.size, best)
             },
         )
@@ -357,7 +362,7 @@ fun WorkoutDetailScreen(id: Long, nav: Nav) {
                         VSpace(12.dp)
                         StatRow(
                             formatDurationShort(w.durationMillis) to "Duration",
-                            "${formatCompact(unit.fromKg(sets.filter { it.type != SetType.WARMUP }.sumOf { it.volumeKg }))} ${unit.label}" to "Volume",
+                            "${formatCompact(unit.fromKg(volumeLiftedKg(sets) { countsVolume(exercises[it]) }))} ${unit.label}" to "Volume",
                             sets.size.toString() to "Sets",
                             sets.count { it.prMask != 0 }.toString() to "PRs",
                         )
@@ -387,7 +392,7 @@ fun WorkoutDetailScreen(id: Long, nav: Nav) {
                             Row(Modifier.padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
                                 Text(label, Modifier.size(width = 28.dp, height = 20.dp), style = MaterialTheme.typography.labelLargeEmphasized, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 Text(formatSet(set, tracking, unit) + (set.rir?.let { " · ${rirLabel(it)}" } ?: ""), style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
-                                if (tracking == TrackingType.WEIGHT_REPS && set.oneRm > 0) {
+                                if (tracking == TrackingType.WEIGHT_REPS && e?.isAssisted != true && set.oneRm > 0) {
                                     Text("${formatOneRm(set.oneRm, unit)} 1RM", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
                                 if (set.prMask != 0) {

@@ -1,5 +1,5 @@
 import type { Workout, WorkoutSet } from '../api';
-import { countsVolume, formatCompact, formatDate, formatDurationShort, formatOneRm, formatSet, formatTime, fromKg, groupByExercise, oneRm, prLabels, SET_SHORT, unitLabel, volume } from '../format';
+import { liftedKg, formatCompact, formatDate, formatDurationShort, formatOneRm, formatSet, formatTime, fromKg, groupByExercise, oneRm, prLabels, SET_SHORT, unitLabel } from '../format';
 import { Icon } from '../icons';
 import { Async, Link, Stat, TopBar, useApp, useLoad } from '../ui';
 
@@ -40,7 +40,7 @@ export function WorkoutPage({ id }: { id: number }) {
     <Async l={l}>
       {({ workout: w, sets }) => {
         const groups = groupByExercise(sets);
-        const vol = sets.reduce((a, s) => a + (countsVolume(exercises.get(s.exercise_id)) ? volume(s) : 0), 0);
+        const vol = sets.reduce((a, s) => a + liftedKg(s, exercises.get(s.exercise_id)), 0);
         const prs = sets.filter((s) => s.pr_mask).length;
         return (
           <>

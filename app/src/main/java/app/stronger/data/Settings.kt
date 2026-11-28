@@ -24,6 +24,8 @@ data class AppSettings(
     val timerSound: Boolean = true,
     /** Seconds to get into position before a set timer starts counting; 0 starts it at once. */
     val setCountdownSeconds: Int = 3,
+    /** Seconds past a timed set's goal that still log just the goal, to allow for reaching Done; 0 logs the exact time. */
+    val goalGraceSeconds: Int = 5,
     val keepScreenOn: Boolean = true,
     val barWeightKg: Double = 20.0,
     /** Plate sizes in the user's unit, heaviest first. */
@@ -46,6 +48,7 @@ class SettingsStore(private val context: Context) {
         val vibrate = booleanPreferencesKey("vibrate")
         val sound = booleanPreferencesKey("sound")
         val setCountdown = intPreferencesKey("set_countdown")
+        val goalGrace = intPreferencesKey("goal_grace")
         val screenOn = booleanPreferencesKey("screen_on")
         val bar = doublePreferencesKey("bar")
         val plates = stringPreferencesKey("plates")
@@ -69,6 +72,7 @@ class SettingsStore(private val context: Context) {
             timerVibrate = this[K.vibrate] ?: d.timerVibrate,
             timerSound = this[K.sound] ?: d.timerSound,
             setCountdownSeconds = this[K.setCountdown] ?: d.setCountdownSeconds,
+            goalGraceSeconds = this[K.goalGrace] ?: d.goalGraceSeconds,
             keepScreenOn = this[K.screenOn] ?: d.keepScreenOn,
             barWeightKg = this[K.bar] ?: d.barWeightKg,
             plates = this[K.plates]?.split(',')?.mapNotNull { it.toDoubleOrNull() } ?: d.plates,
@@ -90,6 +94,7 @@ class SettingsStore(private val context: Context) {
             p[K.vibrate] = s.timerVibrate
             p[K.sound] = s.timerSound
             p[K.setCountdown] = s.setCountdownSeconds
+            p[K.goalGrace] = s.goalGraceSeconds
             p[K.screenOn] = s.keepScreenOn
             p[K.bar] = s.barWeightKg
             p[K.plates] = s.plates.joinToString(",")

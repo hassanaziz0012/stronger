@@ -359,6 +359,25 @@ fun SettingsScreen(nav: Nav) {
                             }
                         }
                     },
+                    {
+                        Row1(
+                            Icons.Outlined.Flag, "Goal grace",
+                            "Stopping a timed set this soon after its goal logs just the goal", it,
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                IconButton(onClick = { update { s -> s.copy(goalGraceSeconds = (s.goalGraceSeconds - 1).coerceAtLeast(0)) } }) {
+                                    Icon(Icons.Filled.Remove, "Shorter")
+                                }
+                                Text(
+                                    if (settings.goalGraceSeconds == 0) "Off" else "${settings.goalGraceSeconds}s",
+                                    style = MaterialTheme.typography.titleMediumEmphasized,
+                                )
+                                IconButton(onClick = { update { s -> s.copy(goalGraceSeconds = (s.goalGraceSeconds + 1).coerceAtMost(30)) } }) {
+                                    Icon(Icons.Filled.Add, "Longer")
+                                }
+                            }
+                        }
+                    },
                     { Row1(Icons.Outlined.Vibration, "Vibrate", null, it) { Switch(settings.timerVibrate, { v -> update { s -> s.copy(timerVibrate = v) } }) } },
                     { Row1(Icons.Outlined.VolumeUp, "Sound", null, it) { Switch(settings.timerSound, { v -> update { s -> s.copy(timerSound = v) } }) } },
                 )

@@ -2,6 +2,7 @@ package app.stronger.ui.workout
 
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.drawWithContent
 import android.Manifest
 import android.os.Build
@@ -508,6 +509,9 @@ private fun SetTimerToolbar(timer: SetTimer, now: Long, title: String) {
     val ready = elapsed < 0
     val seconds = (elapsed / 1000).coerceAtLeast(0)
     val target = timer.targetSeconds
+    // Just past the goal the clock holds at it, with the overrun beside it, since Done would log the goal.
+    val logged = timer.loggedSeconds(now).toLong().coerceAtLeast(0)
+    val inGrace = !ready && target != null && seconds > target && logged == target.toLong()
     androidx.compose.material3.Surface(
         shape = MaterialTheme.shapes.extraLarge,
         color = MaterialTheme.colorScheme.tertiaryContainer,
@@ -527,11 +531,17 @@ private fun SetTimerToolbar(timer: SetTimer, now: Long, title: String) {
             )
             Row(verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = { active.cancelSetTimer() }) { Icon(Icons.Filled.Close, "Cancel timer") }
-                Text(
-                    if (ready) "${(-elapsed + 999) / 1000}" else formatClock(seconds),
-                    style = MaterialTheme.typography.displaySmallEmphasized.copy(fontFeatureSettings = "tnum"),
-                    modifier = Modifier.padding(horizontal = 12.dp),
-                )
+                Row(Modifier.padding(horizontal = 12.dp), verticalAlignment = Alignment.Bottom) {
+                    Text(
+                        if (ready) "${(-elapsed + 999) / 1000}" else formatClock(logged),
+                        style = MaterialTheme.typography.displaySmallEmphasized.copy(fontFeatureSettings = "tnum"),
+                    )
+                    if (inGrace) Text(
+                        "+${seconds - target!!}",
+                        style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
+                        modifier = Modifier.padding(start = 4.dp, bottom = 6.dp).alpha(0.7f),
+                    )
+                }
                 if (ready) {
                     FilledTonalButton(onClick = { active.goNow() }, shapes = ButtonDefaults.shapes()) { Text("Go") }
                 } else {
@@ -559,6 +569,7 @@ private fun SetTimerToolbar(timer: SetTimer, now: Long, title: String) {
                 )
                 Text(
                     when {
+                        inGrace -> "Goal hit · Done now logs ${formatClock(target.toLong())}"
                         seconds >= target -> "Goal hit · +${formatClock(seconds - target)}"
                         milestone == null -> "Goal ${formatClock(target.toLong())}"
                         seconds >= milestone -> "Past last time's ${formatClock(milestone.toLong())} · goal ${formatClock(target.toLong())}"

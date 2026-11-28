@@ -40,12 +40,13 @@ class ActiveWorkout(context: Context, private val repo: Repository, private val 
 
     private var unit = WeightUnit.KG
     private var countdownSeconds = AppSettings().setCountdownSeconds
+    private var goalGraceSeconds = AppSettings().goalGraceSeconds
 
     init {
         _session.value?.let { refreshHistory(it) }
         // Keep exercise details fresh so target changes apply mid-workout.
         scope.launch { repo.exerciseIndex.collect { _exercises.putAll(it) } }
-        scope.launch { repo.settings.settings.collect { unit = it.unit; countdownSeconds = it.setCountdownSeconds } }
+        scope.launch { repo.settings.settings.collect { unit = it.unit; countdownSeconds = it.setCountdownSeconds; goalGraceSeconds = it.goalGraceSeconds } }
     }
 
     private fun load(): Session? = runCatching {
@@ -192,6 +193,7 @@ class ActiveWorkout(context: Context, private val repo: Repository, private val 
         val timer = SetTimer(
             exKey, setKey, System.currentTimeMillis() + countdownSeconds.coerceAtLeast(0) * 1000L,
             targetSeconds = target, milestoneSeconds = last?.takeIf { target != null && it in 1 until target },
+            graceSeconds = goalGraceSeconds.coerceAtLeast(0),
         )
         update { it.copy(setTimer = timer, restEndsAt = null).updateSet(exKey, setKey) { x -> x.copy(goal = target ?: x.goal) } }
     }
@@ -205,10 +207,13 @@ class ActiveWorkout(context: Context, private val repo: Repository, private val 
 
     fun cancelSetTimer() = update { it.copy(setTimer = null) }
 
-    /** Logs the time on the set and ticks it, which starts the rest timer as usual. */
+    /**
+     * Logs the time on the set and ticks it, which starts the rest timer as usual. Stopping just past
+     * the goal logs the goal, so the moment it takes to tap Done isn't counted as time held.
+     */
     fun finishSetTimer() {
         val t = _session.value?.setTimer ?: return
-        val seconds = (t.elapsedMillis(System.currentTimeMillis()) / 1000).toInt()
+        val seconds = t.loggedSeconds(System.currentTimeMillis())
         update { s -> s.copy(setTimer = null).let { if (seconds > 0) it.updateSet(t.exKey, t.setKey) { x -> x.copy(seconds = seconds) } else it } }
         toggleSet(t.exKey, t.setKey)
     }

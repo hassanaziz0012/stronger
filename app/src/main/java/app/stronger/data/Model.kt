@@ -120,9 +120,18 @@ data class SetTimer(
     val targetSeconds: Int? = null,
     /** Last time's seconds when short of the goal: a mark to pass on the way there. */
     val milestoneSeconds: Int? = null,
+    /** Seconds past the goal that count as reaction time: stopping within them logs the goal. */
+    val graceSeconds: Int = 0,
 ) {
     /** Milliseconds timed so far; negative while still counting down to the start. */
     fun elapsedMillis(now: Long): Long = (pausedAt ?: now) - startedAt
+
+    /** Whole seconds to log if stopped [now]: the goal while within [graceSeconds] past it, else the time held. */
+    fun loggedSeconds(now: Long): Int {
+        val raw = (elapsedMillis(now) / 1000).toInt()
+        val t = targetSeconds ?: return raw
+        return if (raw > t && raw <= t + graceSeconds) t else raw
+    }
     val paused get() = pausedAt != null
 }
 

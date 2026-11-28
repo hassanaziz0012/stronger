@@ -124,6 +124,17 @@ class LogicTest {
         assertEquals(5_000, t.copy(pausedAt = 15_000).elapsedMillis(60_000))
     }
 
+    @Test fun setTimerLogsTheGoalWhenStoppedJustPastIt() {
+        val t = SetTimer(exKey = 1, setKey = 2, startedAt = 0, targetSeconds = 30, graceSeconds = 5)
+        assertEquals(25, t.loggedSeconds(25_400))
+        assertEquals(30, t.loggedSeconds(30_900))
+        assertEquals(30, t.loggedSeconds(32_500))
+        assertEquals(30, t.loggedSeconds(35_999))
+        assertEquals(36, t.loggedSeconds(36_000))
+        assertEquals(33, t.copy(graceSeconds = 0).loggedSeconds(33_000))
+        assertEquals(33, t.copy(targetSeconds = null).loggedSeconds(33_000))
+    }
+
     @Test fun restPauseAddsUpToTheGoalAndEditsKeepTheTotal() {
         val s = set(60.0, 8).addPause(12)
         assertEquals(12, s.reps)

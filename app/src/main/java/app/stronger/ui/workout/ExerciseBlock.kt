@@ -234,6 +234,8 @@ fun ExerciseBlock(
     onTimeSet: (exKey: Long, setKey: Long) -> Unit = { _, _ -> },
     /** Saves the exercise's sticky note, which shows in every workout; null where there is none (templates). */
     onStickyNote: ((String) -> Unit)? = null,
+    /** Called after a note is swiped away, with a message and a way to bring it back. */
+    onNoteDeleted: (message: String, undo: () -> Unit) -> Unit = { _, _ -> },
     /** Adds a rest-pause aiming for [goal] reps; live workouts also restart the rest from it. */
     onAddPause: (exKey: Long, setKey: Long, goal: Int?) -> Unit = { e, st, goal -> store.update { it.updateSet(e, st) { x -> x.addPause(goal) } } },
 ) {
@@ -385,7 +387,11 @@ fun ExerciseBlock(
                     NoteField(
                         text = sticky, sticky = true,
                         onChange = { v -> sticky = v; onStickyNote(v) },
-                        onDelete = { editingSticky = false; sticky = ""; onStickyNote("") },
+                        onDelete = {
+                            val was = sticky
+                            editingSticky = false; sticky = ""; onStickyNote("")
+                            if (was.isNotBlank()) onNoteDeleted("Sticky note deleted") { sticky = was; onStickyNote(was) }
+                        },
                         onTogglePin = {
                             store.update { it.updateExercise(ex.key) { e -> e.copy(note = joinNotes(e.note, sticky)) } }
                             sticky = ""; onStickyNote("")
@@ -398,8 +404,12 @@ fun ExerciseBlock(
                         text = ex.note, sticky = false,
                         onChange = { v -> store.update { it.updateExercise(ex.key) { e -> e.copy(note = v) } } },
                         onDelete = {
+                            val was = ex.note
                             editingNote = false
                             store.update { it.updateExercise(ex.key) { e -> e.copy(note = "") } }
+                            if (was.isNotBlank()) onNoteDeleted("Note deleted") {
+                                store.update { it.updateExercise(ex.key) { e -> e.copy(note = joinNotes(was, e.note)) } }
+                            }
                         },
                         onTogglePin = if (onStickyNote == null) null else ({
                             sticky = joinNotes(sticky, ex.note); onStickyNote(sticky)

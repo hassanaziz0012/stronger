@@ -47,6 +47,10 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarResult
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -231,6 +235,7 @@ fun SessionEditorScreen(
     val now = rememberNow()
     val scope = rememberCoroutineScope()
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
+    val snackbar = remember { SnackbarHostState() }
 
     if (!live) BackHandler { confirmLeave = true }
 
@@ -318,6 +323,12 @@ fun SessionEditorScreen(
                         onStickyNote = if (mode is EditorMode.Template || info == null) null else { v ->
                             scope.launch { c.repo.getExercise(info.id)?.let { c.repo.updateExercise(it.copy(notes = v.trim())) } }
                         },
+                        onNoteDeleted = { message, undo ->
+                            scope.launch {
+                                snackbar.currentSnackbarData?.dismiss()
+                                if (snackbar.showSnackbar(message, actionLabel = "Undo", duration = SnackbarDuration.Short) == SnackbarResult.ActionPerformed) undo()
+                            }
+                        },
                     )
                 }
                 item(key = "footer") {
@@ -340,12 +351,17 @@ fun SessionEditorScreen(
                     }
                 }
             }
+            // The snackbar sits above whichever toolbar is up.
+            Column(
+                Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 16.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+            SnackbarHost(snackbar)
             if (live) {
                 AnimatedVisibility(
                     session.setTimer == null && session.restEndsAt != null && session.restEndsAt > now,
                     enter = slideInVertically { it } + fadeIn(),
                     exit = slideOutVertically { it } + fadeOut(),
-                    modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 16.dp),
                 ) {
                     RestToolbar(session, now)
                 }
@@ -356,7 +372,6 @@ fun SessionEditorScreen(
                     session.setTimer != null,
                     enter = slideInVertically { it } + fadeIn(),
                     exit = slideOutVertically { it } + fadeOut(),
-                    modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 16.dp),
                 ) {
                     shownTimer?.let { t ->
                         val ex = session.exercises.firstOrNull { it.key == t.exKey }
@@ -367,6 +382,7 @@ fun SessionEditorScreen(
                         )
                     }
                 }
+            }
             }
         }
     }

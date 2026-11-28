@@ -35,3 +35,5 @@ Prefer `uiautomator dump` for finding tap targets; shrink screenshots before rea
 - `ModalBottomSheet`s with text fields need `skipPartiallyExpanded = true` and `imePadding()`, or the keyboard hides their buttons.
 - `SessionSet.goal` / `SetEntity.goal` is what a set aimed for (reps, or seconds for duration). It's captured when a workout starts and when a set timer starts, and `readyToProgress` reads it.
 - Health Connect writes use `clientRecordId`s (`workout-<id>`, `measurement-<id>`) so re-syncs replace rather than duplicate.
+- Cloud sync (`CloudSync.kt`) mirrors Room to `cloud/` (Worker + D1). A new Room column needs a matching D1 migration in `cloud/migrations`, the column in the Worker's `TABLES`, and the field in the entity's `cloudRow()`. Deploy with `cd cloud && npm run deploy`. Tokens are in `cloud/.secrets` (gitignored).
+- Health Connect daily data lives in Room's `health_days` (id = epoch day; sleep counts on the day you woke) and `health_sessions` (other apps' workouts), filled by `HealthSync.collectDaily()` on app open, after granting access, and in the periodic cloud sync (needs the background-read permission).

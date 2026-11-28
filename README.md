@@ -43,12 +43,13 @@ A workout tracker for Android in the spirit of Strong, built with Jetpack Compos
 
 **Body and health**
 - Body weight with a smoothed trend (so daily swings don't mislead) and 7/30/90-day changes, plus body fat and tape measurements (waist, chest, arms, …) in cm or inches.
-- Health Connect: finished workouts are written as exercise sessions (strength, calisthenics or the cardio type), body weight and body fat go both ways, and edits and deletes follow. Weight from scales and other apps comes in, including deletions. The profile shows the last week's cardio against 150 minutes, steps, resting heart rate and sleep.
+- Health Connect: finished workouts are written as exercise sessions (strength, calisthenics or the cardio type), body weight and body fat go both ways, and edits and deletes follow. Weight from scales and other apps comes in, including deletions. The profile shows the last week's cardio against 150 minutes, steps, resting heart rate and sleep. Steps, resting heart rate, sleep and other apps' workouts are also stored per day (two years back on first connect, then the last two weeks refreshed on each open and every few hours in the background), so they sync to the cloud.
 
 **Data**
 - Import from Strong: in Strong go to Settings → Export data, then pick the CSV in Stronger's Settings. Both the older comma and newer semicolon formats work. Exercises are matched by name, unknown ones become custom exercises, and records are recalculated. Re-importing skips workouts already present.
 - Back up everything (including measurements) to a JSON file and restore it on any phone.
 - kg or lbs (stored internally as kg), default rest, weekly goal, bar weight and available plates.
+- Cloud sync: mirror everything to your own Stronger server (a Cloudflare Worker over D1) and browse it in a Material 3 web app (including a Health page for steps, sleep, resting heart rate and other apps' workouts). It syncs by itself a few seconds after any change and checks in every few hours, sending only the rows that changed; see `cloud/`.
 
 ## Build
 
@@ -72,6 +73,30 @@ app/src/main/java/app/stronger/
   service/   WorkoutService: foreground notification / Live Update and rest alerts
   ui/        Navigation, theme, formatting, charts and one package per tab
 ```
+
+## Cloud
+
+`cloud/` is the server: one Cloudflare Worker (`stronger-cloud`) with a D1 database (`stronger`) and the web app as static assets.
+
+```
+cloud/
+  migrations/  D1 schema: a mirror of the Room tables in snake_case, plus meta (unit, weekly goal, wallpaper colour, timezone)
+  worker/      POST /api/sync (phone writes), GET /api/* (reads), bearer-token auth
+  web/         Preact + Vite web app, Material 3 with the phone's wallpaper colour
+```
+
+Two secrets: `SYNC_TOKEN` (the phone; reads and writes) and `READ_TOKEN` (the web app and anything else; read-only).
+
+```bash
+cd cloud
+npm install
+npm run deploy                                    # build, apply migrations, deploy
+npx wrangler secret put SYNC_TOKEN                # once, and again to rotate
+npx wrangler secret put READ_TOKEN
+npm run dev                                       # web app locally against the deployed API
+```
+
+On the phone: Settings → Cloud sync, enter the server address and the sync token. The phone keeps a manifest of what the server holds (`files/cloud_manifest.json`) and diffs against it, so a sync after a workout is a few dozen rows. If the server's row counts ever disagree with the phone, it re-uploads everything.
 
 ## Fonts
 

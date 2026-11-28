@@ -15,6 +15,7 @@ import androidx.health.connect.client.records.StepsRecord
 import androidx.health.connect.client.records.WeightRecord
 import androidx.health.connect.client.records.metadata.DataOrigin
 import androidx.health.connect.client.records.metadata.Metadata
+import androidx.health.connect.client.request.AggregateGroupByPeriodRequest
 import androidx.health.connect.client.request.AggregateRequest
 import androidx.health.connect.client.request.ChangesTokenRequest
 import androidx.health.connect.client.request.ReadRecordsRequest
@@ -23,12 +24,16 @@ import androidx.health.connect.client.units.kilograms
 import androidx.health.connect.client.units.percent
 import app.stronger.data.AppDatabase
 import app.stronger.data.Equipment
+import app.stronger.data.HealthDayEntity
+import app.stronger.data.HealthSessionEntity
 import app.stronger.data.MeasureKind
 import app.stronger.data.MeasurementEntity
 import app.stronger.data.SettingsStore
 import app.stronger.data.WorkoutEntity
 import java.time.Instant
 import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.Period
 import java.time.ZoneId
 import kotlin.reflect.KClass
 import kotlinx.coroutines.CoroutineScope
@@ -84,6 +89,12 @@ class HealthSync(
                     HealthConnectFeatures.FEATURE_STATUS_AVAILABLE
             }.getOrDefault(false)
             if (history) add(HealthPermission.PERMISSION_READ_HEALTH_DATA_HISTORY)
+            // Lets the periodic cloud sync pick up steps and sleep while the app is closed.
+            val background = runCatching {
+                client.features.getFeatureStatus(HealthConnectFeatures.FEATURE_READ_HEALTH_DATA_IN_BACKGROUND) ==
+                    HealthConnectFeatures.FEATURE_STATUS_AVAILABLE
+            }.getOrDefault(false)
+            if (background) add(HealthPermission.PERMISSION_READ_HEALTH_DATA_IN_BACKGROUND)
         }
     }
 
@@ -182,7 +193,7 @@ class HealthSync(
         val now = System.currentTimeMillis()
         if (now - lastImport < 5 * 60_000) return
         lastImport = now
-        background { refreshGranted(); importBody() }
+        background { refreshGranted(); importBody(); collectDaily() }
     }
 
     /**
@@ -203,7 +214,9 @@ class HealthSync(
             records.chunked(500).forEach { client.insertRecords(it) }
             removeOrphans(type, mine.map { measurementKey(it.id) }.toSet())
         }
-        return SyncResult(written, importBody())
+        val imported = importBody()
+        runCatching { collectDaily(full = true) }
+        return SyncResult(written, imported)
     }
 
     private suspend fun <T : Record> removeOrphans(type: KClass<T>, keep: Set<String>) {
@@ -269,6 +282,71 @@ class HealthSync(
         return count
     }
 
+    // ---- Daily activity and recovery, stored ----
+
+    private val dailyPrefs by lazy { context.getSharedPreferences("health_daily", Context.MODE_PRIVATE) }
+
+    /**
+     * Stores a per-day summary (steps, resting heart rate, sleep, other apps' workouts) and the
+     * workouts other apps recorded, so they sync to the cloud with everything else. The first run
+     * reads back [BACKFILL_DAYS] (Health Connect itself may hold less); later runs re-read the last
+     * [RECENT_DAYS], since today's steps keep growing and watches upload late. Only rows that
+     * changed are written. Returns how many rows changed.
+     */
+    suspend fun collectDaily(full: Boolean = !dailyPrefs.getBoolean(K_BACKFILLED, false)): Int {
+        if (!available || !settings.current().healthConnect) return 0
+        refreshGranted()
+        val readSteps = canRead(StepsRecord::class)
+        val readHeart = canRead(RestingHeartRateRecord::class)
+        val readSleep = canRead(SleepSessionRecord::class)
+        val readSessions = canRead(ExerciseSessionRecord::class)
+        if (!readSteps && !readHeart && !readSleep && !readSessions) return 0
+
+        val z = zone
+        val today = LocalDate.now(z)
+        val first = today.minusDays(if (full) BACKFILL_DAYS else RECENT_DAYS)
+        val from = first.atStartOfDay()
+        val to = today.plusDays(1).atStartOfDay()
+        val fromInstant = from.atZone(z).toInstant()
+        val toInstant = to.atZone(z).toInstant()
+
+        val steps = if (readSteps) perDay(StepsRecord.COUNT_TOTAL, from, to) else emptyMap()
+        val heart = if (readHeart) perDay(RestingHeartRateRecord.BPM_AVG, from, to) else emptyMap()
+        // A night that ends on the first day started the evening before.
+        val nights = if (readSleep) readAll(SleepSessionRecord::class, TimeRangeFilter.between(fromInstant.minusSeconds(86_400), toInstant))
+            .map { r ->
+                val awake = r.stages.filter { it.stage in awakeStages }.sumOf { it.endTime.epochSecond - it.startTime.epochSecond }
+                Night(r.startTime.toEpochMilli(), r.endTime.toEpochMilli(), ((r.endTime.epochSecond - r.startTime.epochSecond - awake) / 60).toInt())
+            } else emptyList()
+        val sessions = if (readSessions) readAll(ExerciseSessionRecord::class, TimeRangeFilter.between(fromInstant, toInstant))
+            .filter { it.metadata.dataOrigin.packageName != own }
+            .map {
+                HealthSessionEntity(
+                    hcId = it.metadata.id, title = it.title ?: typeLabel(it.exerciseType), exerciseType = it.exerciseType,
+                    typeLabel = typeLabel(it.exerciseType), startedAt = it.startTime.toEpochMilli(), endedAt = it.endTime.toEpochMilli(),
+                    source = it.metadata.dataOrigin.packageName,
+                )
+            } else emptyList()
+
+        val days = dailySummaries(first, today, z, steps, heart, nights, sessions)
+        val changed = db.health().replaceFrom(first.toEpochDay(), today.toEpochDay(), days, fromInstant.toEpochMilli(), sessions)
+        if (full) dailyPrefs.edit().putBoolean(K_BACKFILLED, true).apply()
+        return changed
+    }
+
+    private suspend fun <T : Any> perDay(metric: androidx.health.connect.client.aggregate.AggregateMetric<T>, from: LocalDateTime, to: LocalDateTime): Map<LocalDate, T> {
+        val out = mutableMapOf<LocalDate, T>()
+        // Health Connect caps how much one grouped request covers, so go a few months at a time.
+        var start = from
+        while (start < to) {
+            val end = minOf(start.plusDays(90), to)
+            client.aggregateGroupByPeriod(AggregateGroupByPeriodRequest(setOf(metric), TimeRangeFilter.between(start, end), Period.ofDays(1)))
+                .forEach { g -> g.result[metric]?.let { out[g.startTime.toLocalDate()] = it } }
+            start = end
+        }
+        return out
+    }
+
     // ---- Activity and recovery ----
 
     suspend fun activity(now: Instant = Instant.now()): HealthActivity? {
@@ -303,6 +381,53 @@ class HealthSync(
     }
 
     companion object {
+        private const val K_BACKFILLED = "backfilled"
+        const val BACKFILL_DAYS = 730L
+        const val RECENT_DAYS = 14L
+
+        private val awakeStages = setOf(
+            SleepSessionRecord.STAGE_TYPE_AWAKE, SleepSessionRecord.STAGE_TYPE_OUT_OF_BED, SleepSessionRecord.STAGE_TYPE_AWAKE_IN_BED,
+        )
+
+        /** A sleep session: when it started and ended, and the minutes actually asleep. */
+        data class Night(val start: Long, val end: Long, val asleepMinutes: Int)
+
+        /**
+         * One row per day from [first] to [last] that has anything. Sleep goes to the day it ended
+         * on (the morning you woke up), other apps' workouts to the day they started.
+         */
+        internal fun dailySummaries(
+            first: LocalDate,
+            last: LocalDate,
+            zone: ZoneId,
+            steps: Map<LocalDate, Long>,
+            heart: Map<LocalDate, Long>,
+            nights: List<Night>,
+            sessions: List<HealthSessionEntity>,
+        ): List<HealthDayEntity> {
+            fun day(t: Long) = Instant.ofEpochMilli(t).atZone(zone).toLocalDate()
+            val sleep = nights.filter { it.asleepMinutes > 0 }.groupBy { day(it.end) }
+            val exercise = sessions.groupBy { day(it.startedAt) }
+                .mapValues { (_, l) -> l.sumOf { ((it.endedAt - it.startedAt) / 60_000).toInt() } }
+            val out = mutableListOf<HealthDayEntity>()
+            var d = first
+            while (!d.isAfter(last)) {
+                val n = sleep[d]
+                val longest = n?.maxBy { it.end - it.start }
+                val row = HealthDayEntity(
+                    id = d.toEpochDay(), date = d.toString(),
+                    steps = steps[d]?.takeIf { it > 0 },
+                    restingHeartRate = heart[d],
+                    sleepMinutes = n?.sumOf { it.asleepMinutes },
+                    sleepStart = longest?.start, sleepEnd = longest?.end,
+                    exerciseMinutes = exercise[d]?.takeIf { it > 0 },
+                )
+                if (row.steps != null || row.restingHeartRate != null || row.sleepMinutes != null || row.exerciseMinutes != null) out += row
+                d = d.plusDays(1)
+            }
+            return out
+        }
+
         private val nonCardio = setOf(
             ExerciseSessionRecord.EXERCISE_TYPE_STRENGTH_TRAINING, ExerciseSessionRecord.EXERCISE_TYPE_WEIGHTLIFTING,
             ExerciseSessionRecord.EXERCISE_TYPE_CALISTHENICS, ExerciseSessionRecord.EXERCISE_TYPE_STRETCHING,

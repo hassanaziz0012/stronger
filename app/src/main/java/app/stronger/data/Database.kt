@@ -123,6 +123,92 @@ data class MeasurementEntity(
     val hcId: String? = null,
 )
 
+/**
+ * One local day of activity and recovery from Health Connect. [id] is the day's epoch day.
+ * Sleep belongs to the day you woke up on. Null fields had no data or weren't shared.
+ */
+@Serializable
+@Entity(tableName = "health_days")
+data class HealthDayEntity(
+    @PrimaryKey val id: Long,
+    /** ISO date, e.g. 2026-11-28. */
+    val date: String,
+    val steps: Long? = null,
+    /** Average resting heart rate, bpm. */
+    val restingHeartRate: Long? = null,
+    /** Time asleep (awake stages excluded) in sessions that ended this day. */
+    val sleepMinutes: Int? = null,
+    /** Bedtime and wake time of the longest of those sessions. */
+    val sleepStart: Long? = null,
+    val sleepEnd: Long? = null,
+    /** Minutes of workouts other apps recorded (runs, rides, watch sessions). */
+    val exerciseMinutes: Int? = null,
+)
+
+/** A workout another app (a watch, a running app) wrote to Health Connect. */
+@Serializable
+@Entity(tableName = "health_sessions", indices = [Index("hcId", unique = true), Index("startedAt")])
+data class HealthSessionEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val hcId: String,
+    val title: String,
+    /** Health Connect's ExerciseSessionRecord exercise type. */
+    val exerciseType: Int,
+    /** A short name for the type: Run, Ride, Walk... */
+    val typeLabel: String,
+    val startedAt: Long,
+    val endedAt: Long,
+    /** The app that recorded it. */
+    val source: String,
+)
+
+@Dao
+interface HealthDao {
+    @Query("SELECT * FROM health_days")
+    suspend fun allDays(): List<HealthDayEntity>
+
+    @Query("SELECT * FROM health_days WHERE id BETWEEN :from AND :to")
+    suspend fun days(from: Long, to: Long): List<HealthDayEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun upsertDays(d: List<HealthDayEntity>)
+
+    @Query("DELETE FROM health_days WHERE id IN (:ids)")
+    suspend fun deleteDays(ids: List<Long>)
+
+    @Query("SELECT * FROM health_sessions")
+    suspend fun allSessions(): List<HealthSessionEntity>
+
+    @Query("SELECT * FROM health_sessions WHERE startedAt >= :from")
+    suspend fun sessionsFrom(from: Long): List<HealthSessionEntity>
+
+    @Insert suspend fun insertSessions(s: List<HealthSessionEntity>)
+    @Update suspend fun updateSessions(s: List<HealthSessionEntity>)
+
+    @Query("DELETE FROM health_sessions WHERE id IN (:ids)")
+    suspend fun deleteSessions(ids: List<Long>)
+
+    /** Brings days and sessions from [from] on in line with what Health Connect holds now, touching only what changed. */
+    @Transaction
+    suspend fun replaceFrom(fromDay: Long, toDay: Long, days: List<HealthDayEntity>, fromMillis: Long, sessions: List<HealthSessionEntity>): Int {
+        val oldDays = days(fromDay, toDay).associateBy { it.id }
+        val newDays = days.associateBy { it.id }
+        val changedDays = days.filter { oldDays[it.id] != it }
+        val goneDays = oldDays.keys.filter { it !in newDays }
+        if (changedDays.isNotEmpty()) upsertDays(changedDays)
+        if (goneDays.isNotEmpty()) deleteDays(goneDays)
+
+        val oldSessions = sessionsFrom(fromMillis).associateBy { it.hcId }
+        val fresh = sessions.associateBy { it.hcId }
+        val added = sessions.filter { it.hcId !in oldSessions }
+        val updated = sessions.mapNotNull { s -> oldSessions[s.hcId]?.let { old -> s.copy(id = old.id).takeIf { it != old } } }
+        val gone = oldSessions.values.filter { it.hcId !in fresh }.map { it.id }
+        if (added.isNotEmpty()) insertSessions(added)
+        if (updated.isNotEmpty()) updateSessions(updated)
+        if (gone.isNotEmpty()) deleteSessions(gone)
+        return changedDays.size + goneDays.size + added.size + updated.size + gone.size
+    }
+}
+
 data class SetWithWorkout(
     @Embedded val set: SetEntity,
     val startedAt: Long,
@@ -300,10 +386,13 @@ interface MaintenanceDao {
 }
 
 @Database(
-    entities = [ExerciseEntity::class, WorkoutEntity::class, SetEntity::class, TemplateEntity::class, MeasurementEntity::class],
-    version = 6,
+    entities = [
+        ExerciseEntity::class, WorkoutEntity::class, SetEntity::class, TemplateEntity::class, MeasurementEntity::class,
+        HealthDayEntity::class, HealthSessionEntity::class,
+    ],
+    version = 7,
     exportSchema = true,
-    autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3), AutoMigration(from = 3, to = 4), AutoMigration(from = 4, to = 5), AutoMigration(from = 5, to = 6)],
+    autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3), AutoMigration(from = 3, to = 4), AutoMigration(from = 4, to = 5), AutoMigration(from = 5, to = 6), AutoMigration(from = 6, to = 7)],
 )
 @TypeConverters(Converters::class)
 abstract class AppDatabase : RoomDatabase() {
@@ -312,6 +401,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun templates(): TemplateDao
     abstract fun measurements(): MeasurementDao
     abstract fun maintenance(): MaintenanceDao
+    abstract fun health(): HealthDao
 
     companion object {
         fun create(context: Context): AppDatabase =

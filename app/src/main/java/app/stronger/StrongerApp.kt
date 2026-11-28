@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.Context
 import app.stronger.data.ActiveWorkout
 import app.stronger.data.AppDatabase
+import app.stronger.data.CloudSync
 import app.stronger.data.Repository
 import app.stronger.data.SettingsStore
 import app.stronger.health.HealthSync
@@ -31,10 +32,12 @@ class AppContainer(private val app: Application) {
     val health = HealthSync(app, db, settings, scope)
     val repo = Repository(db, settings, health)
     val active = ActiveWorkout(app, repo, scope)
+    val cloud = CloudSync(app, db, settings)
 
     init {
         scope.launch { repo.seedIfNeeded() }
         scope.launch { GoalReminder.schedule(app) }
+        cloud.start(scope)
         scope.launch {
             active.session.map { it != null }.distinctUntilChanged().collect { running ->
                 if (running) WorkoutService.start(app) else WorkoutService.stop(app)

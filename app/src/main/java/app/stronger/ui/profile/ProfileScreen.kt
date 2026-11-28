@@ -25,6 +25,7 @@ import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.outlined.Backup
+import androidx.compose.material.icons.outlined.CloudSync
 import androidx.compose.material.icons.outlined.FileDownload
 import androidx.compose.material.icons.outlined.Flag
 import androidx.compose.material.icons.outlined.HourglassTop
@@ -80,6 +81,7 @@ import app.stronger.data.Pr
 import app.stronger.data.StrongCsvImporter
 import app.stronger.data.WeightUnit
 import app.stronger.ui.Nav
+import app.stronger.ui.rememberNow
 import app.stronger.ui.charts.BarChart
 import app.stronger.ui.clean
 import app.stronger.ui.components.EmptyState
@@ -245,6 +247,8 @@ fun SettingsScreen(nav: Nav) {
     var busy by remember { mutableStateOf<String?>(null) }
     var message by remember { mutableStateOf<Pair<String, String>?>(null) }
     var pendingRestore by remember { mutableStateOf<Uri?>(null) }
+    val cloudStatus by c.cloud.status.collectAsStateWithLifecycle()
+    val now = rememberNow(30_000)
 
     fun update(f: (AppSettings) -> AppSettings) = scope.launch { c.settings.update(f) }
     val connectHealth = rememberHealthConnect { ok ->
@@ -446,6 +450,9 @@ fun SettingsScreen(nav: Nav) {
             }
             group("Your data") {
                 listOf(
+                    {
+                        Row1(Icons.Outlined.CloudSync, "Cloud sync", cloudStatus.summary(now), it, onClick = { nav.cloudSync() })
+                    },
                     {
                         Row1(Icons.Outlined.FileDownload, "Import from Strong", "In Strong: Settings → Export data, then pick the CSV here", it,
                             onClick = { importCsv.launch(arrayOf("text/*", "application/csv", "application/octet-stream")) })

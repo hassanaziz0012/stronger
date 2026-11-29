@@ -11,21 +11,21 @@ class LogicTest {
 
     @Test fun prMarksOnlyTheBestSetPerRecord() {
         val sets = listOf(set(100.0, 5), set(105.0, 3), set(90.0, 10))
-        val out = computePrMasks(sets, TrackingType.WEIGHT_REPS, Bests(weight = 100.0, oneRm = 115.0, volume = 800.0), hasHistory = true)
+        val out = computePrMasks(sets, TrackingType.WEIGHT_REPS, Bests(weight = 100.0, oneRm = 115.0, volume = 800.0))
         assertEquals(0, out[0].prMask)
         assertEquals(Pr.WEIGHT, out[1].prMask) // 105 kg beats 100; 1RM 115.5 vs 90×10 = 120
         assertEquals(Pr.ONE_RM or Pr.VOLUME, out[2].prMask)
     }
 
     @Test fun noRecordsWithoutHistoryOrForWarmups() {
-        val first = computePrMasks(listOf(set(100.0, 5)), TrackingType.WEIGHT_REPS, null, hasHistory = false)
+        val first = computePrMasks(listOf(set(100.0, 5)), TrackingType.WEIGHT_REPS, null)
         assertEquals(0, first[0].prMask)
-        val warm = computePrMasks(listOf(set(200.0, 5, type = SetType.WARMUP)), TrackingType.WEIGHT_REPS, Bests(), hasHistory = true)
+        val warm = computePrMasks(listOf(set(200.0, 5, type = SetType.WARMUP)), TrackingType.WEIGHT_REPS, Bests())
         assertEquals(0, warm[0].prMask)
     }
 
     @Test fun undoneSetsNeverCount() {
-        val out = computePrMasks(listOf(set(200.0, 5, done = false)), TrackingType.WEIGHT_REPS, Bests(), hasHistory = true)
+        val out = computePrMasks(listOf(set(200.0, 5, done = false)), TrackingType.WEIGHT_REPS, Bests())
         assertEquals(0, out[0].prMask)
     }
 
@@ -153,7 +153,7 @@ class LogicTest {
 
     @Test fun restPausedRepsCountForVolumeButNotStrength() {
         val paused = set(100.0, 12).copy(pauseReps = listOf(1, 3))
-        val out = computePrMasks(listOf(paused), TrackingType.WEIGHT_REPS, Bests(weight = 100.0, oneRm = 130.0, volume = 1000.0), hasHistory = true)
+        val out = computePrMasks(listOf(paused), TrackingType.WEIGHT_REPS, Bests(weight = 100.0, oneRm = 130.0, volume = 1000.0))
         // 100×12 is a volume record, but 1RM goes by the straight 8: 126.7 < 130.
         assertEquals(Pr.VOLUME, out[0].prMask)
         val entity = SetEntity(workoutId = 1, exerciseId = 1, exerciseIndex = 0, setIndex = 0, weightKg = 100.0, reps = 12, pauseReps = listOf(1, 3))
@@ -238,5 +238,23 @@ class LogicTest {
         )).withGoals { if (it == 1L) TrackingType.WEIGHT_REPS else TrackingType.DURATION }
         assertEquals(listOf(10, null, 90), s.exercises.flatMap { it.sets }.map { it.goal })
         assertEquals(listOf(50.0, null, null), s.exercises.flatMap { it.sets }.map { it.goalKg })
+    }
+
+    @Test fun csvFullParseMultilineNoteAndDecimalComma() {
+        val comma = "Date,Workout Name,Duration,Exercise Name,Set Order,Weight,Reps,Distance,Seconds,Notes,Workout Notes,RPE\n" +
+            "2024-01-02 18:00:00,Push,1h 5m,Bench Press (Barbell),1,60,8,0,0,\"line one\nline \"\"two\"\"\",,8\n" +
+            "2024-01-02 18:00:00,Push,1h 5m,Bench Press (Barbell),2,62.5,6,0,0,,,\n"
+        val (rows, _) = StrongCsvImporter.parseRows(comma, WeightUnit.KG)
+        assertEquals(2, rows.size)
+        assertEquals("line one\nline \"two\"", rows[0].note)
+        assertEquals(2, rows[0].rir)
+        assertEquals(62.5, rows[1].weight!!, 1e-9)
+
+        val semi = "Date;Workout Name;Duration;Exercise Name;Set Order;Weight (kg);Reps;Distance (meters);Seconds;Notes;Workout Notes;RPE\n" +
+            "2024-01-03 10:00:00;Pull;45m;Row;1;22,5;10;0;0;\"a;b\nc\";;\n"
+        val (srows, _) = StrongCsvImporter.parseRows(semi, WeightUnit.KG)
+        assertEquals(1, srows.size)
+        assertEquals(22.5, srows[0].weight!!, 1e-9)
+        assertEquals("a;b\nc", srows[0].note)
     }
 }

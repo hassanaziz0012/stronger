@@ -25,16 +25,16 @@ class AssistedAndVolumeTest {
     @Test fun lessAssistanceIsTheRecordNotMore() {
         val previous = bestsOf(listOf(entity(1, 30.0, 8)))
         assertEquals(30.0, previous.assist!!, 0.0)
-        val out = computePrMasks(listOf(set(40.0, 6), set(25.0, 5)), TrackingType.WEIGHT_REPS, previous, hasHistory = true, assisted = true)
+        val out = computePrMasks(listOf(set(40.0, 6), set(25.0, 5)), TrackingType.WEIGHT_REPS, previous, assisted = true)
         assertEquals(0, out[0].prMask) // more help: no trophy of any kind
         assertEquals(Pr.ASSIST, out[1].prMask)
     }
 
     @Test fun assistedRepsRecordAndNoLoadRecords() {
         val previous = bestsOf(listOf(entity(1, 30.0, 8)))
-        val out = computePrMasks(listOf(set(30.0, 10)), TrackingType.WEIGHT_REPS, previous, hasHistory = true, assisted = true)
+        val out = computePrMasks(listOf(set(30.0, 10)), TrackingType.WEIGHT_REPS, previous, assisted = true)
         assertEquals(Pr.REPS, out[0].prMask)
-        val heavier = computePrMasks(listOf(set(60.0, 8)), TrackingType.WEIGHT_REPS, previous, hasHistory = true, assisted = true)
+        val heavier = computePrMasks(listOf(set(60.0, 8)), TrackingType.WEIGHT_REPS, previous, assisted = true)
         assertEquals(0, heavier[0].prMask)
     }
 

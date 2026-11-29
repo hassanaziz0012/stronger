@@ -6,3 +6,4 @@ local.properties
 .kotlin/
 captures/
 Screenshot_*.png
+keystore.properties

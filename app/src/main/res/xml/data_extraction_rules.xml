@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Keeps the cloud token and per-device sync bookkeeping out of Google backups and phone-to-phone transfers. -->
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="sharedpref" path="cloud_sync.xml" />
+        <exclude domain="sharedpref" path="health_daily.xml" />
+        <exclude domain="file" path="cloud_manifest.json" />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="sharedpref" path="cloud_sync.xml" />
+        <exclude domain="sharedpref" path="health_daily.xml" />
+        <exclude domain="file" path="cloud_manifest.json" />
+    </device-transfer>
+</data-extraction-rules>

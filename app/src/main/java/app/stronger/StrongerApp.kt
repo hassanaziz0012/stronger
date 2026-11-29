@@ -21,6 +21,7 @@ class StrongerApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        WorkoutService.createChannels(this)
         container = AppContainer(this)
     }
 }
@@ -30,7 +31,7 @@ class AppContainer(private val app: Application) {
     val db = AppDatabase.create(app)
     val settings = SettingsStore(app)
     val health = HealthSync(app, db, settings, scope)
-    val repo = Repository(db, settings, health)
+    val repo = Repository(db, settings, health, scope)
     val active = ActiveWorkout(app, repo, scope)
     val cloud = CloudSync(app, db, settings)
 

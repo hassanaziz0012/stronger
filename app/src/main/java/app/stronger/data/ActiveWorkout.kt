@@ -93,7 +93,7 @@ class ActiveWorkout(context: Context, private val repo: Repository, private val 
         val bests = _bests.value
         return s.copy(exercises = s.exercises.map { ex ->
             val info = _exercises[ex.exerciseId] ?: return@map ex
-            ex.copy(sets = computePrMasks(ex.sets, info.tracking, bests[ex.exerciseId], bests.containsKey(ex.exerciseId), info.isAssisted))
+            ex.copy(sets = computePrMasks(ex.sets, info.tracking, bests[ex.exerciseId], info.isAssisted))
         })
     }
 
@@ -131,6 +131,8 @@ class ActiveWorkout(context: Context, private val repo: Repository, private val 
             return
         }
         val hint = suggestionFor(ex, index, _previous.value[ex.exerciseId], _exercises[ex.exerciseId], unit)
+        // Nothing to fill it with (no target, no history): leave it for the lifter to enter numbers.
+        if (set.applyHint(hint).isBlank) return
         update { it.updateSet(exKey, setKey) { x -> x.applyHint(hint).copy(done = true, doneAt = System.currentTimeMillis()) } }
         val inSuperset = ex.supersetId != null
         val lastOfGroup = !inSuperset || s.exercises.last { it.supersetId == ex.supersetId }.key == exKey
@@ -151,7 +153,11 @@ class ActiveWorkout(context: Context, private val repo: Repository, private val 
     fun completeNextSet() {
         val s = _session.value ?: return
         for (ex in s.exercises) {
-            val set = ex.sets.firstOrNull { !it.done } ?: continue
+            val index = ex.sets.indexOfFirst { !it.done }
+            if (index < 0) continue
+            val set = ex.sets[index]
+            val hint = suggestionFor(ex, index, _previous.value[ex.exerciseId], _exercises[ex.exerciseId], unit)
+            if (set.applyHint(hint).isBlank && s.setTimer?.setKey != set.key) continue
             toggleSet(ex.key, set.key)
             return
         }
@@ -232,16 +238,16 @@ class ActiveWorkout(context: Context, private val repo: Repository, private val 
      * and saving is idempotent (see [Repository.finishWorkout]), so a kill between the save and
      * clearing the file can't produce a duplicate either.
      */
-    suspend fun finish(): WorkoutSummary? {
+    suspend fun finish(): Long? {
         if (!finishLock.tryLock()) return null
         _finishing.value = true
         try {
             val s = _session.value ?: return null
             val defaultRest = repo.settings.current().defaultRestSeconds
             val endedAt = s.realEnd(System.currentTimeMillis()) { ex -> ex.restSeconds ?: _exercises[ex.exerciseId]?.restSeconds ?: defaultRest }
-            val summary = repo.finishWorkout(s.copy(restEndsAt = null), endedAt)
+            val id = repo.finishWorkout(s.copy(restEndsAt = null), endedAt)
             discard()
-            return summary
+            return id
         } finally {
             _finishing.value = false
             finishLock.unlock()

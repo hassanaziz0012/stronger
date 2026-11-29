@@ -29,7 +29,9 @@ data class AppSettings(
     val keepScreenOn: Boolean = true,
     val barWeightKg: Double = 20.0,
     /** Plate sizes in the user's unit, heaviest first. */
-    val plates: List<Double> = listOf(25.0, 20.0, 15.0, 10.0, 5.0, 2.5, 1.25),
+    val plates: List<Double> = DefaultKgPlates,
+    /** The plate list for the unit that isn't selected, restored when switching back; null means that unit's defaults. */
+    val otherPlates: List<Double>? = null,
     val weeklyGoal: Int = 3,
     /** Sync workouts and body measurements with Health Connect. */
     val healthConnect: Boolean = false,
@@ -40,6 +42,26 @@ data class AppSettings(
     /** The month ("2026-10") whose recap card was last dismissed. */
     val recapDismissed: String = "",
 )
+
+val DefaultKgPlates = listOf(25.0, 20.0, 15.0, 10.0, 5.0, 2.5, 1.25)
+val DefaultLbPlates = listOf(45.0, 35.0, 25.0, 10.0, 5.0, 2.5)
+private const val BAR_KG = 20.0
+private const val BAR_LB = 45.0
+
+/**
+ * Switches the weight unit. Each unit keeps its own plate list, and a bar that was the standard
+ * one (20 kg or 45 lb) becomes the standard bar of the new unit.
+ */
+fun AppSettings.withUnit(u: WeightUnit): AppSettings {
+    if (u == unit) return this
+    val bar = when {
+        u == WeightUnit.LB && kotlin.math.abs(barWeightKg - BAR_KG) < 0.05 -> BAR_LB / WeightUnit.LB.perKg
+        u == WeightUnit.KG && kotlin.math.abs(barWeightKg * WeightUnit.LB.perKg - BAR_LB) < 0.05 -> BAR_KG
+        else -> barWeightKg
+    }
+    val restored = otherPlates ?: if (u == WeightUnit.KG) DefaultKgPlates else DefaultLbPlates
+    return copy(unit = u, barWeightKg = bar, plates = restored, otherPlates = plates)
+}
 
 class SettingsStore(private val context: Context) {
     private object K {
@@ -52,6 +74,7 @@ class SettingsStore(private val context: Context) {
         val screenOn = booleanPreferencesKey("screen_on")
         val bar = doublePreferencesKey("bar")
         val plates = stringPreferencesKey("plates")
+        val otherPlates = stringPreferencesKey("plates_other")
         val goal = intPreferencesKey("goal")
         val health = booleanPreferencesKey("health_connect")
         val effort = booleanPreferencesKey("track_effort")
@@ -59,6 +82,7 @@ class SettingsStore(private val context: Context) {
         val recapDismissed = stringPreferencesKey("recap_dismissed")
         val nudgedOn = stringPreferencesKey("nudged_on")
         val seeded = booleanPreferencesKey("seeded")
+        val seedVersion = intPreferencesKey("seed_version")
         val recordsVersion = intPreferencesKey("records_version")
         val hcToken = stringPreferencesKey("hc_changes_token")
     }
@@ -77,6 +101,7 @@ class SettingsStore(private val context: Context) {
             keepScreenOn = this[K.screenOn] ?: d.keepScreenOn,
             barWeightKg = this[K.bar] ?: d.barWeightKg,
             plates = this[K.plates]?.split(',')?.mapNotNull { it.toDoubleOrNull() } ?: d.plates,
+            otherPlates = this[K.otherPlates]?.split(',')?.mapNotNull { it.toDoubleOrNull() },
             weeklyGoal = this[K.goal] ?: d.weeklyGoal,
             healthConnect = this[K.health] ?: d.healthConnect,
             trackEffort = this[K.effort] ?: d.trackEffort,
@@ -99,6 +124,7 @@ class SettingsStore(private val context: Context) {
             p[K.screenOn] = s.keepScreenOn
             p[K.bar] = s.barWeightKg
             p[K.plates] = s.plates.joinToString(",")
+            s.otherPlates?.let { p[K.otherPlates] = it.joinToString(",") } ?: p.remove(K.otherPlates)
             p[K.goal] = s.weeklyGoal
             p[K.health] = s.healthConnect
             p[K.effort] = s.trackEffort
@@ -107,8 +133,9 @@ class SettingsStore(private val context: Context) {
         }
     }
 
-    suspend fun isSeeded(): Boolean = context.dataStore.data.first()[K.seeded] == true
-    suspend fun markSeeded() { context.dataStore.edit { it[K.seeded] = true } }
+    /** 0 when never seeded; installs from before versions existed count as version 1 (the `seeded` flag). */
+    suspend fun seedVersion(): Int = context.dataStore.data.first().let { it[K.seedVersion] ?: if (it[K.seeded] == true) 1 else 0 }
+    suspend fun setSeedVersion(v: Int) { context.dataStore.edit { it[K.seedVersion] = v; it[K.seeded] = true } }
 
     /** Which revision of the record rules saved trophies were last recalculated with. */
     suspend fun recordsVersion(): Int = context.dataStore.data.first()[K.recordsVersion] ?: 0
@@ -118,9 +145,15 @@ class SettingsStore(private val context: Context) {
     suspend fun nudgedOn(): String? = context.dataStore.data.first()[K.nudgedOn]
     suspend fun setNudgedOn(day: String) { context.dataStore.edit { it[K.nudgedOn] = day } }
 
-    /** Health Connect changes token for incremental body-measurement imports. */
-    suspend fun healthToken(): String? = context.dataStore.data.first()[K.hcToken]
+    /**
+     * Health Connect changes token for incremental body-measurement imports. It's per device, so it
+     * lives in health_daily.xml (left out of backups, see data_extraction_rules.xml) rather than the
+     * backed-up DataStore; the old DataStore copy is dropped on the next write.
+     */
+    private val hcPrefs get() = context.getSharedPreferences("health_daily", Context.MODE_PRIVATE)
+    fun healthToken(): String? = hcPrefs.getString("hc_changes_token", null)
     suspend fun setHealthToken(token: String?) {
-        context.dataStore.edit { if (token == null) it.remove(K.hcToken) else it[K.hcToken] = token }
+        hcPrefs.edit().apply { if (token == null) remove("hc_changes_token") else putString("hc_changes_token", token) }.apply()
+        context.dataStore.edit { it.remove(K.hcToken) }
     }
 }

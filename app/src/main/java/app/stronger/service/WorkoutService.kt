@@ -55,7 +55,6 @@ class WorkoutService : Service() {
 
     override fun onCreate() {
         super.onCreate()
-        createChannels()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -311,29 +310,31 @@ class WorkoutService : Service() {
         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
     )
 
-    private fun createChannels() {
-        nm.createNotificationChannel(
-            NotificationChannel(ONGOING_CHANNEL, "Workout in progress", NotificationManager.IMPORTANCE_DEFAULT).apply {
-                setSound(null, null)
-                enableVibration(false)
-                setShowBadge(false)
-            }
-        )
-        nm.createNotificationChannel(NotificationChannel(REMINDER_CHANNEL, "Reminders", NotificationManager.IMPORTANCE_DEFAULT))
-        nm.createNotificationChannel(
-            NotificationChannel(ALERT_CHANNEL, "Timer alerts", NotificationManager.IMPORTANCE_HIGH).apply {
-                setSound(null, null) // Sound and vibration are played directly so settings can toggle them.
-                enableVibration(false)
-            }
-        )
-    }
-
     override fun onDestroy() {
         scope.cancel()
         super.onDestroy()
     }
 
     companion object {
+        /** Creates the notification channels; called once from [app.stronger.StrongerApp.onCreate]. */
+        fun createChannels(context: android.content.Context) {
+            val nm = context.getSystemService(NotificationManager::class.java)
+            nm.createNotificationChannel(
+                NotificationChannel(ONGOING_CHANNEL, "Workout in progress", NotificationManager.IMPORTANCE_DEFAULT).apply {
+                    setSound(null, null)
+                    enableVibration(false)
+                    setShowBadge(false)
+                }
+            )
+            nm.createNotificationChannel(NotificationChannel(REMINDER_CHANNEL, "Reminders", NotificationManager.IMPORTANCE_DEFAULT))
+            nm.createNotificationChannel(
+                NotificationChannel(ALERT_CHANNEL, "Timer alerts", NotificationManager.IMPORTANCE_HIGH).apply {
+                    setSound(null, null) // Sound and vibration are played directly so settings can toggle them.
+                    enableVibration(false)
+                }
+            )
+        }
+
         private const val ONGOING_CHANNEL = "workout"
         private const val ALERT_CHANNEL = "rest_timer"
         const val REMINDER_CHANNEL = "reminders"

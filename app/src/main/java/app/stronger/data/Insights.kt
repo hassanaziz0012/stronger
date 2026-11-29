@@ -249,12 +249,13 @@ fun monthRecap(
     val monthIds = inMonth.map { it.id }.toSet()
     val monthSets = sets.filter { it.workoutId in monthIds }
     val bodyKg = bodyWeights.maxByOrNull { it.first }?.second
+    val setsByExercise = sets.groupBy { it.exerciseId }
     val gains = monthSets.filter { tracking[it.exerciseId] == TrackingType.WEIGHT_REPS && it.type != SetType.WARMUP }
         .groupBy { it.exerciseId }
         .mapNotNull { (exId, exSets) ->
             val a = exId in assisted
-            val before = sets.filter {
-                it.exerciseId == exId && it.type != SetType.WARMUP && (startedAt[it.workoutId] ?: 0) in baseFrom until from
+            val before = (setsByExercise[exId] ?: emptyList()).filter {
+                it.type != SetType.WARMUP && (startedAt[it.workoutId] ?: 0) in baseFrom until from
             }.maxOfOrNull { it.strengthKg(a, bodyKg) } ?: return@mapNotNull null
             val gain = exSets.maxOf { it.strengthKg(a, bodyKg) } - before
             if (before > 0 && gain > 0.05) exId to gain else null

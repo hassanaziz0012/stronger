@@ -8,47 +8,20 @@ import java.time.format.DateTimeFormatter
 
 data class ImportResult(val workouts: Int, val sets: Int, val newExercises: Int, val skipped: Int)
 
+internal data class CsvRow(
+    val date: String, val name: String, val duration: String, val exercise: String, val order: String,
+    val weight: Double?, val reps: Int?, val dist: Double?, val sec: Int?, val note: String, val wNote: String,
+    val rir: Int?,
+)
+
 /** Reads the CSV that Strong's "Export data" produces (old comma and newer semicolon formats). */
 class StrongCsvImporter(private val repo: Repository) {
 
     suspend fun import(text: String, assumedUnit: WeightUnit): ImportResult {
-        val lines = text.removePrefix("﻿").lines().filter { it.isNotBlank() }
-        require(lines.size > 1) { "The file has no workouts in it" }
-        val delimiter = if (lines[0].count { it == ';' } > lines[0].count { it == ',' }) ';' else ','
-        val header = parseLine(lines[0], delimiter).map { it.trim().lowercase() }
-        fun col(vararg prefixes: String) = header.indexOfFirst { h -> prefixes.any { h.startsWith(it) } }
-        val iDate = col("date"); val iName = col("workout name"); val iDur = col("duration")
-        val iEx = col("exercise name"); val iOrder = col("set order"); val iWeight = col("weight")
-        val iReps = col("reps"); val iDist = col("distance"); val iSec = col("seconds")
-        val iNotes = header.indexOf("notes"); val iWNotes = col("workout notes"); val iRpe = col("rpe")
-        require(iDate >= 0 && iEx >= 0) { "This doesn't look like a Strong export" }
-        val weightFactor = when {
-            iWeight >= 0 && "lb" in header[iWeight] -> 1 / WeightUnit.LB.perKg
-            iWeight >= 0 && "kg" in header[iWeight] -> 1.0
-            else -> 1 / assumedUnit.perKg
-        }
-        val distFactor = if (iDist >= 0 && "meter" in header[iDist]) 0.001 else 1.0
-        val durationInSeconds = iDur >= 0 && "sec" in header[iDur]
-
-        data class Row(val date: String, val name: String, val duration: String, val exercise: String, val order: String,
-                       val weight: Double?, val reps: Int?, val dist: Double?, val sec: Int?, val note: String, val wNote: String,
-                       val rir: Int?)
-
-        val rows = lines.drop(1).mapNotNull { line ->
-            val c = parseLine(line, delimiter)
-            fun at(i: Int) = if (i in c.indices) c[i].trim() else ""
-            val order = at(iOrder)
-            if (order.equals("Rest Timer", true) || at(iEx).isBlank()) return@mapNotNull null
-            Row(
-                at(iDate), at(iName), at(iDur), at(iEx), order,
-                at(iWeight).toDoubleOrNull()?.times(weightFactor), at(iReps).toDoubleOrNull()?.toInt(),
-                at(iDist).toDoubleOrNull()?.times(distFactor), at(iSec).toDoubleOrNull()?.toInt(),
-                at(iNotes), at(iWNotes), at(iRpe).toDoubleOrNull()?.let { rpeToRir(it) },
-            )
-        }
+        val (rows, durationInSeconds) = parseRows(text, assumedUnit)
 
         val existing = repo.allExercises().associateBy { it.name.lowercase() }.toMutableMap()
-        val existingStarts = repo.database.workouts().all().map { it.startedAt }.toSet()
+        val existingStarts = repo.workoutStarts().toSet()
         var newExercises = 0
         val idFor = mutableMapOf<String, Long>()
         for ((name, exRows) in rows.groupBy { it.exercise }) {
@@ -63,15 +36,12 @@ class StrongCsvImporter(private val repo: Repository) {
                 ).also { existing[name.lowercase()] = ExerciseEntity(id = it, name = name, bodyPart = BodyPart.OTHER, equipment = Equipment.OTHER) }
             }
         }
-        val info = repo.allExercises().associateBy { it.id }
-
         val workouts = rows.groupBy { it.date to it.name }.entries.mapNotNull { (key, wRows) ->
             val start = parseDate(key.first) ?: return@mapNotNull null
             start to (key to wRows)
         }.sortedBy { it.first }
 
-        val running = mutableMapOf<Long, Bests>()
-        val history = mutableMapOf<Long, MutableList<SetEntity>>()
+        val touched = mutableSetOf<Long>()
         var imported = 0; var setCount = 0; var skipped = 0
         repo.database.withTransaction {
             for ((start, entry) in workouts) {
@@ -94,24 +64,14 @@ class StrongCsvImporter(private val repo: Repository) {
                             distanceKm = it.dist?.takeIf { d -> d != 0.0 }, done = true, rir = it.rir,
                         )
                     }
-                    val marked = computePrMasks(session, info[exId]?.tracking ?: TrackingType.WEIGHT_REPS, running[exId], running.containsKey(exId), info[exId]?.isAssisted == true)
-                    marked.mapIndexed { setIndex, s ->
-                        SetEntity(
-                            workoutId = 0, exerciseId = exId, exerciseIndex = exIndex, setIndex = setIndex, type = s.type,
-                            weightKg = s.weightKg, reps = s.reps, seconds = s.seconds, distanceKm = s.distanceKm,
-                            prMask = s.prMask, exerciseNote = note, rir = s.rir,
-                        )
-                    }
+                    session.mapIndexed { setIndex, s -> s.toSetEntity(0, exId, exIndex, setIndex, exerciseNote = note) }
                 }
-                sets.groupBy { it.exerciseId }.forEach { (exId, exSets) ->
-                    val all = history.getOrPut(exId) { mutableListOf() }
-                    all += exSets
-                    running[exId] = bestsOf(all)
-                }
+                touched += sets.map { it.exerciseId }
                 repo.insertImported(workout, sets)
                 imported++; setCount += sets.size
             }
         }
+        repo.refreshRecords(touched)
         return ImportResult(imported, setCount, newExercises, skipped)
     }
 
@@ -146,23 +106,71 @@ class StrongCsvImporter(private val repo: Repository) {
             return total
         }
 
-        internal fun parseLine(line: String, delimiter: Char): List<String> {
-            val out = mutableListOf<String>()
+        /** Parses a whole CSV, so quoted fields may contain line breaks. Blank records are dropped. */
+        internal fun parseCsv(text: String, delimiter: Char): List<List<String>> {
+            val records = mutableListOf<List<String>>()
+            var fields = mutableListOf<String>()
             val sb = StringBuilder()
             var quoted = false
             var i = 0
-            while (i < line.length) {
-                val ch = line[i]
+            fun endRecord() {
+                fields += sb.toString(); sb.clear()
+                if (fields.any { it.isNotBlank() }) records += fields
+                fields = mutableListOf()
+            }
+            while (i < text.length) {
+                val ch = text[i]
                 when {
-                    ch == '"' && quoted && i + 1 < line.length && line[i + 1] == '"' -> { sb.append('"'); i++ }
+                    ch == '"' && quoted && i + 1 < text.length && text[i + 1] == '"' -> { sb.append('"'); i++ }
                     ch == '"' -> quoted = !quoted
-                    ch == delimiter && !quoted -> { out += sb.toString(); sb.clear() }
+                    ch == delimiter && !quoted -> { fields += sb.toString(); sb.clear() }
+                    ch == '\r' && !quoted -> {}
+                    ch == '\n' && !quoted -> endRecord()
                     else -> sb.append(ch)
                 }
                 i++
             }
-            out += sb.toString()
-            return out
+            endRecord()
+            return records
+        }
+
+        internal fun parseLine(line: String, delimiter: Char): List<String> = parseCsv(line, delimiter).firstOrNull() ?: listOf("")
+
+        /** Returns the workout rows and whether the duration column is in plain seconds. */
+        internal fun parseRows(text: String, assumedUnit: WeightUnit): Pair<List<CsvRow>, Boolean> {
+            val body = text.removePrefix("\uFEFF")
+            val firstLine = body.lineSequence().firstOrNull { it.isNotBlank() } ?: ""
+            val delimiter = if (firstLine.count { it == ';' } > firstLine.count { it == ',' }) ';' else ','
+            val records = parseCsv(body, delimiter)
+            require(records.size > 1) { "The file has no workouts in it" }
+            val header = records[0].map { it.trim().lowercase() }
+            fun col(vararg prefixes: String) = header.indexOfFirst { h -> prefixes.any { h.startsWith(it) } }
+            val iDate = col("date"); val iName = col("workout name"); val iDur = col("duration")
+            val iEx = col("exercise name"); val iOrder = col("set order"); val iWeight = col("weight")
+            val iReps = col("reps"); val iDist = col("distance"); val iSec = col("seconds")
+            val iNotes = header.indexOf("notes"); val iWNotes = col("workout notes"); val iRpe = col("rpe")
+            require(iDate >= 0 && iEx >= 0) { "This doesn't look like a Strong export" }
+            val weightFactor = when {
+                iWeight >= 0 && "lb" in header[iWeight] -> 1 / WeightUnit.LB.perKg
+                iWeight >= 0 && "kg" in header[iWeight] -> 1.0
+                else -> 1 / assumedUnit.perKg
+            }
+            val distFactor = if (iDist >= 0 && "meter" in header[iDist]) 0.001 else 1.0
+            val durationInSeconds = iDur >= 0 && "sec" in header[iDur]
+            val rows = records.drop(1).mapNotNull { c ->
+                fun at(i: Int) = if (i in c.indices) c[i].trim() else ""
+                // The semicolon format may write decimals with a comma ("22,5").
+                fun num(i: Int) = at(i).let { if (delimiter == ';') it.replace(',', '.') else it }.toDoubleOrNull()
+                val order = at(iOrder)
+                if (order.equals("Rest Timer", true) || at(iEx).isBlank()) return@mapNotNull null
+                CsvRow(
+                    at(iDate), at(iName), at(iDur), at(iEx), order,
+                    num(iWeight)?.times(weightFactor), num(iReps)?.toInt(),
+                    num(iDist)?.times(distFactor), num(iSec)?.toInt(),
+                    at(iNotes), at(iWNotes), num(iRpe)?.let { rpeToRir(it) },
+                )
+            }
+            return rows to durationInSeconds
         }
 
         fun guessEquipment(name: String, data: List<Triple<Double?, Double?, Pair<Int?, Int?>>>): Equipment {

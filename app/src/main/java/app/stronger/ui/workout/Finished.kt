@@ -86,11 +86,11 @@ class MorphShape(private val morph: Morph, private val progress: Float) : Shape 
 @Composable
 fun FinishedScreen(workoutId: Long, nav: Nav) {
     val c = LocalContext.current.container
-    val workout by c.repo.workout(workoutId).collectAsStateWithLifecycle(null)
-    val sets by c.repo.workoutSets(workoutId).collectAsStateWithLifecycle(emptyList())
+    val workout by remember(workoutId) { c.repo.workout(workoutId) }.collectAsStateWithLifecycle(null)
+    val sets by remember(workoutId) { c.repo.workoutSets(workoutId) }.collectAsStateWithLifecycle(emptyList())
     val exercises by c.repo.exerciseIndex.collectAsStateWithLifecycle(emptyMap())
     val settings by c.settings.settings.collectAsStateWithLifecycle(AppSettings())
-    val number by produceState(0) { value = c.repo.database.workouts().count() }
+    val number by produceState(0) { value = c.repo.workoutCount() }
     val scope = rememberCoroutineScope()
     var savedTemplate by remember { mutableStateOf(false) }
     val w = workout ?: return

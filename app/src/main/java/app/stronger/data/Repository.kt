@@ -1,25 +1,25 @@
 package app.stronger.data
 
 import app.stronger.health.HealthSync
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.shareIn
 import kotlinx.serialization.json.Json
 
 val AppJson = Json { ignoreUnknownKeys = true; encodeDefaults = false }
 
-data class WorkoutSummary(
-    val workoutId: Long,
-    val name: String,
-    val durationMillis: Long,
-    val volumeKg: Double,
-    val setCount: Int,
-    val records: List<Pair<String, List<String>>>,
-    val workoutNumber: Int,
-)
-
 private const val RECORDS_VERSION = 1
 
-class Repository(private val db: AppDatabase, val settings: SettingsStore, private val health: HealthSync) {
+/** Bump when [SeedExercises] gains exercises; existing installs then get the missing ones. */
+const val SEED_VERSION = 1
+
+/** Seeded exercises whose names (case-insensitive) aren't in [existingLowercase] yet. */
+fun missingSeeds(existingLowercase: Set<String>, seeds: List<ExerciseEntity>): List<ExerciseEntity> =
+    seeds.filter { it.name.lowercase() !in existingLowercase }
+
+class Repository(private val db: AppDatabase, val settings: SettingsStore, private val health: HealthSync, scope: CoroutineScope) {
     private val exerciseDao = db.exercises()
     private val workoutDao = db.workouts()
     private val templateDao = db.templates()
@@ -34,7 +34,11 @@ class Repository(private val db: AppDatabase, val settings: SettingsStore, priva
     suspend fun getExercise(id: Long) = exerciseDao.get(id)
     suspend fun allExercises() = exerciseDao.all()
     suspend fun createExercise(e: ExerciseEntity): Long = exerciseDao.insert(e.copy(id = 0, isCustom = true))
-    suspend fun updateExercise(e: ExerciseEntity) = exerciseDao.update(e)
+    suspend fun updateExercise(e: ExerciseEntity) {
+        val old = exerciseDao.get(e.id)
+        exerciseDao.update(e)
+        if (old != null && old.isAssisted != e.isAssisted) refreshRecords(listOf(e.id))
+    }
     suspend fun archiveExercise(id: Long) {
         exerciseDao.get(id)?.let { exerciseDao.update(it.copy(isArchived = true)) }
     }
@@ -50,9 +54,11 @@ class Repository(private val db: AppDatabase, val settings: SettingsStore, priva
     }
 
     suspend fun seedIfNeeded() {
-        if (settings.isSeeded()) return
-        if (exerciseDao.count() == 0) exerciseDao.insertAll(SeedExercises)
-        settings.markSeeded()
+        if (settings.seedVersion() >= SEED_VERSION) return
+        val have = exerciseDao.all().map { it.name.lowercase() }.toSet()
+        val missing = missingSeeds(have, SeedExercises)
+        if (missing.isNotEmpty()) exerciseDao.insertAll(missing)
+        settings.setSeedVersion(SEED_VERSION)
     }
 
     // ---- Templates ----
@@ -84,7 +90,9 @@ class Repository(private val db: AppDatabase, val settings: SettingsStore, priva
 
     // ---- Workouts ----
     val workouts: Flow<List<WorkoutEntity>> = workoutDao.observeAll()
+    /** One shared query for every screen that needs the whole history. */
     val allSets: Flow<List<SetEntity>> = workoutDao.observeAllSets()
+        .shareIn(scope, SharingStarted.WhileSubscribed(5_000), replay = 1)
     fun workout(id: Long) = workoutDao.observe(id)
     fun workoutSets(id: Long) = workoutDao.observeSets(id)
     fun exerciseSets(exerciseId: Long) = workoutDao.observeExerciseSets(exerciseId)
@@ -99,7 +107,7 @@ class Repository(private val db: AppDatabase, val settings: SettingsStore, priva
      * Re-awards record trophies for [exerciseIds] across all history, after a workout was edited
      * or deleted: a fixed typo stops blocking the real records that came after it.
      */
-    private suspend fun refreshRecords(exerciseIds: Collection<Long>) {
+    internal suspend fun refreshRecords(exerciseIds: Collection<Long>) {
         val ids = exerciseIds.distinct()
         if (ids.isEmpty()) return
         val info = ids.associateWith { exerciseDao.get(it) }
@@ -151,38 +159,28 @@ class Repository(private val db: AppDatabase, val settings: SettingsStore, priva
                 note = first.exerciseNote,
                 restSeconds = first.restSeconds,
                 supersetId = first.supersetId,
-                sets = group.sortedBy { it.setIndex }.map {
-                    SessionSet(
-                        key = Keys.next(), type = it.type, weightKg = it.weightKg, reps = it.reps,
-                        seconds = it.seconds, distanceKm = it.distanceKm, done = true, prMask = it.prMask, rir = it.rir, pauseReps = it.pauseReps,
-                        goal = it.goal, goalKg = it.goalKg,
-                    )
-                },
+                sets = group.sortedBy { it.setIndex }.map { it.toSessionSet() },
             )
         }
         return Session(name = w.name, notes = w.notes, startedAt = w.startedAt, templateId = w.templateId, exercises = exercises)
     }
 
     private suspend fun toSetEntities(session: Session, workoutId: Long): List<SetEntity> {
-        val exercises = session.exercises.filter { ex -> ex.sets.any { it.done } }
+        val exercises = session.exercises.filter { ex -> ex.sets.any { it.done && !it.isBlank } }
         val exById = exercises.map { it.exerciseId }.distinct().associateWith { exerciseDao.get(it) }
         val bests = bests(exById.keys.toList(), before = session.startedAt)
         return exercises.flatMapIndexed { exIndex, ex ->
             val info = exById[ex.exerciseId]
-            val done = ex.sets.filter { it.done }
-            val marked = computePrMasks(done, info?.tracking ?: TrackingType.WEIGHT_REPS, bests[ex.exerciseId], bests.containsKey(ex.exerciseId), info?.isAssisted == true)
+            val done = ex.sets.filter { it.done && !it.isBlank }
+            val marked = computePrMasks(done, info?.tracking ?: TrackingType.WEIGHT_REPS, bests[ex.exerciseId], info?.isAssisted == true)
             marked.mapIndexed { setIndex, s ->
-                SetEntity(
-                    workoutId = workoutId, exerciseId = ex.exerciseId, exerciseIndex = exIndex, setIndex = setIndex,
-                    type = s.type, weightKg = s.weightKg, reps = s.reps, seconds = s.seconds, distanceKm = s.distanceKm,
-                    prMask = s.prMask, supersetId = ex.supersetId, exerciseNote = ex.note, restSeconds = ex.restSeconds,
-                    rir = s.rir, pauseReps = s.pauseReps, goal = s.goal, goalKg = s.goalKg,
-                )
+                s.toSetEntity(workoutId, ex.exerciseId, exIndex, setIndex, ex.supersetId, ex.note, ex.restSeconds)
             }
         }
     }
 
-    suspend fun finishWorkout(session: Session, endedAt: Long = System.currentTimeMillis()): WorkoutSummary {
+    /** Saves a finished workout (idempotently) and returns its id. */
+    suspend fun finishWorkout(session: Session, endedAt: Long = System.currentTimeMillis()): Long {
         val workout = WorkoutEntity(
             name = session.name.ifBlank { "Workout" }, notes = session.notes,
             startedAt = session.startedAt, endedAt = endedAt, templateId = session.templateId,
@@ -193,17 +191,12 @@ class Repository(private val db: AppDatabase, val settings: SettingsStore, priva
             health.workoutSaved(id)
             session.templateId?.let { markTemplateUsed(it) }
         }
-        val info = sets.map { it.exerciseId }.distinct().associateWith { exerciseDao.get(it) }
-        val names = info.mapValues { it.value?.name ?: "Exercise" }
-        val records = sets.filter { it.prMask != 0 }.groupBy { it.exerciseId }.map { (exId, rows) ->
-            names.getValue(exId) to Pr.labels(rows.fold(0) { acc, s -> acc or s.prMask })
-        }
-        return WorkoutSummary(
-            workoutId = id, name = workout.name, durationMillis = workout.durationMillis,
-            volumeKg = volumeLiftedKg(sets) { countsVolume(info[it]) }, setCount = sets.size,
-            records = records, workoutNumber = workoutDao.count(),
-        )
+        return id
     }
+
+    suspend fun workoutCount() = workoutDao.count()
+    suspend fun workoutEndedAt(id: Long): Long? = workoutDao.get(id)?.endedAt
+    suspend fun workoutStarts(): List<Long> = workoutDao.all().map { it.startedAt }
 
     /** Whether a workout that started at [startedAt] is already in history. */
     suspend fun isSaved(startedAt: Long) = workoutDao.idStartedAt(startedAt) != null
@@ -233,6 +226,6 @@ class Repository(private val db: AppDatabase, val settings: SettingsStore, priva
     // ---- Import helpers ----
     suspend fun insertImported(workout: WorkoutEntity, sets: List<SetEntity>) = workoutDao.insertWithSets(workout, sets)
     suspend fun insertExercise(e: ExerciseEntity) = exerciseDao.insert(e)
-    suspend fun reassignExercise(from: Long, to: Long) = workoutDao.reassignExercise(from, to)
-    val database get() = db
+    /** Raw access for the import and backup code, which replace whole tables in one transaction. */
+    internal val database get() = db
 }

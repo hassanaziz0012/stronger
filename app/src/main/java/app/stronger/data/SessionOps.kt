@@ -170,8 +170,7 @@ fun readyToProgress(previous: List<SetEntity>?, target: RepTarget): Boolean {
 /** What a working set aimed for and what it got: reps (or seconds), and the weight they were at. */
 private data class Attempt(val goal: Int?, val got: Int, val goalKg: Double? = null, val gotKg: Double? = null)
 
-private fun SetEntity.attempt(t: TrackingType) =
-    if (t == TrackingType.DURATION) Attempt(goal, seconds ?: 0) else Attempt(goal, straightReps, goalKg, weightKg)
+private fun SetEntity.attempt(t: TrackingType) = toSessionSet(0).attempt(t)
 
 private fun SessionSet.attempt(t: TrackingType) =
     if (t == TrackingType.DURATION) Attempt(goal, seconds ?: 0) else Attempt(goal, straightReps ?: 0, goalKg, weightKg)
@@ -291,6 +290,9 @@ fun Session.clearForTargets(original: Session, targeted: (Long) -> Boolean): Ses
 fun suggestionFor(ex: SessionExercise, index: Int, previous: List<SetEntity>?, info: ExerciseEntity?, unit: WeightUnit): SessionSet? =
     targetFor(ex, index, previous, info, unit) ?: hintFor(ex, index, previous)
 
+/** A set with no weight, reps, time or distance: nothing worth saving. */
+val SessionSet.isBlank: Boolean get() = weightKg == null && reps == null && seconds == null && distanceKm == null
+
 fun SessionSet.applyHint(hint: SessionSet?): SessionSet = if (hint == null) this else copy(
     weightKg = weightKg ?: hint.weightKg,
     reps = reps ?: hint.reps,
@@ -346,18 +348,24 @@ private fun counts(type: SetType) = type != SetType.WARMUP
 private fun <T> List<T>.leastAssist(reps: (T) -> Int?, kg: (T) -> Double?): Double? =
     filter { (reps(it) ?: 0) > 0 }.mapNotNull(kg).minOrNull()
 
-fun bestsOf(sets: List<SetEntity>): Bests {
-    val working = sets.filter { counts(it.type) }
-    return Bests(
-        weight = working.filter { (it.reps ?: 0) > 0 }.maxOfOrNull { it.weightKg ?: 0.0 } ?: 0.0,
-        assist = working.leastAssist({ it.reps }, { it.weightKg }),
-        oneRm = working.maxOfOrNull { it.oneRm } ?: 0.0,
-        volume = working.maxOfOrNull { it.volumeKg } ?: 0.0,
-        reps = working.maxOfOrNull { it.straightReps } ?: 0,
-        seconds = working.maxOfOrNull { it.seconds ?: 0 } ?: 0,
-        distance = working.maxOfOrNull { it.distanceKm ?: 0.0 } ?: 0.0,
-    )
-}
+fun bestsOf(sets: List<SetEntity>): Bests = Bests().with(sets.map { it.toSessionSet(0) })
+
+/** A saved set as a finished [SessionSet] with the given [key]. */
+fun SetEntity.toSessionSet(key: Long = Keys.next()) = SessionSet(
+    key = key, type = type, weightKg = weightKg, reps = reps, seconds = seconds, distanceKm = distanceKm,
+    done = true, prMask = prMask, rir = rir, pauseReps = pauseReps, goal = goal, goalKg = goalKg,
+)
+
+/** This set as a row of [workoutId]'s [exerciseIndex]th exercise, taking the exercise-level fields alongside. */
+fun SessionSet.toSetEntity(
+    workoutId: Long, exerciseId: Long, exerciseIndex: Int, setIndex: Int,
+    supersetId: Int? = null, exerciseNote: String = "", restSeconds: Int? = null,
+) = SetEntity(
+    workoutId = workoutId, exerciseId = exerciseId, exerciseIndex = exerciseIndex, setIndex = setIndex,
+    type = type, weightKg = weightKg, reps = reps, seconds = seconds, distanceKm = distanceKm,
+    prMask = prMask, supersetId = supersetId, exerciseNote = exerciseNote, restSeconds = restSeconds,
+    rir = rir, pauseReps = pauseReps, goal = goal, goalKg = goalKg,
+)
 
 /**
  * Marks the single best done set per record type when it beats [previous]. Rep and 1RM records go
@@ -367,9 +375,9 @@ fun bestsOf(sets: List<SetEntity>): Bests {
  * [assisted] lifts have two records instead of weight, 1RM and volume: least assistance (on a set
  * with reps) and most reps.
  */
-fun computePrMasks(sets: List<SessionSet>, tracking: TrackingType, previous: Bests?, hasHistory: Boolean, assisted: Boolean = false): List<SessionSet> {
+fun computePrMasks(sets: List<SessionSet>, tracking: TrackingType, previous: Bests?, assisted: Boolean = false): List<SessionSet> {
     val masks = mutableMapOf<Long, Int>()
-    if (hasHistory && previous != null) {
+    if (previous != null) {
         val candidates = sets.filter { it.done && counts(it.type) }
         fun mark(bit: Int, value: (SessionSet) -> Double, prev: Double) {
             val best = candidates.maxByOrNull(value) ?: return
@@ -410,13 +418,8 @@ fun recomputePrMasks(rows: List<SetWithWorkout>, tracking: TrackingType, assiste
             val bests = if (history.isEmpty()) null else bestsOf(history)
             workout.map { it.set }.groupBy { it.exerciseIndex }.toSortedMap().values.forEach { group ->
                 val sets = group.sortedBy { it.setIndex }
-                val session = sets.map {
-                    SessionSet(
-                        key = it.id, type = it.type, weightKg = it.weightKg, reps = it.reps, seconds = it.seconds, distanceKm = it.distanceKm,
-                        done = true, pauseReps = it.pauseReps,
-                    )
-                }
-                computePrMasks(session, tracking, bests, bests != null, assisted).zip(sets).forEach { (marked, s) ->
+                val session = sets.map { it.toSessionSet(it.id) }
+                computePrMasks(session, tracking, bests, assisted).zip(sets).forEach { (marked, s) ->
                     if (marked.prMask != s.prMask) changed += s.copy(prMask = marked.prMask)
                 }
             }
@@ -425,7 +428,7 @@ fun recomputePrMasks(rows: List<SetWithWorkout>, tracking: TrackingType, assiste
     return changed
 }
 
-/** [this] raised by the done working sets of the workout in progress. */
+/** [this] raised by the done working sets in [sets] (a workout in progress, or saved history). */
 private fun Bests.with(sets: List<SessionSet>): Bests {
     val working = sets.filter { it.done && counts(it.type) }
     return Bests(
@@ -434,7 +437,8 @@ private fun Bests.with(sets: List<SessionSet>): Bests {
         oneRm = maxOf(oneRm, working.maxOfOrNull { estimatedOneRepMax(it.weightKg ?: 0.0, it.straightReps ?: 0) } ?: 0.0),
         volume = maxOf(volume, working.maxOfOrNull { (it.weightKg ?: 0.0) * (it.reps ?: 0) } ?: 0.0),
         reps = maxOf(reps, working.maxOfOrNull { it.straightReps ?: 0 } ?: 0),
-        seconds = seconds, distance = distance,
+        seconds = maxOf(seconds, working.maxOfOrNull { it.seconds ?: 0 } ?: 0),
+        distance = maxOf(distance, working.maxOfOrNull { it.distanceKm ?: 0.0 } ?: 0.0),
     )
 }
 

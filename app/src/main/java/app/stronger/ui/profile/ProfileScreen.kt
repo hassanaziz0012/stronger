@@ -62,6 +62,7 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -82,6 +83,7 @@ import app.stronger.data.BackupManager
 import app.stronger.data.Pr
 import app.stronger.data.StrongCsvImporter
 import app.stronger.data.WeightUnit
+import app.stronger.data.withUnit
 import app.stronger.ui.Nav
 import app.stronger.ui.rememberNow
 import app.stronger.ui.charts.BarChart
@@ -174,7 +176,9 @@ fun ProfileScreen(nav: Nav) {
                 )
             }
             item {
-                val local = remember(sets, workouts, exercises) { strongerCardio(sets, workouts, exercises) }
+                val local by produceState(emptyList(), sets, workouts, exercises) {
+                    value = withContext(Dispatchers.Default) { strongerCardio(sets, workouts, exercises) }
+                }
                 ActivityCard(settings.healthConnect, local, onConnect = connect)
             }
             item {
@@ -235,8 +239,8 @@ private fun LocalDate.formatShort() = "${monthValue}/${dayOfMonth}"
 
 // ---------------- Settings ----------------
 
-private val kgPlates = listOf(25.0, 20.0, 15.0, 10.0, 5.0, 2.5, 1.25, 0.5)
-private val lbPlates = listOf(45.0, 35.0, 25.0, 10.0, 5.0, 2.5)
+private val kgPlates = app.stronger.data.DefaultKgPlates + 0.5
+private val lbPlates = app.stronger.data.DefaultLbPlates
 
 @Composable
 fun SettingsScreen(nav: Nav) {
@@ -266,7 +270,8 @@ fun SettingsScreen(nav: Nav) {
         scope.launch {
             busy = "Importing your Strong history…"
             message = runCatching {
-                val r = StrongCsvImporter(c.repo).import(readText(uri), settings.unit)
+                val text = readText(uri)
+                val r = withContext(Dispatchers.Default) { StrongCsvImporter(c.repo).import(text, settings.unit) }
                 c.health.syncInBackground()
                 "Import complete" to buildString {
                     append("${plural(r.workouts, "workout")} and ${plural(r.sets, "set")} imported.")
@@ -282,7 +287,7 @@ fun SettingsScreen(nav: Nav) {
         scope.launch {
             busy = "Backing up…"
             message = runCatching {
-                val json = BackupManager(c.repo).export()
+                val json = withContext(Dispatchers.Default) { BackupManager(c.repo).export() }
                 withContext(Dispatchers.IO) { context.contentResolver.openOutputStream(uri)!!.use { it.write(json.toByteArray()) } }
                 "Backup saved" to "Everything's in that file. Restore it from here on any phone."
             }.getOrElse { "Backup failed" to (it.message ?: "Couldn't write the file.") }
@@ -312,7 +317,7 @@ fun SettingsScreen(nav: Nav) {
                                     ToggleButton(
                                         checked = settings.unit == u,
                                         onCheckedChange = {
-                                            update { s -> s.copy(unit = u, plates = if (u == WeightUnit.KG) kgPlates.take(7) else lbPlates) }
+                                            update { s -> s.withUnit(u) }
                                         },
                                         shapes = if (i == 0) ButtonGroupDefaults.connectedLeadingButtonShapes() else ButtonGroupDefaults.connectedTrailingButtonShapes(),
                                     ) { Text(u.label) }
@@ -510,7 +515,9 @@ fun SettingsScreen(nav: Nav) {
                     scope.launch {
                         busy = "Restoring…"
                         message = runCatching {
-                            val b = BackupManager(c.repo).restore(readText(uri))
+                            check(!c.active.isActive) { "Finish or cancel your live workout before restoring a backup." }
+                            val text = readText(uri)
+                            val b = withContext(Dispatchers.Default) { BackupManager(c.repo).restore(text) }
                             c.health.syncInBackground()
                             "Restored" to "${plural(b.workouts.size, "workout")}, ${plural(b.templates.size, "template")} and ${plural(b.exercises.size, "exercise")} are back."
                         }.getOrElse { "Restore failed" to (it.message ?: "That file isn't a Stronger backup.") }

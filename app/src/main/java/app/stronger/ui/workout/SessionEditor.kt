@@ -127,7 +127,7 @@ class LocalEditor(private val repo: Repository, private val mode: EditorMode) : 
                     repo.sessionFromTemplate(t).copy(templateId = t.id)
                 } ?: Session(name = "")
                 is EditorMode.History -> {
-                    endedAt = repo.database.workouts().get(mode.id)?.endedAt ?: 0L
+                    endedAt = repo.workoutEndedAt(mode.id) ?: 0L
                     repo.sessionFromWorkout(mode.id)
                 }
                 EditorMode.Live -> null
@@ -189,7 +189,7 @@ fun SessionEditorRoute(mode: EditorMode, nav: Nav) {
         onSave = {
             scope.launch {
                 when (mode) {
-                    EditorMode.Live -> c.active.finish()?.let { nav.finished(it.workoutId) }
+                    EditorMode.Live -> c.active.finish()?.let { nav.finished(it) }
                     else -> {
                         (store as LocalEditor).save()
                         nav.back()

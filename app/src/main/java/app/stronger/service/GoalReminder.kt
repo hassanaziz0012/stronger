@@ -61,7 +61,6 @@ object GoalReminder {
         ) ?: return
         c.settings.setNudgedOn(today.toString())
         val nm = context.getSystemService(NotificationManager::class.java)
-        nm.createNotificationChannel(NotificationChannel(WorkoutService.REMINDER_CHANNEL, "Reminders", NotificationManager.IMPORTANCE_DEFAULT))
         nm.notify(
             NOTIFICATION_ID,
             Notification.Builder(context, WorkoutService.REMINDER_CHANNEL)

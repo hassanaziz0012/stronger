@@ -61,7 +61,7 @@ export function formatSet(s: WorkoutSet, tracking: Tracking, u: Unit, equipment?
   }
 }
 
-/** Epley, single reps are their own max; goes by reps before any rest-pause. */
+/** Epley, single reps are their own max; goes by reps before any rest-pause. Copied in Kotlin (Model.kt `estimatedOneRepMax`); change both. */
 export function oneRm(s: WorkoutSet): number {
   const w = s.weight_kg ?? 0;
   const reps = Math.max(0, (s.reps ?? 0) - pauseReps(s).reduce((a, b) => a + b, 0));

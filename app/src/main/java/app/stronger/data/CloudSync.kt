@@ -21,6 +21,7 @@ import java.net.URI
 import java.security.MessageDigest
 import java.time.ZoneId
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
@@ -195,7 +196,7 @@ class CloudException(message: String, val retry: Boolean) : Exception(message)
  *
  * Syncs run as WorkManager jobs a few seconds after any change, and every few hours as a check
  * that also repairs the copy if it ever drifts (a wiped database re-uploads in full).
- * The token lives in its own preferences, never in backups.
+ * The token lives in its own preferences, which data_extraction_rules.xml keeps out of Google backups and device transfers.
  */
 @OptIn(FlowPreview::class)
 class CloudSync(private val context: Context, private val db: AppDatabase, private val settings: SettingsStore) {
@@ -230,14 +231,22 @@ class CloudSync(private val context: Context, private val db: AppDatabase, priva
         if (config.configured) schedulePeriodic()
     }
 
-    fun requestSync(verify: Boolean = false) {
+    /** Set when a sync was requested while one was running; that run asks for one more at its end. */
+    @Volatile private var running = false
+    @Volatile private var changedWhileRunning = false
+
+    fun requestSync(verify: Boolean = false) = enqueue(verify, append = false)
+
+    private fun enqueue(verify: Boolean, append: Boolean) {
+        if (running && !append) changedWhileRunning = true
         val request = OneTimeWorkRequestBuilder<CloudSyncWorker>()
             .setConstraints(Constraints(requiredNetworkType = NetworkType.CONNECTED))
             .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
             .setInputData(workDataOf(CloudSyncWorker.VERIFY to verify))
             .build()
-        // Queues behind a sync already running, so changes made during it go out right after.
-        work.enqueueUniqueWork(WORK_NOW, ExistingWorkPolicy.APPEND_OR_REPLACE, request)
+        // A job still waiting (e.g. offline) already covers this change, so keep it rather than
+        // chaining another. Changes made during a running sync are picked up by one follow-up.
+        work.enqueueUniqueWork(WORK_NOW, if (append) ExistingWorkPolicy.APPEND_OR_REPLACE else ExistingWorkPolicy.KEEP, request)
     }
 
     private fun schedulePeriodic() {
@@ -291,12 +300,17 @@ class CloudSync(private val context: Context, private val db: AppDatabase, priva
         val c = config
         if (!c.configured) return 0
         _status.update { it.copy(syncing = true) }
+        running = true
+        changedWhileRunning = false
         try {
             val sent = withContext(Dispatchers.IO) { syncLocked(c, verify) }
+            if (changedWhileRunning) { changedWhileRunning = false; enqueue(false, append = true) }
             val now = System.currentTimeMillis()
             prefs.edit().putLong(K_LAST, now).remove(K_ERROR).apply()
             _status.update { it.copy(lastSyncAt = now, error = null) }
             sent
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             val message = when (e) {
                 is CloudException -> e.message
@@ -307,6 +321,7 @@ class CloudSync(private val context: Context, private val db: AppDatabase, priva
             _status.update { it.copy(error = message) }
             throw e
         } finally {
+            running = false
             _status.update { it.copy(syncing = false) }
         }
     }
@@ -350,16 +365,20 @@ class CloudSync(private val context: Context, private val db: AppDatabase, priva
         return sent
     }
 
-    private suspend fun snapshot(): Snapshot = db.withTransaction {
-        mapOf(
-            "exercises" to db.exercises().all().associate { it.id to it.cloudRow().toString() },
-            "workouts" to db.workouts().all().associate { it.id to it.cloudRow().toString() },
-            "sets" to db.workouts().allSets().associate { it.id to it.cloudRow().toString() },
-            "templates" to db.templates().all().associate { it.id to it.cloudRow().toString() },
-            "measurements" to db.measurements().all().associate { it.id to it.cloudRow().toString() },
-            "health_days" to db.health().allDays().associate { it.id to it.cloudRow().toString() },
-            "health_sessions" to db.health().allSessions().associate { it.id to it.cloudRow().toString() },
-        )
+    private suspend fun snapshot(): Snapshot {
+        // Read in one transaction, then do the encoding off the main thread.
+        val rows: Map<String, List<Pair<Long, () -> String>>> = db.withTransaction {
+            mapOf(
+                "exercises" to db.exercises().all().map { it.id to { it.cloudRow().toString() } },
+                "workouts" to db.workouts().all().map { it.id to { it.cloudRow().toString() } },
+                "sets" to db.workouts().allSets().map { it.id to { it.cloudRow().toString() } },
+                "templates" to db.templates().all().map { it.id to { it.cloudRow().toString() } },
+                "measurements" to db.measurements().all().map { it.id to { it.cloudRow().toString() } },
+                "health_days" to db.health().allDays().map { it.id to { it.cloudRow().toString() } },
+                "health_sessions" to db.health().allSessions().map { it.id to { it.cloudRow().toString() } },
+            )
+        }
+        return withContext(Dispatchers.Default) { rows.mapValues { (_, l) -> l.associate { (id, enc) -> id to enc() } } }
     }
 
     /** Settings that help make sense of the data, and the wallpaper colour so the web app matches the phone. */
@@ -442,8 +461,10 @@ class CloudSyncWorker(context: Context, params: WorkerParameters) : CoroutineWor
         if (e.retry && runAttemptCount < 8) Result.retry() else Result.failure()
     } catch (e: IOException) {
         if (runAttemptCount < 8) Result.retry() else Result.failure()
+    } catch (e: CancellationException) {
+        throw e
     } catch (e: Exception) {
-        Result.failure()
+        if (runAttemptCount < 3) Result.retry() else Result.failure()
     }
 
     companion object {

@@ -145,8 +145,11 @@ async function read(env: Env, path: string, params: URLSearchParams): Promise<Re
   }
 
   if (path === '/api/workouts') {
-    const before = Number(params.get('before') ?? Number.MAX_SAFE_INTEGER);
-    const limit = Math.min(Math.max(Number(params.get('limit') ?? 20), 1), 100);
+    // Malformed values fall back to the defaults instead of binding NaN.
+    const beforeParam = Number(params.get('before'));
+    const before = params.get('before') !== null && Number.isFinite(beforeParam) ? beforeParam : Number.MAX_SAFE_INTEGER;
+    const limitParam = Number(params.get('limit'));
+    const limit = Math.min(Math.max(params.get('limit') !== null && Number.isFinite(limitParam) ? Math.floor(limitParam) : 20, 1), 100);
     const page = `SELECT id FROM workouts WHERE started_at < ?1 ORDER BY started_at DESC LIMIT ?2`;
     const [workouts, sets] = await db.batch([
       db.prepare(`SELECT * FROM workouts WHERE started_at < ?1 ORDER BY started_at DESC LIMIT ?2`).bind(before, limit),
@@ -192,11 +195,22 @@ async function read(env: Env, path: string, params: URLSearchParams): Promise<Re
 
   if (path === '/api/health') {
     // ?days=N limits to the last N days (default: everything).
-    const days = Number(params.get('days') ?? 0);
-    const since = days > 0 ? Math.floor(Date.now() / 86_400_000) - days : 0;
+    const daysParam = Number(params.get('days') ?? 0);
+    const days = Number.isFinite(daysParam) ? Math.floor(daysParam) : 0;
+    let since = 0;
+    if (days > 0) {
+      // health_days ids are epoch days in the phone's time zone, so find today there (meta.timezone), not in UTC.
+      const tz = (await db.prepare("SELECT value FROM meta WHERE key = 'timezone'").first<{ value: string }>())?.value;
+      let today = Math.floor(Date.now() / 86_400_000);
+      try {
+        const parts = new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date()).split('-').map(Number);
+        today = Math.floor(Date.UTC(parts[0], parts[1] - 1, parts[2]) / 86_400_000);
+      } catch { /* missing or unknown zone: UTC */ }
+      since = today - days;
+    }
     const [d, s] = await db.batch([
       db.prepare('SELECT * FROM health_days WHERE id >= ?1 ORDER BY id').bind(since),
-      db.prepare('SELECT * FROM health_sessions WHERE started_at >= ?1 ORDER BY started_at DESC').bind(since * 86_400_000),
+      db.prepare('SELECT * FROM health_sessions WHERE started_at >= ?1 ORDER BY started_at DESC').bind(since * 86_400_000 - 86_400_000),
     ]);
     return json({ days: d.results, sessions: s.results });
   }

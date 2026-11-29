@@ -36,7 +36,8 @@ function Login({ onToken }: { onToken: (t: string) => void }) {
     if (!t) return;
     setBusy(true); setError(null);
     try {
-      await api('/ping', t);
+      const ping = await api<{ scope?: string }>('/ping', t);
+      if (ping.scope === 'write') { setError('That is the phone\'s write token. Use the read-only token here.'); return; }
       onToken(t);
     } catch (err) {
       setError(err instanceof Unauthorized ? 'That token was not accepted.' : (err as Error).message);

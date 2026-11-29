@@ -87,7 +87,8 @@ const val RIR_MAX = 4
 
 fun rirLabel(rir: Int) = if (rir >= RIR_MAX) "$RIR_MAX+ RIR" else "$rir RIR"
 
-/** Epley estimate, the same formula most lifting apps show. Single reps are their own max. */
+/** Epley estimate, the same formula most lifting apps show. Single reps are their own max.
+ * Copied in cloud/web/src/format.ts (`oneRm`); the other copy must change too. */
 fun estimatedOneRepMax(weightKg: Double, reps: Int): Double = when {
     reps <= 0 || weightKg <= 0 -> 0.0
     reps == 1 -> weightKg

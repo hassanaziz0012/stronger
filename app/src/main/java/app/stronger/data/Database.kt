@@ -181,6 +181,9 @@ interface HealthDao {
     @Query("SELECT * FROM health_sessions WHERE startedAt >= :from")
     suspend fun sessionsFrom(from: Long): List<HealthSessionEntity>
 
+    @Query("SELECT * FROM health_sessions WHERE hcId IN (:hcIds)")
+    suspend fun sessionsByHcId(hcIds: List<String>): List<HealthSessionEntity>
+
     @Insert suspend fun insertSessions(s: List<HealthSessionEntity>)
     @Update suspend fun updateSessions(s: List<HealthSessionEntity>)
 
@@ -197,11 +200,12 @@ interface HealthDao {
         if (changedDays.isNotEmpty()) upsertDays(changedDays)
         if (goneDays.isNotEmpty()) deleteDays(goneDays)
 
-        val oldSessions = sessionsFrom(fromMillis).associateBy { it.hcId }
+        // Match by hcId whatever the start time, so a session that moved into the window is updated, not inserted twice.
+        val oldSessions = (sessionsFrom(fromMillis) + sessions.map { it.hcId }.chunked(500).flatMap { sessionsByHcId(it) }).associateBy { it.hcId }
         val fresh = sessions.associateBy { it.hcId }
         val added = sessions.filter { it.hcId !in oldSessions }
         val updated = sessions.mapNotNull { s -> oldSessions[s.hcId]?.let { old -> s.copy(id = old.id).takeIf { it != old } } }
-        val gone = oldSessions.values.filter { it.hcId !in fresh }.map { it.id }
+        val gone = oldSessions.values.filter { it.startedAt >= fromMillis && it.hcId !in fresh }.map { it.id }
         if (added.isNotEmpty()) insertSessions(added)
         if (updated.isNotEmpty()) updateSessions(updated)
         if (gone.isNotEmpty()) deleteSessions(gone)
@@ -307,9 +311,6 @@ interface WorkoutDao {
     @Query("DELETE FROM sets WHERE workoutId = :workoutId")
     suspend fun deleteSets(workoutId: Long)
 
-    @Query("UPDATE sets SET exerciseId = :to WHERE exerciseId = :from")
-    suspend fun reassignExercise(from: Long, to: Long)
-
     @Transaction
     suspend fun replace(w: WorkoutEntity, sets: List<SetEntity>) {
         update(w)
@@ -370,7 +371,6 @@ interface MeasurementDao {
     suspend fun get(id: Long): MeasurementEntity?
 
     @Insert suspend fun insert(m: MeasurementEntity): Long
-    @Insert(onConflict = OnConflictStrategy.IGNORE) suspend fun insertIgnoring(m: List<MeasurementEntity>): List<Long>
     @Update suspend fun update(m: MeasurementEntity)
 
     @Query("SELECT * FROM measurements WHERE hcId = :hcId")
@@ -378,6 +378,9 @@ interface MeasurementDao {
 
     @Query("DELETE FROM measurements WHERE id = :id")
     suspend fun delete(id: Long)
+
+    @Query("SELECT hcId FROM measurements WHERE hcId IS NOT NULL")
+    suspend fun hcIds(): List<String>
 
     @Query("DELETE FROM measurements WHERE hcId = :hcId")
     suspend fun deleteByHcId(hcId: String)

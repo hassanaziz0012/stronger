@@ -41,6 +41,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 /** A workout another app (a watch, a running app) recorded. */
 data class ExternalSession(val title: String, val startedAt: Long, val minutes: Int)
@@ -48,13 +50,10 @@ data class ExternalSession(val title: String, val startedAt: Long, val minutes: 
 /** The last week of activity and recovery from Health Connect; null fields weren't shared. */
 data class HealthActivity(
     val cardio: List<ExternalSession>,
-    val stepsToday: Long?,
     val stepsPerDay: Long?,
     val restingHeartRate: Long?,
     val sleepMinutesPerNight: Int?,
-) {
-    val cardioMinutes get() = cardio.sumOf { it.minutes }
-}
+)
 
 data class SyncResult(val workouts: Int, val imported: Int)
 
@@ -242,12 +241,14 @@ class HealthSync(
      * Brings in weight and body fat logged by other apps (smart scales, Fit). The first run reads
      * everything; after that only changes, including deletions, using a changes token.
      */
-    suspend fun importBody(): Int {
+    suspend fun importBody(): Int = syncLock.withLock {
         val types = listOf(WeightRecord::class, BodyFatRecord::class).filter { canRead(it) }
-        if (types.isEmpty()) return 0
+        if (types.isEmpty()) return@withLock 0
         val dao = db.measurements()
         var count = 0
+        val seen = mutableSetOf<String>()
         suspend fun upsert(r: Record) {
+            seen += r.metadata.id
             if (r.metadata.dataOrigin.packageName == own) return
             val m = when (r) {
                 is WeightRecord -> MeasurementEntity(kind = MeasureKind.WEIGHT, takenAt = r.time.toEpochMilli(), value = r.weight.inKilograms, hcId = r.metadata.id)
@@ -276,10 +277,13 @@ class HealthSync(
         if (token == null) {
             // Take the token first so nothing written during the full read is missed.
             token = client.getChangesToken(ChangesTokenRequest(types.toSet()))
+            seen.clear()
             types.forEach { type -> readAll(type, TimeRangeFilter.after(Instant.EPOCH)).forEach { upsert(it) } }
+            // Deletions made while the old token was expired never arrived as changes, so drop what Health Connect no longer has.
+            if (types.size == 2) dao.hcIds().filter { it !in seen }.forEach { dao.deleteByHcId(it) }
         }
         settings.setHealthToken(token)
-        return count
+        count
     }
 
     // ---- Daily activity and recovery, stored ----
@@ -293,14 +297,14 @@ class HealthSync(
      * [RECENT_DAYS], since today's steps keep growing and watches upload late. Only rows that
      * changed are written. Returns how many rows changed.
      */
-    suspend fun collectDaily(full: Boolean = !dailyPrefs.getBoolean(K_BACKFILLED, false)): Int {
-        if (!available || !settings.current().healthConnect) return 0
+    suspend fun collectDaily(full: Boolean = !dailyPrefs.getBoolean(K_BACKFILLED, false)): Int = syncLock.withLock {
+        if (!available || !settings.current().healthConnect) return@withLock 0
         refreshGranted()
         val readSteps = canRead(StepsRecord::class)
         val readHeart = canRead(RestingHeartRateRecord::class)
         val readSleep = canRead(SleepSessionRecord::class)
         val readSessions = canRead(ExerciseSessionRecord::class)
-        if (!readSteps && !readHeart && !readSleep && !readSessions) return 0
+        if (!readSteps && !readHeart && !readSleep && !readSessions) return@withLock 0
 
         val z = zone
         val today = LocalDate.now(z)
@@ -314,10 +318,7 @@ class HealthSync(
         val heart = if (readHeart) perDay(RestingHeartRateRecord.BPM_AVG, from, to) else emptyMap()
         // A night that ends on the first day started the evening before.
         val nights = if (readSleep) readAll(SleepSessionRecord::class, TimeRangeFilter.between(fromInstant.minusSeconds(86_400), toInstant))
-            .map { r ->
-                val awake = r.stages.filter { it.stage in awakeStages }.sumOf { it.endTime.epochSecond - it.startTime.epochSecond }
-                Night(r.startTime.toEpochMilli(), r.endTime.toEpochMilli(), ((r.endTime.epochSecond - r.startTime.epochSecond - awake) / 60).toInt())
-            } else emptyList()
+            .map(::toNight) else emptyList()
         val sessions = if (readSessions) readAll(ExerciseSessionRecord::class, TimeRangeFilter.between(fromInstant, toInstant))
             .filter { it.metadata.dataOrigin.packageName != own }
             .map {
@@ -331,7 +332,7 @@ class HealthSync(
         val days = dailySummaries(first, today, z, steps, heart, nights, sessions)
         val changed = db.health().replaceFrom(first.toEpochDay(), today.toEpochDay(), days, fromInstant.toEpochMilli(), sessions)
         if (full) dailyPrefs.edit().putBoolean(K_BACKFILLED, true).apply()
-        return changed
+        changed
     }
 
     private suspend fun <T : Any> perDay(metric: androidx.health.connect.client.aggregate.AggregateMetric<T>, from: LocalDateTime, to: LocalDateTime): Map<LocalDate, T> {
@@ -363,8 +364,7 @@ class HealthSync(
         val today = LocalDate.now(zone).atStartOfDay(zone).toInstant()
         val steps = if (canRead(StepsRecord::class)) runCatching {
             val week = client.aggregate(AggregateRequest(setOf(StepsRecord.COUNT_TOTAL), TimeRangeFilter.between(today.minusSeconds(7 * 86_400L), today)))
-            val todays = client.aggregate(AggregateRequest(setOf(StepsRecord.COUNT_TOTAL), TimeRangeFilter.between(today, now)))
-            todays[StepsRecord.COUNT_TOTAL] to week[StepsRecord.COUNT_TOTAL]?.div(7)
+            week[StepsRecord.COUNT_TOTAL]?.div(7)
         }.getOrNull() else null
 
         val heart = if (canRead(RestingHeartRateRecord::class)) runCatching {
@@ -372,15 +372,16 @@ class HealthSync(
         }.getOrNull() else null
 
         val sleep = if (canRead(SleepSessionRecord::class)) runCatching {
-            val nights = readAll(SleepSessionRecord::class, TimeRangeFilter.between(weekAgo, now))
-            if (nights.isEmpty()) null
-            else (nights.sumOf { it.endTime.epochSecond - it.startTime.epochSecond } / 60 / nights.size).toInt()
+            averageSleepMinutes(readAll(SleepSessionRecord::class, TimeRangeFilter.between(weekAgo, now)).map(::toNight), zone)
         }.getOrNull() else null
 
-        return HealthActivity(cardio, steps?.first, steps?.second, heart, sleep)
+        return HealthActivity(cardio, steps, heart, sleep)
     }
 
     companion object {
+        /** One import or collection at a time, whichever of the app, Sync now or the cloud job asks first. */
+        private val syncLock = Mutex()
+
         private const val K_BACKFILLED = "backfilled"
         const val BACKFILL_DAYS = 730L
         const val RECENT_DAYS = 14L
@@ -388,6 +389,19 @@ class HealthSync(
         private val awakeStages = setOf(
             SleepSessionRecord.STAGE_TYPE_AWAKE, SleepSessionRecord.STAGE_TYPE_OUT_OF_BED, SleepSessionRecord.STAGE_TYPE_AWAKE_IN_BED,
         )
+
+        private fun toNight(r: SleepSessionRecord): Night {
+            val awake = r.stages.filter { it.stage in awakeStages }.sumOf { it.endTime.epochSecond - it.startTime.epochSecond }
+            return Night(r.startTime.toEpochMilli(), r.endTime.toEpochMilli(), ((r.endTime.epochSecond - r.startTime.epochSecond - awake) / 60).toInt())
+        }
+
+        /** Mean time asleep per day (awake time left out, sessions grouped by wake-up day, as in the cloud rows); null with no sleep. */
+        internal fun averageSleepMinutes(nights: List<Night>, zone: ZoneId): Int? {
+            val perDay = nights.filter { it.asleepMinutes > 0 }
+                .groupBy { Instant.ofEpochMilli(it.end).atZone(zone).toLocalDate() }
+                .values.map { day -> day.sumOf { it.asleepMinutes } }
+            return if (perDay.isEmpty()) null else perDay.sum() / perDay.size
+        }
 
         /** A sleep session: when it started and ended, and the minutes actually asleep. */
         data class Night(val start: Long, val end: Long, val asleepMinutes: Int)

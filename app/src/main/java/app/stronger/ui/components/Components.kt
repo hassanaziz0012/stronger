@@ -152,11 +152,6 @@ fun StatRow(vararg stats: Pair<String, String>, modifier: Modifier = Modifier) {
 }
 
 @Composable
-fun Dot(color: Color, size: Dp = 6.dp) {
-    Box(Modifier.size(size).clip(MaterialShapes.Circle.toShape()).background(color))
-}
-
-@Composable
 fun HSpace(w: Dp) = Spacer(Modifier.width(w))
 
 @Composable

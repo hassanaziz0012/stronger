@@ -247,6 +247,7 @@ fun ExerciseEditorSheet(
     onDismiss: () -> Unit,
     onSave: (ExerciseEntity) -> Unit,
     initialName: String = "",
+    hasHistory: Boolean = false,
 ) {
     var name by remember { mutableStateOf(initial?.name ?: initialName.trim()) }
     var part by remember { mutableStateOf(initial?.bodyPart ?: BodyPart.CHEST) }
@@ -278,7 +279,16 @@ fun ExerciseEditorSheet(
             )
             VSpace(8.dp)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Equipment.entries.forEach { q -> FilterChip(selected = equipment == q, onClick = { equipment = q }, label = { Text(q.label) }) }
+                Equipment.entries.forEach { q ->
+                    val locked = hasHistory && initial != null && q.tracking != initial.equipment.tracking
+                    FilterChip(selected = equipment == q, onClick = { equipment = q }, enabled = !locked, label = { Text(q.label) })
+                }
+            }
+            if (hasHistory && initial != null) {
+                Text(
+                    "This exercise has logged sets, so it can only switch to a category that logs the same things.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
             VSpace(16.dp)
             OutlinedTextField(

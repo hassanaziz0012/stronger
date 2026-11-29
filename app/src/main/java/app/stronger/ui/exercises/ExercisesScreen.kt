@@ -283,8 +283,8 @@ private fun Metric.format(v: Double, unit: WeightUnit): String = when (this) {
 @Composable
 fun ExerciseDetailScreen(id: Long, nav: Nav) {
     val c = LocalContext.current.container
-    val exercise by c.repo.exercise(id).collectAsStateWithLifecycle(null)
-    val rows by c.repo.exerciseSets(id).collectAsStateWithLifecycle(emptyList<SetWithWorkout>())
+    val exercise by remember(id) { c.repo.exercise(id) }.collectAsStateWithLifecycle(null)
+    val rows by remember(id) { c.repo.exerciseSets(id) }.collectAsStateWithLifecycle(emptyList<SetWithWorkout>())
     val settings by c.settings.settings.collectAsStateWithLifecycle(AppSettings())
     val measurements by c.repo.measurements.collectAsStateWithLifecycle(emptyList())
     val bodyKg = remember(measurements) { latestBodyWeightKg(measurements) }
@@ -335,7 +335,7 @@ fun ExerciseDetailScreen(id: Long, nav: Nav) {
 
     if (editing) {
         ExerciseEditorSheet(
-            initial = e, onDismiss = { editing = false },
+            initial = e, hasHistory = rows.isNotEmpty(), onDismiss = { editing = false },
             onSave = { updated -> scope.launch { c.repo.updateExercise(updated); editing = false } },
         )
     }

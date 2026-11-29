@@ -48,6 +48,7 @@ import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -90,7 +91,9 @@ import java.time.LocalDate
 import java.time.YearMonth
 import java.time.format.TextStyle
 import java.util.Locale
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 data class WorkoutCardData(
     val workout: WorkoutEntity,
@@ -126,7 +129,9 @@ fun HistoryScreen(nav: Nav) {
     val sets by c.repo.allSets.collectAsStateWithLifecycle(emptyList())
     val exercises by c.repo.exerciseIndex.collectAsStateWithLifecycle(emptyMap())
     val settings by c.settings.settings.collectAsStateWithLifecycle(AppSettings())
-    val cards = remember(workouts, sets, exercises) { buildCards(workouts, sets, exercises) }
+    val cards by produceState(emptyList(), workouts, sets, exercises) {
+        value = withContext(Dispatchers.Default) { buildCards(workouts, sets, exercises) }
+    }
     var month by remember { mutableStateOf(YearMonth.now()) }
     val scroll = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
 
@@ -292,8 +297,8 @@ fun WorkoutCard(card: WorkoutCardData, settings: AppSettings, onClick: () -> Uni
 @Composable
 fun WorkoutDetailScreen(id: Long, nav: Nav) {
     val c = LocalContext.current.container
-    val workout by c.repo.workout(id).collectAsStateWithLifecycle(null)
-    val sets by c.repo.workoutSets(id).collectAsStateWithLifecycle(emptyList())
+    val workout by remember(id) { c.repo.workout(id) }.collectAsStateWithLifecycle(null)
+    val sets by remember(id) { c.repo.workoutSets(id) }.collectAsStateWithLifecycle(emptyList())
     val exercises by c.repo.exerciseIndex.collectAsStateWithLifecycle(emptyMap())
     val settings by c.settings.settings.collectAsStateWithLifecycle(AppSettings())
     var menu by remember { mutableStateOf(false) }

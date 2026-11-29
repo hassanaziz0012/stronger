@@ -59,6 +59,7 @@ import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -111,7 +112,9 @@ import java.time.format.TextStyle
 import java.time.temporal.TemporalAdjusters
 import java.time.temporal.WeekFields
 import java.util.Locale
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 fun defaultWorkoutName(): String = when (LocalTime.now().hour) {
     in 5..11 -> "Morning Workout"
@@ -144,24 +147,29 @@ fun WorkoutHomeScreen(nav: Nav) {
     val sets by c.repo.allSets.collectAsStateWithLifecycle(emptyList())
     val measurements by c.repo.measurements.collectAsStateWithLifecycle(emptyList())
     val assisted = remember(exercises) { exercises.filterValues { it.isAssisted }.keys }
-    val plateaus = remember(sets, workouts, exercises, measurements) {
-        progressByExercise(
-            sets, workouts.associate { it.id to it.startedAt }, exercises.mapValues { it.value.tracking },
-            assisted = assisted, bodyKg = latestBodyWeightKg(measurements),
-        ).filterValues { it.trend != Trend.PROGRESSING }
+    val plateaus by produceState(emptyMap(), sets, workouts, exercises, measurements) {
+        value = withContext(Dispatchers.Default) {
+            progressByExercise(
+                sets, workouts.associate { it.id to it.startedAt }, exercises.mapValues { it.value.tracking },
+                assisted = assisted, bodyKg = latestBodyWeightKg(measurements),
+            ).filterValues { it.trend != Trend.PROGRESSING }
+        }
     }
     val deload = deloadSuggested(plateaus.values) && System.currentTimeMillis() - settings.deloadDismissedAt > 21 * 86_400_000L
     val upNext = remember(templates, workouts) { nextTemplate(templates, workouts) }
     val ordered = remember(templates, upNext) { templates.sortedByDescending { it.id == upNext } }
     // Last month's recap shows for the first week of the new one.
     val recapMonth = YearMonth.now().minusMonths(1)
-    val recap = remember(workouts, sets, exercises, measurements) {
-        if (LocalDate.now().dayOfMonth > 7) null
-        else monthRecap(
-            recapMonth, workouts, sets, exercises.mapValues { it.value.tracking },
-            measurements.filter { it.kind == MeasureKind.WEIGHT }.map { it.takenAt to it.value }, ZoneId.systemDefault(), assisted,
-        )
-    }?.takeIf { settings.recapDismissed != recapMonth.toString() }
+    val recapState = produceState<MonthRecap?>(null, workouts, sets, exercises, measurements) {
+        value = if (LocalDate.now().dayOfMonth > 7) null
+        else withContext(Dispatchers.Default) {
+            monthRecap(
+                recapMonth, workouts, sets, exercises.mapValues { it.value.tracking },
+                measurements.filter { it.kind == MeasureKind.WEIGHT }.map { it.takenAt to it.value }, ZoneId.systemDefault(), assisted,
+            )
+        }
+    }
+    val recap = recapState.value?.takeIf { settings.recapDismissed != recapMonth.toString() }
     var preview by remember { mutableStateOf<TemplateEntity?>(null) }
     var orderInfo by remember { mutableStateOf(false) }
     var pendingStart by remember { mutableStateOf<Session?>(null) }

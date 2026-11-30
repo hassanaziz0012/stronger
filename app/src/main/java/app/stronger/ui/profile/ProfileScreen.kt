@@ -1,10 +1,12 @@
 package app.stronger.ui.profile
 
+import androidx.compose.material.icons.outlined.Watch
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -181,6 +183,7 @@ fun ProfileScreen(nav: Nav) {
                 }
                 ActivityCard(settings.healthConnect, local, onConnect = connect)
             }
+            item { BandCard(settings.healthConnect, nav::health) }
             item {
                 Surface(shape = RoundedCornerShape(28.dp), color = MaterialTheme.colorScheme.surfaceContainerLow) {
                     Column(Modifier.padding(20.dp)) {
@@ -257,6 +260,8 @@ fun SettingsScreen(nav: Nav) {
     val now = rememberNow(30_000)
 
     fun update(f: (AppSettings) -> AppSettings) = scope.launch { c.settings.update(f) }
+    val granted by c.health.granted.collectAsStateWithLifecycle()
+    var sourceDialog by remember { mutableStateOf(false) }
     val connectHealth = rememberHealthConnect { ok ->
         if (!ok) message = "No access given" to "Stronger can't sync without Health Connect access. If the dialog didn't appear, allow Stronger in Health Connect's app permissions."
     }
@@ -435,6 +440,12 @@ fun SettingsScreen(nav: Nav) {
                         }
                     }
                     if (settings.healthConnect) {
+                        if (!granted.containsAll(c.health.permissions)) add {
+                            Row1(Icons.Outlined.MonitorHeart, "Allow more health data", "Heart rate, SpO2, HRV, calories and distance, from your band", it, onClick = connectHealth)
+                        }
+                        add {
+                            Row1(Icons.Outlined.Watch, "Preferred source", sourceLabel(settings.healthSource), it, onClick = { sourceDialog = true })
+                        }
                         add {
                             Row1(Icons.Outlined.Sync, "Sync now", "Write every workout and pull in new measurements", it, onClick = {
                                 scope.launch {
@@ -482,6 +493,35 @@ fun SettingsScreen(nav: Nav) {
             title = "Default rest", current = settings.defaultRestSeconds, allowDefault = false, defaultSeconds = settings.defaultRestSeconds,
             onPick = { v -> restSheet = false; v?.let { update { s -> s.copy(defaultRestSeconds = it) } } },
             onDismiss = { restSheet = false },
+        )
+    }
+    if (sourceDialog) {
+        val sources by produceState(emptyList<String>()) { value = runCatching { c.health.recentSources() }.getOrDefault(emptyList()) }
+        val options = listOf("", "*") + (sources + listOfNotNull(settings.healthSource.takeIf { it != "" && it != "*" })).distinct()
+        AlertDialog(
+            onDismissRequest = { sourceDialog = false },
+            title = { Text("Preferred source") },
+            text = {
+                Column {
+                    Text(
+                        "When several apps record steps, sleep or heart rate, Stronger uses this one on days it has data, and everything else otherwise.",
+                        style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(bottom = 8.dp),
+                    )
+                    options.forEach { o ->
+                        Row(
+                            Modifier.fillMaxWidth().clickable {
+                                sourceDialog = false
+                                scope.launch { c.settings.update { s -> s.copy(healthSource = o) }; c.health.collectDaily(full = true) }
+                            }.padding(vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            androidx.compose.material3.RadioButton(selected = settings.healthSource == o, onClick = null)
+                            Text(sourceLabel(o), Modifier.padding(start = 12.dp))
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { sourceDialog = false }) { Text("Close") } },
         )
     }
     if (barDialog) {
@@ -591,3 +631,16 @@ private fun Row1(
 /** Segmented rows sit on a tonal container so each one reads as its own surface. */
 @Composable
 private fun segmentedColors() = ListItemDefaults.segmentedColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)
+
+@Composable
+private fun sourceLabel(source: String): String {
+    val context = LocalContext.current
+    return when (source) {
+        "" -> "Your band or watch (automatic)"
+        "*" -> "All apps, merged by Health Connect"
+        else -> runCatching {
+            val pm = context.packageManager
+            pm.getApplicationLabel(pm.getApplicationInfo(source, 0)).toString()
+        }.getOrDefault(source)
+    }
+}

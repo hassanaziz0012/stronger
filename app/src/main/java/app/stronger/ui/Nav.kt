@@ -58,6 +58,7 @@ import app.stronger.ui.history.HistoryScreen
 import app.stronger.ui.history.WorkoutDetailScreen
 import app.stronger.ui.profile.BodyScreen
 import app.stronger.ui.profile.CloudSyncScreen
+import app.stronger.ui.profile.HealthScreen
 import app.stronger.ui.profile.ProfileScreen
 import app.stronger.ui.profile.SettingsScreen
 import app.stronger.ui.workout.EditorMode
@@ -81,6 +82,7 @@ import kotlinx.serialization.Serializable
 @Serializable object SettingsRoute
 @Serializable object BodyRoute
 @Serializable object CloudSyncRoute
+@Serializable object HealthRoute
 
 /** Navigation actions screens may take, so they never touch the controller directly. */
 class Nav(private val c: NavHostController) {
@@ -93,6 +95,7 @@ class Nav(private val c: NavHostController) {
     fun settings() = c.navigate(SettingsRoute)
     fun body() = c.navigate(BodyRoute)
     fun cloudSync() = c.navigate(CloudSyncRoute)
+    fun health() = c.navigate(HealthRoute)
     fun finished(id: Long) = c.navigate(Finished(id)) { popUpTo(LiveWorkout) { inclusive = true } }
     fun tab(route: Any) = c.navigate(route) {
         popUpTo(c.graph.findStartDestination().id) { saveState = true }
@@ -170,6 +173,7 @@ fun StrongerNav(openWorkoutRequests: StateFlow<Int>) {
             composable<SettingsRoute> { SettingsScreen(nav) }
             composable<BodyRoute> { BodyScreen(nav) }
             composable<CloudSyncRoute> { CloudSyncScreen(nav) }
+            composable<HealthRoute> { HealthScreen(nav) }
         }
     }
 }

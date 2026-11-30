@@ -313,6 +313,9 @@ fun WorkoutDetailScreen(id: Long, nav: Nav) {
     val unit = settings.unit
     val groups = sets.groupBy { it.exerciseIndex }.toSortedMap().values.toList()
     val exerciseIds = sets.map { it.exerciseId }.distinct()
+    val heart by produceState<app.stronger.health.HeartDay?>(null, w.startedAt, w.endedAt) {
+        value = runCatching { c.health.heartRateDuring(w.startedAt, w.endedAt) }.getOrNull()
+    }
     val lastTime by produceState(emptyMap<Long, List<SetEntity>>(), exerciseIds, w.startedAt) {
         value = c.repo.previousSets(exerciseIds, before = w.startedAt)
     }
@@ -379,6 +382,13 @@ fun WorkoutDetailScreen(id: Long, nav: Nav) {
                             sets.size.toString() to "Sets",
                             sets.count { it.prMask != 0 }.toString() to "PRs",
                         )
+                        heart?.let { h ->
+                            VSpace(10.dp)
+                            Text(
+                                "♥ ${h.avg} bpm average · ${h.max} max",
+                                style = MaterialTheme.typography.labelLarge,
+                            )
+                        }
                         if (w.notes.isNotBlank()) {
                             VSpace(12.dp)
                             Text(w.notes, style = MaterialTheme.typography.bodyMedium)

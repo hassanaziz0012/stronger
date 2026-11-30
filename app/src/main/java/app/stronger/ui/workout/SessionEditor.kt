@@ -1,5 +1,16 @@
 package app.stronger.ui.workout
 
+import app.stronger.data.DEFAULT_POOL_DRAW
+import app.stronger.data.drawAnother
+import app.stronger.data.poolLeft
+import app.stronger.data.reshuffled
+import androidx.compose.material.icons.filled.Shuffle
+import androidx.compose.material.icons.filled.Remove
+import androidx.compose.material3.Switch
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.draw.alpha
@@ -140,7 +151,7 @@ class LocalEditor(private val repo: Repository, private val mode: EditorMode) : 
     suspend fun save() {
         val s = _session.value ?: return
         when (mode) {
-            is EditorMode.Template -> repo.saveTemplate(mode.id.takeIf { it > 0 }, s)
+            is EditorMode.Template -> repo.saveTemplate(mode.id.takeIf { it > 0 }, s, s.isPool to s.poolDraw)
             is EditorMode.History -> {
                 // Every set with something in it counts when fixing up history.
                 val done = s.copy(exercises = s.exercises.map { ex ->
@@ -497,6 +508,8 @@ private fun SessionHeader(mode: EditorMode, session: Session, store: SessionStor
                 inner()
             },
         )
+        if (mode is EditorMode.Template) PoolSettings(session, store)
+        if (mode == EditorMode.Live && session.pool != null) PoolControls(session)
         if (mode !is EditorMode.Template) {
             Text(
                 session.startedAt.formatDate("EEEE, MMM d · h:mm a") + (estimatedEnd?.let { " · done ~" + it.formatDate("h:mm a") } ?: ""),
@@ -628,5 +641,55 @@ private fun RestToolbar(session: Session, now: Long) {
                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp).size(width = 260.dp, height = 10.dp),
             )
         }
+    }
+}
+
+/** Template editor: makes the template a pool and sets how many exercises it draws. */
+@Composable
+private fun PoolSettings(session: Session, store: SessionStore) {
+    val count = session.exercises.distinctBy { it.exerciseId }.size
+    Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceContainerLow, modifier = Modifier.padding(top = 8.dp)) {
+        Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Filled.Shuffle, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.tertiary)
+                Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                    Text("Pool", style = MaterialTheme.typography.titleSmallEmphasized)
+                    Text(
+                        "Each workout draws a random few of these exercises, in random order.",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Switch(checked = session.isPool, onCheckedChange = { on -> store.update { it.copy(isPool = on) } })
+            }
+            if (session.isPool) {
+                val draw = session.poolDraw ?: DEFAULT_POOL_DRAW
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 4.dp)) {
+                    Text("Draws by default", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f).padding(start = 32.dp))
+                    IconButton(onClick = { store.update { it.copy(poolDraw = (draw - 1).coerceAtLeast(1)) } }, enabled = draw > 1) { Icon(Icons.Filled.Remove, "Fewer") }
+                    Text(if (count > 0) "$draw of $count" else "$draw", style = MaterialTheme.typography.titleSmallEmphasized)
+                    IconButton(onClick = { store.update { it.copy(poolDraw = draw + 1) } }) { Icon(Icons.Filled.Add, "More") }
+                }
+            }
+        }
+    }
+}
+
+/** Live pool workout: redraw before starting, or pull one more from the pool. */
+@Composable
+private fun PoolControls(session: Session) {
+    val c = LocalContext.current.container
+    val left = session.poolLeft.size
+    Row(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (session.doneSetCount == 0) {
+            FilledTonalButton(onClick = { c.active.start(session.reshuffled()) }, shapes = ButtonDefaults.shapes()) {
+                Icon(Icons.Filled.Shuffle, null, Modifier.size(18.dp))
+                Text(" Reshuffle")
+            }
+        }
+        OutlinedButton(onClick = { c.active.update { it.drawAnother() } }, enabled = left > 0, shapes = ButtonDefaults.shapes()) {
+            Icon(Icons.Filled.Add, null, Modifier.size(18.dp))
+            Text(" Draw another")
+        }
+        Text("$left left in pool", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }

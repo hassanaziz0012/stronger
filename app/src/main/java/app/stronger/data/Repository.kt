@@ -68,16 +68,46 @@ class Repository(private val db: AppDatabase, val settings: SettingsStore, priva
     fun templateExercises(t: TemplateEntity): List<SessionExercise> =
         runCatching { AppJson.decodeFromString<List<SessionExercise>>(t.exercisesJson) }.getOrDefault(emptyList())
 
-    suspend fun saveTemplate(id: Long?, session: Session): Long {
+    /** Saves [session]'s exercises as template [id] (new when null). [pool] sets whether it's a pool and its draw; null keeps what it was. */
+    suspend fun saveTemplate(id: Long?, session: Session, pool: Pair<Boolean, Int?>? = null): Long {
         val json = AppJson.encodeToString(session.asTemplateExercises())
         val name = session.name.ifBlank { "New template" }
         val existing = id?.let { templateDao.get(it) }
         return if (existing != null) {
-            templateDao.update(existing.copy(name = name, notes = session.notes, exercisesJson = json))
+            val (isPool, draw) = pool ?: (existing.isPool to existing.poolDraw)
+            templateDao.update(existing.copy(name = name, notes = session.notes, exercisesJson = json, isPool = isPool, poolDraw = draw))
             existing.id
         } else {
-            templateDao.insert(TemplateEntity(name = name, notes = session.notes, exercisesJson = json))
+            templateDao.insert(TemplateEntity(name = name, notes = session.notes, exercisesJson = json, isPool = pool?.first ?: false, poolDraw = pool?.second))
         }
+    }
+
+    /** Updates pool [id] with the sets done in [session]: exercises done get today's sets, new ones join the pool. */
+    suspend fun mergeIntoPool(id: Long, session: Session) {
+        val t = templateDao.get(id) ?: return
+        val done = session.asTemplateExercises().associateBy { it.exerciseId }
+        val old = templateExercises(t)
+        val merged = old.map { ex -> done[ex.exerciseId]?.let { ex.copy(sets = it.sets, restSeconds = it.restSeconds ?: ex.restSeconds) } ?: ex } +
+            done.values.filter { d -> old.none { it.exerciseId == d.exerciseId } }.map { it.copy(supersetId = null) }
+        templateDao.update(t.copy(exercisesJson = AppJson.encodeToString(merged)))
+    }
+
+    /** When each exercise was last done in a workout started from template [id]. */
+    suspend fun lastDoneFrom(id: Long): Map<Long, Long> {
+        val out = mutableMapOf<Long, Long>()
+        workoutDao.all().filter { it.templateId == id }.forEach { w ->
+            workoutDao.sets(w.id).forEach { s -> if ((out[s.exerciseId] ?: 0L) < w.startedAt) out[s.exerciseId] = w.startedAt }
+        }
+        return out
+    }
+
+    suspend fun setPoolDraw(id: Long, count: Int) { templateDao.get(id)?.let { templateDao.update(it.copy(poolDraw = count)) } }
+
+    /** A live workout drawing [count] exercises from pool [t]. */
+    suspend fun sessionFromPool(t: TemplateEntity, count: Int): Session {
+        val exercises = templateExercises(t)
+        val parts = exercises.map { it.exerciseId }.distinct().mapNotNull { id -> exerciseDao.get(id)?.let { id to it.bodyPart } }.toMap()
+        return poolSession(t, exercises, count, lastDoneFrom(t.id), parts)
     }
 
     suspend fun duplicateTemplate(id: Long) {
@@ -146,6 +176,8 @@ class Repository(private val db: AppDatabase, val settings: SettingsStore, priva
         notes = t.notes,
         templateId = t.id,
         exercises = templateExercises(t).freshCopy(),
+        isPool = t.isPool,
+        poolDraw = t.poolDraw,
     )
 
     suspend fun sessionFromWorkout(id: Long): Session? {

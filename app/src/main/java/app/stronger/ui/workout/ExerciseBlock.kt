@@ -130,6 +130,9 @@ import app.stronger.data.RIR_MAX
 import app.stronger.data.estimateRir
 import app.stronger.data.tracksEffort
 import app.stronger.data.readyToProgress
+import androidx.compose.material.icons.filled.Shuffle
+import app.stronger.data.poolLeft
+import app.stronger.data.swapFromPool
 import app.stronger.data.repTarget
 import app.stronger.data.targetFor
 import app.stronger.data.RecordChance
@@ -370,6 +373,11 @@ fun ExerciseBlock(
                             if (canTarget) DropdownMenuItem(
                                 text = { Text("Rep targets") }, leadingIcon = { Icon(Icons.Filled.TrackChanges, null) },
                                 onClick = { menu = false; targets = true },
+                            )
+                            if (live && session.pool != null) DropdownMenuItem(
+                                text = { Text("Swap for another from pool") }, leadingIcon = { Icon(Icons.Filled.Shuffle, null) },
+                                enabled = session.poolLeft.isNotEmpty(),
+                                onClick = { menu = false; store.update { it.swapFromPool(ex.key) } },
                             )
                             DropdownMenuItem(
                                 text = { Text("Exercise details") }, leadingIcon = { Icon(Icons.Filled.Info, null) },

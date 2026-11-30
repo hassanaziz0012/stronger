@@ -108,6 +108,11 @@ data class Session(
     val restTotalSeconds: Int = 0,
     /** A stopwatch timing one set of a duration exercise, if running. */
     val setTimer: SetTimer? = null,
+    /** Template editing: whether the template is a pool, and how many exercises it draws. */
+    val isPool: Boolean = false,
+    val poolDraw: Int? = null,
+    /** Set on a live workout drawn from a pool. */
+    val pool: PoolState? = null,
 )
 
 /**

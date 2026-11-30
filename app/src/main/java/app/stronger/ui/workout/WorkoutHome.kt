@@ -1,5 +1,10 @@
 package app.stronger.ui.workout
 
+import app.stronger.data.DEFAULT_POOL_DRAW
+import androidx.compose.material.icons.filled.Shuffle
+import androidx.compose.material.icons.filled.Remove
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Surface
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
@@ -50,6 +55,7 @@ import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -259,7 +265,14 @@ fun WorkoutHomeScreen(nav: Nav) {
             t, c.repo.templateExercises(t).map { it.sets.size to exercises[it.exerciseId] },
             onDismiss = { preview = null },
             onEdit = { preview = null; nav.template(t.id) },
-            onStart = { preview = null; start(c.repo.sessionFromTemplate(t)) },
+            onStart = { count ->
+                preview = null
+                if (!t.isPool) start(c.repo.sessionFromTemplate(t))
+                else scope.launch {
+                    if (count != t.poolDraw) c.repo.setPoolDraw(t.id, count)
+                    start(c.repo.sessionFromPool(t, count))
+                }
+            },
         )
     }
     pendingStart?.let { s ->
@@ -418,6 +431,15 @@ private fun TemplateCard(
                     }
                 }
             }
+            if (t.isPool) {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(bottom = 4.dp)) {
+                    Icon(Icons.Filled.Shuffle, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.tertiary)
+                    Text(
+                        " Pool · draws ${minOf(t.poolDraw ?: DEFAULT_POOL_DRAW, lines.size)} of ${lines.size}",
+                        style = MaterialTheme.typography.labelLargeEmphasized, color = MaterialTheme.colorScheme.tertiary,
+                    )
+                }
+            }
             if (t.notes.isNotBlank()) {
                 Text(t.notes, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2)
                 VSpace(4.dp)
@@ -447,31 +469,51 @@ private fun TemplatePreviewSheet(
     lines: List<Pair<Int, ExerciseEntity?>>,
     onDismiss: () -> Unit,
     onEdit: () -> Unit,
-    onStart: () -> Unit,
+    onStart: (count: Int) -> Unit,
 ) {
-    ModalBottomSheet(onDismissRequest = onDismiss) {
+    var count by remember(t.id) { mutableStateOf(minOf(t.poolDraw ?: DEFAULT_POOL_DRAW, lines.size).coerceAtLeast(1)) }
+    // Open straight to the content's height (up to full screen) so long templates don't hide the buttons.
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.padding(horizontal = 24.dp).padding(bottom = 16.dp).navigationBarsPadding()) {
             Text(t.name, style = MaterialTheme.typography.headlineMediumEmphasized)
+            if (t.isPool) {
+                Text(
+                    "A pool: each workout draws a random set of these, favouring ones you haven't done lately and spreading them over body parts.",
+                    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
             t.lastUsedAt?.let { Text("Last done ${it.relativeDay().lowercase()}", color = MaterialTheme.colorScheme.onSurfaceVariant) }
             if (t.notes.isNotBlank()) { VSpace(8.dp); Text(t.notes, style = MaterialTheme.typography.bodyMedium) }
             VSpace(16.dp)
-            lines.forEach { (sets, e) ->
-                Row(Modifier.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    app.stronger.ui.components.ExerciseAvatar(e?.name ?: "?", e?.bodyPart ?: app.stronger.data.BodyPart.OTHER, size = 40.dp)
-                    HSpace(12.dp)
-                    Column(Modifier.weight(1f)) {
-                        Text(e?.name ?: "Exercise", style = MaterialTheme.typography.titleSmallEmphasized)
-                        Text(e?.bodyPart?.label ?: "", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            // Only the list scrolls; the title, pool counter and buttons stay put however many exercises there are.
+            Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
+                lines.forEach { (sets, e) ->
+                    Row(Modifier.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        app.stronger.ui.components.ExerciseAvatar(e?.name ?: "?", e?.bodyPart ?: app.stronger.data.BodyPart.OTHER, size = 40.dp)
+                        HSpace(12.dp)
+                        Column(Modifier.weight(1f)) {
+                            Text(e?.name ?: "Exercise", style = MaterialTheme.typography.titleSmallEmphasized)
+                            Text(e?.bodyPart?.label ?: "", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Text("$sets ${if (sets == 1) "set" else "sets"}", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                    Text("$sets ${if (sets == 1) "set" else "sets"}", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+            if (t.isPool && lines.isNotEmpty()) {
+                VSpace(12.dp)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Exercises to draw", style = MaterialTheme.typography.titleSmallEmphasized, modifier = Modifier.weight(1f))
+                    FilledTonalIconButton(onClick = { count = (count - 1).coerceAtLeast(1) }, enabled = count > 1) { Icon(Icons.Filled.Remove, "Fewer") }
+                    Text("$count of ${lines.size}", style = MaterialTheme.typography.titleMediumEmphasized, modifier = Modifier.padding(horizontal = 8.dp))
+                    FilledTonalIconButton(onClick = { count = (count + 1).coerceAtMost(lines.size) }, enabled = count < lines.size) { Icon(Icons.Filled.Add, "More") }
                 }
             }
             VSpace(20.dp)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(onClick = onEdit, modifier = Modifier.weight(1f), shapes = ButtonDefaults.shapes()) { Text("Edit") }
-                Button(onClick = onStart, modifier = Modifier.weight(2f), shapes = ButtonDefaults.shapes()) {
-                    Icon(Icons.Filled.PlayArrow, null)
-                    Text(" Start workout")
+                Button(onClick = { onStart(count) }, modifier = Modifier.weight(2f), shapes = ButtonDefaults.shapes(), enabled = lines.isNotEmpty() || !t.isPool) {
+                    Icon(if (t.isPool) Icons.Filled.Shuffle else Icons.Filled.PlayArrow, null)
+                    Text(if (t.isPool) " Draw and start" else " Start workout")
                 }
             }
         }
@@ -572,7 +614,7 @@ private fun RecapStat(value: String, label: String, change: String?, modifier: M
 /** Explains "Up next": the rules in [nextTemplate], and what they say right now. */
 @Composable
 private fun TemplateOrderSheet(upNext: String?, onDismiss: () -> Unit) {
-    ModalBottomSheet(onDismissRequest = onDismiss) {
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.padding(horizontal = 24.dp).padding(bottom = 24.dp).verticalScroll(rememberScrollState())) {
             Text("How templates are ordered", style = MaterialTheme.typography.headlineSmallEmphasized)
             VSpace(8.dp)

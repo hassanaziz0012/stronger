@@ -157,18 +157,30 @@ fun FinishedScreen(workoutId: Long, nav: Nav) {
             shapes = ButtonDefaults.shapes(),
         ) { Text("Done", style = MaterialTheme.typography.titleMediumEmphasized) }
         if (w.templateId != null) {
+            val isPool by androidx.compose.runtime.produceState(false, w.templateId) { value = c.repo.template(w.templateId)?.isPool == true }
             VSpace(8.dp)
             OutlinedButton(
                 onClick = {
                     scope.launch {
-                        c.repo.sessionFromWorkout(w.id)?.let { c.repo.saveTemplate(w.templateId, it.copy(name = c.repo.template(w.templateId)?.name ?: it.name)) }
+                        c.repo.sessionFromWorkout(w.id)?.let {
+                            if (isPool) c.repo.mergeIntoPool(w.templateId, it)
+                            else c.repo.saveTemplate(w.templateId, it.copy(name = c.repo.template(w.templateId)?.name ?: it.name))
+                        }
                         savedTemplate = true
                     }
                 },
                 enabled = !savedTemplate,
                 modifier = Modifier.fillMaxWidth(),
                 shapes = ButtonDefaults.shapes(),
-            ) { Text(if (savedTemplate) "Template updated" else "Update template with today's sets") }
+            ) {
+                Text(
+                    when {
+                        savedTemplate -> if (isPool) "Pool updated" else "Template updated"
+                        isPool -> "Update pool with today's sets"
+                        else -> "Update template with today's sets"
+                    }
+                )
+            }
         } else {
             VSpace(8.dp)
             OutlinedButton(

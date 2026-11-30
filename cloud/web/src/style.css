@@ -164,6 +164,21 @@ a.card:active { border-radius: var(--shape-l); }
 .grid { display: grid; gap: 12px; }
 .grid.stats { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
 .grid.two { grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); align-items: start; }
+.masonry { display: flex; align-items: flex-start; }
+.masonry > * { flex: 1; min-width: 0; }
+/* Exercise tiles: 3 across at full width, fewer as the window narrows, 1 on phones. */
+.exercise-grid { display: grid; gap: 8px; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); }
+.exercise-grid > a {
+  background: var(--md-sys-color-surface-container); border-radius: var(--shape-l); padding: 14px 16px; min-height: 72px;
+  display: flex; align-items: center; gap: 12px; cursor: pointer; color: inherit; text-decoration: none; transition: background-color 200ms;
+}
+.exercise-grid > a:hover { background: var(--md-sys-color-surface-container-high); }
+.exercise-grid .lead {
+  width: 40px; height: 40px; border-radius: var(--shape-full); display: grid; place-items: center; flex: none;
+  background: var(--md-sys-color-primary-container); color: var(--md-sys-color-on-primary-container); font: 700 16px/1 var(--brand);
+}
+.exercise-grid .title-s { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (max-width: 720px) { .exercise-grid { grid-template-columns: 1fr; } }
 .stack { display: flex; flex-direction: column; gap: 12px; }
 .row { display: flex; align-items: center; gap: 12px; }
 .row.between { justify-content: space-between; }

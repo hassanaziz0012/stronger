@@ -1,5 +1,5 @@
 import { createContext, type ComponentChildren } from 'preact';
-import { useContext, useEffect, useState } from 'preact/hooks';
+import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { cached, load, Unauthorized, type Exercise, type Meta } from './api';
 import type { Unit } from './format';
 import { Icon } from './icons';
@@ -133,6 +133,38 @@ export function ButtonGroup<T extends string>({ options, value, onChange, small 
       {options.map(([v, label]) => (
         <button key={v} role="radio" aria-checked={v === value} class={v === value ? 'on' : ''} onClick={() => onChange(v)}>{label}</button>
       ))}
+    </div>
+  );
+}
+
+/**
+ * Masonry: as many columns as fit at [minWidth], each item going to the shortest column so far
+ * (by [weight], a rough height estimate). Keeps the left-to-right, top-to-bottom reading order.
+ */
+export function Masonry<T>({ items, weight, render, minWidth = 320, gap = 12 }: {
+  items: T[]; weight: (item: T) => number; render: (item: T) => ComponentChildren; minWidth?: number; gap?: number;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [cols, setCols] = useState(1);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const fit = () => setCols(Math.max(1, Math.floor((el.clientWidth + gap) / (minWidth + gap))));
+    fit();
+    const ro = new ResizeObserver(fit);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [minWidth, gap]);
+  const columns: T[][] = Array.from({ length: cols }, () => []);
+  const heights = new Array(cols).fill(0);
+  for (const item of items) {
+    const i = heights.indexOf(Math.min(...heights));
+    columns[i].push(item);
+    heights[i] += weight(item);
+  }
+  return (
+    <div ref={ref} class="masonry" style={`gap:${gap}px`}>
+      {columns.map((c, i) => <div key={i} class="stack" style={`gap:${gap}px`}>{c.map(render)}</div>)}
     </div>
   );
 }

@@ -46,7 +46,7 @@ export function Exercises() {
           if (sort === 'recent') list = [...list].sort((a, b) => (usage.get(b.id)?.last_at ?? 0) - (usage.get(a.id)?.last_at ?? 0));
           if (!list.length) return <div class="empty body-l">No exercises match.</div>;
           return (
-            <div class="seg">
+            <div class="exercise-grid">
               {list.map((e) => {
                 const u = usage.get(e.id);
                 return (

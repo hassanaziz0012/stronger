@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'preact/hooks';
 import { api, Unauthorized, type Workout, type WorkoutSet } from '../api';
 import { formatMonth, plural } from '../format';
-import { ErrorCard, Loader, Section, TopBar, useApp } from '../ui';
+import { ErrorCard, Loader, Masonry, Section, TopBar, useApp } from '../ui';
 import { setsByWorkout, WorkoutCard } from './shared';
 
 const PAGE = 30;
@@ -52,9 +52,12 @@ export function History() {
       {months.map((m) => (
         <div key={m.label}>
           <Section title={m.label} action={<span class="body-m muted">{plural(m.workouts.length, 'workout')}</span>} />
-          <div class="grid two">
-            {m.workouts.map((w) => <WorkoutCard key={w.id} workout={w} sets={state!.sets.get(w.id) ?? []} />)}
-          </div>
+          <Masonry
+            items={m.workouts}
+            // A card is ~4 lines of header plus one per exercise row (at most 6, plus "+N more").
+            weight={(w) => 4 + Math.min(exerciseCount(state!.sets.get(w.id)), 7)}
+            render={(w) => <WorkoutCard key={w.id} workout={w} sets={state!.sets.get(w.id) ?? []} />}
+          />
         </div>
       ))}
       {state && !state.done && (
@@ -65,3 +68,5 @@ export function History() {
     </>
   );
 }
+
+const exerciseCount = (sets: WorkoutSet[] | undefined) => new Set((sets ?? []).map((s) => s.exercise_index)).size;

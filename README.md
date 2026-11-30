@@ -10,6 +10,7 @@ A workout tracker for Android in the spirit of Strong, built with Jetpack Compos
 - One reminder, half an hour before you usually train, only on days when skipping would break your weekly goal or week streak.
 - "Up next": the template your rotation says comes next is listed first, and the info button beside "Templates" explains how that's worked out. Template cards show how long each usually takes.
 - A recap of last month (workouts, time, volume, records, biggest est. 1RM gains, body-weight change) for the first week of each month.
+- Pools: a template that holds a big list of exercises and draws a few each time (you pick how many, the default is saved per pool). The draw goes round body parts and favours exercises you haven't done lately from that pool, in random order. During the workout: reshuffle before your first set, swap any exercise for another from the pool, or draw another. Finishing offers to update the pool with today's sets.
 - Templates: create, edit, duplicate, delete, preview before starting. Save any past workout as a template, or update a template with today's sets when you finish.
 
 **Live workout**
@@ -28,6 +29,7 @@ A workout tracker for Android in the spirit of Strong, built with Jetpack Compos
 - Set timer for duration sets: counts up to the time typed into the set (else last time's), with a tick and a short buzz where last time ended.
 - Ongoing notification, promoted to an Android 16 Live Update, with rest progress, "up next", ±15 s, skip and "Complete set". Vibration and sound when rest is over; the sound ducks music instead of pausing it.
 - Keeps the screen on while a workout is open (setting).
+- Focus metrics: pick per exercise what to watch (volume total/best set/average, top weight, best est. 1RM, total/most/average reps, total/longest/average time, distance), shown as chips beside the exercise in live workouts, workout history and the exercise page, with the % change since last session. Warm-ups don't count. Defaults to volume (reps for bodyweight/assisted, time for timed, distance for cardio).
 - Finishing shows a celebration screen with duration, volume, sets and new records.
 
 **Exercises**
@@ -43,7 +45,7 @@ A workout tracker for Android in the spirit of Strong, built with Jetpack Compos
 
 **Body and health**
 - Body weight with a smoothed trend (so daily swings don't mislead) and 7/30/90-day changes, plus body fat and tape measurements (waist, chest, arms, …) in cm or inches.
-- Health Connect: finished workouts are written as exercise sessions (strength, calisthenics or the cardio type), body weight and body fat go both ways, and edits and deletes follow. Weight from scales and other apps comes in, including deletions. The profile shows the last week's cardio against 150 minutes, steps, resting heart rate and sleep. Steps, resting heart rate, sleep and other apps' workouts are also stored per day (two years back on first connect, then the last two weeks refreshed on each open and every few hours in the background), so they sync to the cloud.
+- Health Connect: finished workouts are written as exercise sessions (strength, calisthenics or the cardio type), body weight and body fat go both ways, and edits and deletes follow. Weight from scales and other apps comes in, including deletions. The profile shows the last week's cardio against 150 minutes, and today's steps, sleep and heart figures against the week before. Tap that card for the health history: pick a metric (sleep, steps, resting heart rate, HRV, heart rate, SpO2, active calories, distance) and 30 days, 90 days or a year for its daily average, change against the period before and a trend chart, then every day below, newest first; tap a day for its full breakdown and other apps' workouts. Steps, resting heart rate, sleep and other apps' workouts are also stored per day (two years back on first connect, then the last two weeks refreshed on each open and every few hours in the background), so they sync to the cloud. Heart rate (daily range and during each workout), SpO2, HRV, active calories, distance and sleep stages come in too, and when several apps write the same data a band's or watch's app (e.g. Gadgetbridge for a Huawei band) is preferred over the phone's estimates (Settings → Preferred source).
 
 **Data**
 - Import from Strong: in Strong go to Settings → Export data, then pick the CSV in Stronger's Settings. Both the older comma and newer semicolon formats work. Exercises are matched by name, unknown ones become custom exercises, and records are recalculated. Re-importing skips workouts already present.

@@ -130,6 +130,12 @@ import app.stronger.data.RIR_MAX
 import app.stronger.data.estimateRir
 import app.stronger.data.tracksEffort
 import app.stronger.data.readyToProgress
+import app.stronger.data.focus
+import app.stronger.data.focusReadings
+import app.stronger.data.metricSet
+import app.stronger.ui.components.FocusChips
+import app.stronger.ui.components.FocusPickerSheet
+import androidx.compose.material.icons.filled.Insights
 import androidx.compose.material.icons.filled.Shuffle
 import app.stronger.data.poolLeft
 import app.stronger.data.swapFromPool
@@ -254,6 +260,7 @@ fun ExerciseBlock(
     var supersetPicker by remember { mutableStateOf(false) }
     var plates by remember { mutableStateOf(false) }
     var targets by remember { mutableStateOf(false) }
+    var focusSheet by remember { mutableStateOf(false) }
     val repTarget = info?.repTarget(settings.unit)
     val canTarget = info != null && mode !is EditorMode.History && (tracking == TrackingType.WEIGHT_REPS || tracking == TrackingType.REPS)
     val superset = ex.supersetId != null
@@ -321,6 +328,13 @@ fun ExerciseBlock(
                             }
                             if (detail != null) ReadyBadge(detail, Modifier.padding(top = 4.dp))
                         }
+                        if (info != null && mode !is EditorMode.Template) {
+                            val now = ex.sets.filter { !live || it.done }.map { it.metricSet() }
+                            FocusChips(
+                                focusReadings(info.focus, now, previous?.map { it.metricSet() }), settings.unit,
+                                Modifier.padding(top = 6.dp), onClick = { focusSheet = true },
+                            )
+                        }
                     }
                     if (mode !is EditorMode.History) {
                         TextButton(onClick = { restSheet = true }) {
@@ -378,6 +392,10 @@ fun ExerciseBlock(
                                 text = { Text("Swap for another from pool") }, leadingIcon = { Icon(Icons.Filled.Shuffle, null) },
                                 enabled = session.poolLeft.isNotEmpty(),
                                 onClick = { menu = false; store.update { it.swapFromPool(ex.key) } },
+                            )
+                            if (info != null) DropdownMenuItem(
+                                text = { Text("Focus metrics") }, leadingIcon = { Icon(Icons.Filled.Insights, null) },
+                                onClick = { menu = false; focusSheet = true },
                             )
                             DropdownMenuItem(
                                 text = { Text("Exercise details") }, leadingIcon = { Icon(Icons.Filled.Info, null) },
@@ -515,6 +533,15 @@ fun ExerciseBlock(
             info, settings.unit,
             onSave = { updated -> targets = false; scope.launch { c.repo.updateExercise(updated) } },
             onDismiss = { targets = false },
+        )
+    }
+    if (focusSheet && info != null) {
+        val c = LocalContext.current.container
+        val scope = rememberCoroutineScope()
+        FocusPickerSheet(
+            info,
+            onSave = { v -> scope.launch { c.repo.getExercise(info.id)?.let { c.repo.updateExercise(it.copy(focusMetrics = v)) } } },
+            onDismiss = { focusSheet = false },
         )
     }
     if (plates) {

@@ -62,6 +62,10 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.stronger.container
 import app.stronger.data.rirLabel
+import app.stronger.data.focus
+import app.stronger.data.focusReadings
+import app.stronger.data.metricSet
+import app.stronger.ui.components.FocusChips
 import app.stronger.data.AppSettings
 import app.stronger.data.countsVolume
 import app.stronger.data.isAssisted
@@ -308,6 +312,10 @@ fun WorkoutDetailScreen(id: Long, nav: Nav) {
     val w = workout ?: return
     val unit = settings.unit
     val groups = sets.groupBy { it.exerciseIndex }.toSortedMap().values.toList()
+    val exerciseIds = sets.map { it.exerciseId }.distinct()
+    val lastTime by produceState(emptyMap<Long, List<SetEntity>>(), exerciseIds, w.startedAt) {
+        value = c.repo.previousSets(exerciseIds, before = w.startedAt)
+    }
 
     Scaffold(
         topBar = {
@@ -390,6 +398,10 @@ fun WorkoutDetailScreen(id: Long, nav: Nav) {
                         group.first().exerciseNote.takeIf { it.isNotBlank() }?.let {
                             Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
+                        if (e != null) FocusChips(
+                            focusReadings(e.focus, group.map { it.metricSet() }, lastTime[e.id]?.map { it.metricSet() }),
+                            unit, Modifier.padding(top = 6.dp),
+                        )
                         VSpace(6.dp)
                         var n = 0
                         group.forEach { set ->

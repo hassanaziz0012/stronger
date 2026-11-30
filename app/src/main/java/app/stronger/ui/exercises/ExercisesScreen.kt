@@ -90,6 +90,8 @@ import app.stronger.data.volumeLiftedKg
 import app.stronger.data.targetFor
 import app.stronger.ui.plural
 import app.stronger.ui.workout.TargetsSheet
+import app.stronger.data.focus
+import app.stronger.data.metricSet
 import app.stronger.data.ExerciseEntity
 import app.stronger.data.ExerciseUsage
 import app.stronger.data.SetType
@@ -360,6 +362,8 @@ private fun SummaryTab(e: ExerciseEntity, sessions: List<ExerciseSession>, setti
     val metrics = metricsFor(e, sessions.any { s -> s.sets.any { it.pauseReps.isNotEmpty() } }, bodyKg)
     var targets by remember { mutableStateOf(false) }
     if (targets) TargetsSheet(e, settings.unit, onSave = { targets = false; onSaveExercise(it) }, onDismiss = { targets = false })
+    var focusSheet by remember { mutableStateOf(false) }
+    if (focusSheet) app.stronger.ui.components.FocusPickerSheet(e, onSave = { onSaveExercise(e.copy(focusMetrics = it)) }, onDismiss = { focusSheet = false })
     var metric by remember(e.tracking, e.equipment, metrics.size) { mutableStateOf(metrics.first()) }
     LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
@@ -377,6 +381,25 @@ private fun SummaryTab(e: ExerciseEntity, sessions: List<ExerciseSession>, setti
         }
         if (e.notes.isNotBlank()) item {
             Text(e.notes, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        item {
+            val recent = sessions.sortedByDescending { it.startedAt }
+            Surface(shape = RoundedCornerShape(28.dp), color = MaterialTheme.colorScheme.surfaceContainerLow, onClick = { focusSheet = true }) {
+                Column(Modifier.padding(16.dp).fillMaxWidth()) {
+                    Text("Focus metrics", style = MaterialTheme.typography.titleMediumEmphasized)
+                    Text(
+                        if (recent.isEmpty()) "Tap to choose what to track" else "Last session, against the one before · tap to change",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    val readings = app.stronger.data.focusReadings(
+                        e.focus,
+                        recent.getOrNull(0)?.sets?.map { it.metricSet() }.orEmpty(),
+                        recent.getOrNull(1)?.sets?.map { it.metricSet() },
+                    )
+                    if (readings.isEmpty()) Text("None", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 6.dp))
+                    else app.stronger.ui.components.FocusChips(readings, settings.unit, Modifier.padding(top = 8.dp))
+                }
+            }
         }
         if (e.tracking != TrackingType.DISTANCE_DURATION) item { ProgressCard(e, sessions, settings, bodyKg) { targets = true } }
         if (sessions.isEmpty()) {

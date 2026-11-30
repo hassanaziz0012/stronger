@@ -41,6 +41,12 @@ data class AppSettings(
     val deloadDismissedAt: Long = 0,
     /** The month ("2026-10") whose recap card was last dismissed. */
     val recapDismissed: String = "",
+    /**
+     * Which app's steps, sleep, heart rate and the rest to use when several write the same thing:
+     * "" prefers a wearable's app (Gadgetbridge, Huawei Health…) on days it has data, "*" takes
+     * Health Connect's merged figures, anything else is a package to prefer.
+     */
+    val healthSource: String = "",
 )
 
 val DefaultKgPlates = listOf(25.0, 20.0, 15.0, 10.0, 5.0, 2.5, 1.25)
@@ -80,6 +86,7 @@ class SettingsStore(private val context: Context) {
         val effort = booleanPreferencesKey("track_effort")
         val deloadDismissed = longPreferencesKey("deload_dismissed")
         val recapDismissed = stringPreferencesKey("recap_dismissed")
+        val healthSource = stringPreferencesKey("health_source")
         val nudgedOn = stringPreferencesKey("nudged_on")
         val seeded = booleanPreferencesKey("seeded")
         val seedVersion = intPreferencesKey("seed_version")
@@ -107,6 +114,7 @@ class SettingsStore(private val context: Context) {
             trackEffort = this[K.effort] ?: d.trackEffort,
             deloadDismissedAt = this[K.deloadDismissed] ?: d.deloadDismissedAt,
             recapDismissed = this[K.recapDismissed] ?: d.recapDismissed,
+            healthSource = this[K.healthSource] ?: d.healthSource,
         )
     }
 
@@ -130,6 +138,7 @@ class SettingsStore(private val context: Context) {
             p[K.effort] = s.trackEffort
             p[K.deloadDismissed] = s.deloadDismissedAt
             p[K.recapDismissed] = s.recapDismissed
+            p[K.healthSource] = s.healthSource
         }
     }
 

@@ -135,7 +135,7 @@ fun ActivityCard(enabled: Boolean, local: List<ExternalSession>, onConnect: () -
     val activity by produceState<HealthActivity?>(null, enabled) { value = if (enabled) runCatching { c.health.activity() }.getOrNull() else null }
     Surface(shape = RoundedCornerShape(28.dp), color = MaterialTheme.colorScheme.surfaceContainerLow) {
         Column(Modifier.padding(20.dp).fillMaxWidth()) {
-            Text("Cardio and recovery", style = MaterialTheme.typography.titleMediumEmphasized)
+            Text("Cardio", style = MaterialTheme.typography.titleMediumEmphasized)
             if (!enabled) {
                 Text(
                     "Connect Health Connect to see runs and rides from your watch, steps, resting heart rate and sleep next to your lifting. Your workouts and weight go the other way.",
@@ -165,15 +165,6 @@ fun ActivityCard(enabled: Boolean, local: List<ExternalSession>, onConnect: () -
                     HSpace(8.dp)
                     Text(s.title, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f), maxLines = 1)
                     Text("${s.minutes} min · ${s.startedAt.relativeDay()}", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            }
-            val a = activity
-            if (a != null && (a.stepsPerDay != null || a.restingHeartRate != null || a.sleepMinutesPerNight != null)) {
-                VSpace(16.dp)
-                Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-                    Stat(a.stepsPerDay?.let { "%,d".format(it) } ?: "—", "Steps a day", Modifier.weight(1f))
-                    Stat(a.restingHeartRate?.let { "$it bpm" } ?: "—", "Resting HR", Modifier.weight(1f))
-                    Stat(a.sleepMinutesPerNight?.let { "${it / 60}h ${it % 60}m" } ?: "—", "Sleep", Modifier.weight(1f))
                 }
             }
         }

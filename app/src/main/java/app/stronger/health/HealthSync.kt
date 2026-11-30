@@ -6,7 +6,14 @@ import androidx.health.connect.client.HealthConnectFeatures
 import androidx.health.connect.client.changes.DeletionChange
 import androidx.health.connect.client.changes.UpsertionChange
 import androidx.health.connect.client.permission.HealthPermission
+import androidx.health.connect.client.aggregate.AggregateMetric
+import androidx.health.connect.client.aggregate.AggregationResult
+import androidx.health.connect.client.records.ActiveCaloriesBurnedRecord
 import androidx.health.connect.client.records.BodyFatRecord
+import androidx.health.connect.client.records.DistanceRecord
+import androidx.health.connect.client.records.HeartRateRecord
+import androidx.health.connect.client.records.HeartRateVariabilityRmssdRecord
+import androidx.health.connect.client.records.OxygenSaturationRecord
 import androidx.health.connect.client.records.ExerciseSessionRecord
 import androidx.health.connect.client.records.Record
 import androidx.health.connect.client.records.RestingHeartRateRecord
@@ -47,15 +54,13 @@ import kotlinx.coroutines.sync.withLock
 /** A workout another app (a watch, a running app) recorded. */
 data class ExternalSession(val title: String, val startedAt: Long, val minutes: Int)
 
-/** The last week of activity and recovery from Health Connect; null fields weren't shared. */
-data class HealthActivity(
-    val cardio: List<ExternalSession>,
-    val stepsPerDay: Long?,
-    val restingHeartRate: Long?,
-    val sleepMinutesPerNight: Int?,
-)
+/** The last week of other apps' cardio from Health Connect. */
+data class HealthActivity(val cardio: List<ExternalSession>)
 
 data class SyncResult(val workouts: Int, val imported: Int)
+
+/** Heart rate over a day or a workout, bpm. */
+data class HeartDay(val min: Long, val avg: Long, val max: Long)
 
 /**
  * Two-way sync with Health Connect. Finished workouts and body measurements are written out
@@ -80,7 +85,10 @@ class HealthSync(
                 add(HealthPermission.getReadPermission(it))
                 add(HealthPermission.getWritePermission(it))
             }
-            listOf(StepsRecord::class, RestingHeartRateRecord::class, SleepSessionRecord::class).forEach {
+            listOf(
+                StepsRecord::class, RestingHeartRateRecord::class, SleepSessionRecord::class, HeartRateRecord::class,
+                OxygenSaturationRecord::class, HeartRateVariabilityRmssdRecord::class, ActiveCaloriesBurnedRecord::class, DistanceRecord::class,
+            ).forEach {
                 add(HealthPermission.getReadPermission(it))
             }
             val history = runCatching {
@@ -304,7 +312,13 @@ class HealthSync(
         val readHeart = canRead(RestingHeartRateRecord::class)
         val readSleep = canRead(SleepSessionRecord::class)
         val readSessions = canRead(ExerciseSessionRecord::class)
-        if (!readSteps && !readHeart && !readSleep && !readSessions) return@withLock 0
+        val readHr = canRead(HeartRateRecord::class)
+        val readSpo2 = canRead(OxygenSaturationRecord::class)
+        val readHrv = canRead(HeartRateVariabilityRmssdRecord::class)
+        val readKcal = canRead(ActiveCaloriesBurnedRecord::class)
+        val readDistance = canRead(DistanceRecord::class)
+        if (!readSteps && !readHeart && !readSleep && !readSessions && !readHr && !readSpo2 && !readHrv && !readKcal && !readDistance) return@withLock 0
+        val pref = preferredOrigins()
 
         val z = zone
         val today = LocalDate.now(z)
@@ -314,11 +328,26 @@ class HealthSync(
         val fromInstant = from.atZone(z).toInstant()
         val toInstant = to.atZone(z).toInstant()
 
-        val steps = if (readSteps) perDay(StepsRecord.COUNT_TOTAL, from, to) else emptyMap()
-        val heart = if (readHeart) perDay(RestingHeartRateRecord.BPM_AVG, from, to) else emptyMap()
+        val stepsDaily = if (readSteps) preferredDaily(setOf(StepsRecord.COUNT_TOTAL), StepsRecord.COUNT_TOTAL, from, to, pref) else emptyMap()
+        val steps = stepsDaily.mapNotNull { (d, r) -> r[StepsRecord.COUNT_TOTAL]?.let { d to it } }.toMap()
+        val heart = if (readHeart) preferredDaily(setOf(RestingHeartRateRecord.BPM_AVG), RestingHeartRateRecord.BPM_AVG, from, to, pref)
+            .mapNotNull { (d, r) -> r[RestingHeartRateRecord.BPM_AVG]?.let { d to it } }.toMap() else emptyMap()
+        val hr = if (readHr) preferredDaily(setOf(HeartRateRecord.BPM_MIN, HeartRateRecord.BPM_AVG, HeartRateRecord.BPM_MAX), HeartRateRecord.BPM_AVG, from, to, pref)
+            .mapNotNull { (d, r) -> r[HeartRateRecord.BPM_AVG]?.let { d to HeartDay(r[HeartRateRecord.BPM_MIN] ?: it, it, r[HeartRateRecord.BPM_MAX] ?: it) } }.toMap()
+            else emptyMap()
+        val kcal = if (readKcal) preferredDaily(setOf(ActiveCaloriesBurnedRecord.ACTIVE_CALORIES_TOTAL), ActiveCaloriesBurnedRecord.ACTIVE_CALORIES_TOTAL, from, to, pref)
+            .mapNotNull { (d, r) -> r[ActiveCaloriesBurnedRecord.ACTIVE_CALORIES_TOTAL]?.let { d to it.inKilocalories } }.toMap() else emptyMap()
+        val distance = if (readDistance) preferredDaily(setOf(DistanceRecord.DISTANCE_TOTAL), DistanceRecord.DISTANCE_TOTAL, from, to, pref)
+            .mapNotNull { (d, r) -> r[DistanceRecord.DISTANCE_TOTAL]?.let { d to it.inMeters } }.toMap() else emptyMap()
+        val range = TimeRangeFilter.between(fromInstant, toInstant)
+        val spo2 = if (readSpo2) dailyAverage(readAll(OxygenSaturationRecord::class, range), pref, { it.time }) { it.percentage.value } else emptyMap()
+        val hrv = if (readHrv) dailyAverage(readAll(HeartRateVariabilityRmssdRecord::class, range), pref, { it.time }) { it.heartRateVariabilityMillis } else emptyMap()
+        val stepSources = stepsDaily.mapValues { (_, r) -> r.dataOrigins.joinToString(",") { it.packageName } }
         // A night that ends on the first day started the evening before.
-        val nights = if (readSleep) readAll(SleepSessionRecord::class, TimeRangeFilter.between(fromInstant.minusSeconds(86_400), toInstant))
-            .map(::toNight) else emptyList()
+        val nights = if (readSleep) preferNights(
+            readAll(SleepSessionRecord::class, TimeRangeFilter.between(fromInstant.minusSeconds(86_400), toInstant)).map(::toNight),
+            pref.map { it.packageName }.toSet(), z,
+        ) else emptyList()
         val sessions = if (readSessions) readAll(ExerciseSessionRecord::class, TimeRangeFilter.between(fromInstant, toInstant))
             .filter { it.metadata.dataOrigin.packageName != own }
             .map {
@@ -329,7 +358,7 @@ class HealthSync(
                 )
             } else emptyList()
 
-        val days = dailySummaries(first, today, z, steps, heart, nights, sessions)
+        val days = dailySummaries(first, today, z, steps, heart, nights, sessions, Extras(hr, spo2, hrv, kcal, distance, stepSources))
         val changed = db.health().replaceFrom(first.toEpochDay(), today.toEpochDay(), days, fromInstant.toEpochMilli(), sessions)
         if (full) dailyPrefs.edit().putBoolean(K_BACKFILLED, true).apply()
         changed
@@ -348,6 +377,69 @@ class HealthSync(
         return out
     }
 
+    /** The apps to prefer: wearables' by default, the one picked in settings, or none for Health Connect's merged figures. */
+    private suspend fun preferredOrigins(): Set<DataOrigin> = when (val source = settings.current().healthSource) {
+        "" -> WEARABLE_APPS.map(::DataOrigin).toSet()
+        "*" -> emptySet()
+        else -> setOf(DataOrigin(source))
+    }
+
+    private suspend fun grouped(metrics: Set<AggregateMetric<*>>, from: LocalDateTime, to: LocalDateTime, origins: Set<DataOrigin>): Map<LocalDate, AggregationResult> {
+        val out = mutableMapOf<LocalDate, AggregationResult>()
+        var start = from
+        while (start < to) {
+            val end = minOf(start.plusDays(90), to)
+            client.aggregateGroupByPeriod(AggregateGroupByPeriodRequest(metrics, TimeRangeFilter.between(start, end), Period.ofDays(1), origins))
+                .forEach { g -> out[g.startTime.toLocalDate()] = g.result }
+            start = end
+        }
+        return out
+    }
+
+    /** Per-day aggregates, taking the preferred apps' figures on days they have [key], and everyone's merged otherwise. */
+    private suspend fun preferredDaily(
+        metrics: Set<AggregateMetric<*>>, key: AggregateMetric<*>, from: LocalDateTime, to: LocalDateTime, pref: Set<DataOrigin>,
+    ): Map<LocalDate, AggregationResult> {
+        val all = grouped(metrics, from, to, emptySet()).filterValues { key in it }
+        if (pref.isEmpty()) return all
+        return all + grouped(metrics, from, to, pref).filterValues { key in it }
+    }
+
+    /** Daily means of point samples, from the preferred apps when they have any that day. */
+    private fun <T : Record> dailyAverage(records: List<T>, pref: Set<DataOrigin>, time: (T) -> Instant, value: (T) -> Double): Map<LocalDate, Double> =
+        records.groupBy { time(it).atZone(zone).toLocalDate() }.mapValues { (_, l) ->
+            l.filter { it.metadata.dataOrigin in pref }.ifEmpty { l }.map(value).average()
+        }
+
+    /** Average and highest heart rate between [start] and [end] (a workout), preferring a wearable's; null without data. */
+    suspend fun heartRateDuring(start: Long, end: Long): HeartDay? {
+        if (!available || !settings.current().healthConnect || !canRead(HeartRateRecord::class)) return null
+        val metrics = setOf(HeartRateRecord.BPM_MIN, HeartRateRecord.BPM_AVG, HeartRateRecord.BPM_MAX)
+        val range = TimeRangeFilter.between(Instant.ofEpochMilli(start), Instant.ofEpochMilli(maxOf(end, start + 60_000)))
+        suspend fun read(origins: Set<DataOrigin>) = runCatching { client.aggregate(AggregateRequest(metrics, range, origins)) }.getOrNull()
+            ?.takeIf { HeartRateRecord.BPM_AVG in it }
+        val pref = preferredOrigins()
+        val r = (if (pref.isEmpty()) null else read(pref)) ?: read(emptySet()) ?: return null
+        val avg = r[HeartRateRecord.BPM_AVG] ?: return null
+        return HeartDay(r[HeartRateRecord.BPM_MIN] ?: avg, avg, r[HeartRateRecord.BPM_MAX] ?: avg)
+    }
+
+    /** Apps (other than this one) that wrote steps, sleep or heart rate in the last month, for picking a preferred source. */
+    suspend fun recentSources(): List<String> {
+        if (!available || !settings.current().healthConnect) return emptyList()
+        val range = TimeRangeFilter.after(Instant.now().minusSeconds(30 * 86_400L))
+        val out = linkedSetOf<String>()
+        suspend fun <T : Record> origins(type: KClass<T>) {
+            if (!canRead(type)) return
+            runCatching { client.readRecords(ReadRecordsRequest(type, range, pageSize = 1000)).records }.getOrDefault(emptyList())
+                .forEach { out += it.metadata.dataOrigin.packageName }
+        }
+        origins(StepsRecord::class)
+        origins(SleepSessionRecord::class)
+        origins(HeartRateRecord::class)
+        return (out - own).toList()
+    }
+
     // ---- Activity and recovery ----
 
     suspend fun activity(now: Instant = Instant.now()): HealthActivity? {
@@ -361,28 +453,23 @@ class HealthSync(
                 .sortedByDescending { it.startedAt }
         }.getOrDefault(emptyList()) else emptyList()
 
-        val today = LocalDate.now(zone).atStartOfDay(zone).toInstant()
-        val steps = if (canRead(StepsRecord::class)) runCatching {
-            val week = client.aggregate(AggregateRequest(setOf(StepsRecord.COUNT_TOTAL), TimeRangeFilter.between(today.minusSeconds(7 * 86_400L), today)))
-            week[StepsRecord.COUNT_TOTAL]?.div(7)
-        }.getOrNull() else null
-
-        val heart = if (canRead(RestingHeartRateRecord::class)) runCatching {
-            client.aggregate(AggregateRequest(setOf(RestingHeartRateRecord.BPM_AVG), TimeRangeFilter.between(weekAgo, now)))[RestingHeartRateRecord.BPM_AVG]
-        }.getOrNull() else null
-
-        val sleep = if (canRead(SleepSessionRecord::class)) runCatching {
-            averageSleepMinutes(readAll(SleepSessionRecord::class, TimeRangeFilter.between(weekAgo, now)).map(::toNight), zone)
-        }.getOrNull() else null
-
-        return HealthActivity(cardio, steps, heart, sleep)
+        return HealthActivity(cardio)
     }
 
     companion object {
         /** One import or collection at a time, whichever of the app, Sync now or the cloud job asks first. */
         private val syncLock = Mutex()
 
-        private const val K_BACKFILLED = "backfilled"
+        /** v2 re-reads history once for heart rate, SpO2, HRV, calories, distance and sleep stages. */
+        private const val K_BACKFILLED = "backfilled_v2"
+
+        /** Companion apps of bands and watches, whose figures beat a phone's guesses. */
+        val WEARABLE_APPS = listOf(
+            "nodomain.freeyourgadget.gadgetbridge", "nodomain.freeyourgadget.gadgetbridge.nightly",
+            "nodomain.freeyourgadget.gadgetbridge.banglejs", "com.huawei.health", "nl.appyhapps.healthsync",
+            "com.mc.amazfit1", "com.xiaomi.wearable", "com.mi.health", "com.samsung.android.wear.shealth",
+            "com.garmin.android.apps.connectmobile", "com.fitbit.FitbitMobile", "com.google.android.apps.fitness",
+        )
         const val BACKFILL_DAYS = 730L
         const val RECENT_DAYS = 14L
 
@@ -391,9 +478,23 @@ class HealthSync(
         )
 
         private fun toNight(r: SleepSessionRecord): Night {
+            fun minutes(stages: Set<Int>) = (r.stages.filter { it.stage in stages }.sumOf { it.endTime.epochSecond - it.startTime.epochSecond } / 60).toInt()
             val awake = r.stages.filter { it.stage in awakeStages }.sumOf { it.endTime.epochSecond - it.startTime.epochSecond }
-            return Night(r.startTime.toEpochMilli(), r.endTime.toEpochMilli(), ((r.endTime.epochSecond - r.startTime.epochSecond - awake) / 60).toInt())
+            return Night(
+                r.startTime.toEpochMilli(), r.endTime.toEpochMilli(), ((r.endTime.epochSecond - r.startTime.epochSecond - awake) / 60).toInt(),
+                origin = r.metadata.dataOrigin.packageName,
+                deep = minutes(setOf(SleepSessionRecord.STAGE_TYPE_DEEP)),
+                light = minutes(setOf(SleepSessionRecord.STAGE_TYPE_LIGHT, SleepSessionRecord.STAGE_TYPE_SLEEPING)),
+                rem = minutes(setOf(SleepSessionRecord.STAGE_TYPE_REM)),
+                awake = (awake / 60).toInt(),
+            )
         }
+
+        /** Per wake-up day, only the preferred apps' nights when there are any, so a phone's guess doesn't double a band's night. */
+        internal fun preferNights(nights: List<Night>, preferred: Set<String>, zone: ZoneId): List<Night> =
+            nights.groupBy { Instant.ofEpochMilli(it.end).atZone(zone).toLocalDate() }.values.flatMap { day ->
+                day.filter { it.origin in preferred }.ifEmpty { day }
+            }
 
         /** Mean time asleep per day (awake time left out, sessions grouped by wake-up day, as in the cloud rows); null with no sleep. */
         internal fun averageSleepMinutes(nights: List<Night>, zone: ZoneId): Int? {
@@ -404,7 +505,21 @@ class HealthSync(
         }
 
         /** A sleep session: when it started and ended, and the minutes actually asleep. */
-        data class Night(val start: Long, val end: Long, val asleepMinutes: Int)
+        data class Night(
+            val start: Long, val end: Long, val asleepMinutes: Int,
+            val origin: String = "", val deep: Int = 0, val light: Int = 0, val rem: Int = 0, val awake: Int = 0,
+        )
+
+        /** The day's per-sample figures beyond steps, resting heart rate and sleep. */
+        data class Extras(
+            val heart: Map<LocalDate, HeartDay> = emptyMap(),
+            val spo2: Map<LocalDate, Double> = emptyMap(),
+            val hrv: Map<LocalDate, Double> = emptyMap(),
+            val kcal: Map<LocalDate, Double> = emptyMap(),
+            val distance: Map<LocalDate, Double> = emptyMap(),
+            /** Apps whose steps were used that day, comma-separated. */
+            val sources: Map<LocalDate, String> = emptyMap(),
+        )
 
         /**
          * One row per day from [first] to [last] that has anything. Sleep goes to the day it ended
@@ -418,6 +533,7 @@ class HealthSync(
             heart: Map<LocalDate, Long>,
             nights: List<Night>,
             sessions: List<HealthSessionEntity>,
+            extras: Extras = Extras(),
         ): List<HealthDayEntity> {
             fun day(t: Long) = Instant.ofEpochMilli(t).atZone(zone).toLocalDate()
             val sleep = nights.filter { it.asleepMinutes > 0 }.groupBy { day(it.end) }
@@ -435,8 +551,22 @@ class HealthSync(
                     sleepMinutes = n?.sumOf { it.asleepMinutes },
                     sleepStart = longest?.start, sleepEnd = longest?.end,
                     exerciseMinutes = exercise[d]?.takeIf { it > 0 },
+                    heartRateMin = extras.heart[d]?.min, heartRateAvg = extras.heart[d]?.avg, heartRateMax = extras.heart[d]?.max,
+                    spo2 = extras.spo2[d]?.let { Math.round(it * 10) / 10.0 },
+                    hrvMs = extras.hrv[d]?.let { Math.round(it * 10) / 10.0 },
+                    activeKcal = extras.kcal[d]?.takeIf { it > 0 }?.let { Math.round(it).toDouble() },
+                    distanceM = extras.distance[d]?.takeIf { it > 0 }?.let { Math.round(it).toDouble() },
+                    sleepDeepMinutes = n?.sumOf { it.deep }?.takeIf { it > 0 },
+                    sleepLightMinutes = n?.sumOf { it.light }?.takeIf { it > 0 },
+                    sleepRemMinutes = n?.sumOf { it.rem }?.takeIf { it > 0 },
+                    sleepAwakeMinutes = n?.sumOf { it.awake }?.takeIf { it > 0 },
+                    source = (listOfNotNull(extras.sources[d]) + n.orEmpty().map { it.origin }).flatMap { it.split(',') }
+                        .filter { it.isNotBlank() }.distinct().joinToString(",").ifEmpty { null },
                 )
-                if (row.steps != null || row.restingHeartRate != null || row.sleepMinutes != null || row.exerciseMinutes != null) out += row
+                val hasData = listOf(
+                    row.steps, row.restingHeartRate, row.sleepMinutes, row.exerciseMinutes, row.heartRateAvg, row.spo2, row.hrvMs, row.activeKcal, row.distanceM,
+                ).any { it != null }
+                if (hasData) out += row
                 d = d.plusDays(1)
             }
             return out

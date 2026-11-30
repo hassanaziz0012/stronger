@@ -25,6 +25,8 @@ adb shell monkey -p app.stronger -c android.intent.category.LAUNCHER 1
 
 Prefer `uiautomator dump` for finding tap targets; shrink screenshots before reading them.
 
+Prefer using Haiku subagents to perform automated tasks on the user's phone over `adb`. Don't waste Opus tokens on these kinds of tasks, unless absolutely necessary.
+
 ## Notes
 
 - M3 Expressive APIs come from material3 1.5.0-beta01. Its default emphasized type styles are all Medium, so Theme.kt sets the spec weights (Bold for title medium/small and labels).

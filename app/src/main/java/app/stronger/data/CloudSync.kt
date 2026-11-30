@@ -58,6 +58,7 @@ fun ExerciseEntity.cloudRow() = buildJsonObject {
     put("id", id); put("name", name); put("body_part", bodyPart.name); put("equipment", equipment.name)
     put("tracking", tracking.name); put("notes", notes); put("is_custom", isCustom.bit()); put("is_archived", isArchived.bit())
     put("rest_seconds", restSeconds); put("rep_min", repMin); put("rep_max", repMax); put("increment_kg", incrementKg)
+    put("focus_metrics", focusMetrics)
 }
 
 fun WorkoutEntity.cloudRow() = buildJsonObject {
@@ -76,6 +77,7 @@ fun SetEntity.cloudRow() = buildJsonObject {
 fun TemplateEntity.cloudRow() = buildJsonObject {
     put("id", id); put("name", name); put("notes", notes); put("exercises", exercisesJson)
     put("created_at", createdAt); put("last_used_at", lastUsedAt); put("position", position)
+    put("is_pool", isPool.bit()); put("pool_draw", poolDraw)
 }
 
 fun MeasurementEntity.cloudRow() = buildJsonObject {
@@ -85,6 +87,10 @@ fun MeasurementEntity.cloudRow() = buildJsonObject {
 fun HealthDayEntity.cloudRow() = buildJsonObject {
     put("id", id); put("date", date); put("steps", steps); put("resting_heart_rate", restingHeartRate)
     put("sleep_minutes", sleepMinutes); put("sleep_start", sleepStart); put("sleep_end", sleepEnd); put("exercise_minutes", exerciseMinutes)
+    put("heart_rate_min", heartRateMin); put("heart_rate_avg", heartRateAvg); put("heart_rate_max", heartRateMax)
+    put("spo2", spo2); put("hrv_ms", hrvMs); put("active_kcal", activeKcal); put("distance_m", distanceM)
+    put("sleep_deep_minutes", sleepDeepMinutes); put("sleep_light_minutes", sleepLightMinutes)
+    put("sleep_rem_minutes", sleepRemMinutes); put("sleep_awake_minutes", sleepAwakeMinutes); put("source", source)
 }
 
 fun HealthSessionEntity.cloudRow() = buildJsonObject {

@@ -15,15 +15,19 @@ interface Env {
 
 /** Columns the phone may write, per table. `id` first. */
 const TABLES: Record<string, string[]> = {
-  exercises: ['id', 'name', 'body_part', 'equipment', 'tracking', 'notes', 'is_custom', 'is_archived', 'rest_seconds', 'rep_min', 'rep_max', 'increment_kg'],
+  exercises: ['id', 'name', 'body_part', 'equipment', 'tracking', 'notes', 'is_custom', 'is_archived', 'rest_seconds', 'rep_min', 'rep_max', 'increment_kg', 'focus_metrics'],
   workouts: ['id', 'name', 'notes', 'started_at', 'ended_at', 'template_id'],
   sets: [
     'id', 'workout_id', 'exercise_id', 'exercise_index', 'set_index', 'type', 'weight_kg', 'reps', 'seconds', 'distance_km',
     'pr_mask', 'superset_id', 'exercise_note', 'rest_seconds', 'rir', 'pause_reps', 'goal', 'goal_kg',
   ],
-  templates: ['id', 'name', 'notes', 'exercises', 'created_at', 'last_used_at', 'position'],
+  templates: ['id', 'name', 'notes', 'exercises', 'created_at', 'last_used_at', 'position', 'is_pool', 'pool_draw'],
   measurements: ['id', 'kind', 'taken_at', 'value', 'hc_id'],
-  health_days: ['id', 'date', 'steps', 'resting_heart_rate', 'sleep_minutes', 'sleep_start', 'sleep_end', 'exercise_minutes'],
+  health_days: [
+    'id', 'date', 'steps', 'resting_heart_rate', 'sleep_minutes', 'sleep_start', 'sleep_end', 'exercise_minutes',
+    'heart_rate_min', 'heart_rate_avg', 'heart_rate_max', 'spo2', 'hrv_ms', 'active_kcal', 'distance_m',
+    'sleep_deep_minutes', 'sleep_light_minutes', 'sleep_rem_minutes', 'sleep_awake_minutes', 'source',
+  ],
   health_sessions: ['id', 'hc_id', 'title', 'exercise_type', 'type_label', 'started_at', 'ended_at', 'source'],
 };
 

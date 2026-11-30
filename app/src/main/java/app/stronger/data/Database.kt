@@ -38,6 +38,8 @@ data class ExerciseEntity(
     val repMax: Int? = null,
     /** Weight added once every working set reaches [repMax]; null uses the equipment default. */
     val incrementKg: Double? = null,
+    /** Comma-separated [FocusMetric] names shown beside the exercise; null uses [defaultFocus], empty shows none. */
+    val focusMetrics: String? = null,
 ) {
     val tracking: TrackingType get() = equipment.tracking
 }
@@ -109,6 +111,10 @@ data class TemplateEntity(
     val createdAt: Long = System.currentTimeMillis(),
     val lastUsedAt: Long? = null,
     val position: Int = 0,
+    /** A pool: a big list of exercises from which each workout draws [poolDraw], weighted and shuffled. */
+    @ColumnInfo(defaultValue = "0") val isPool: Boolean = false,
+    /** How many exercises a pool workout draws by default; null draws 6. */
+    val poolDraw: Int? = null,
 )
 
 @Serializable
@@ -143,6 +149,25 @@ data class HealthDayEntity(
     val sleepEnd: Long? = null,
     /** Minutes of workouts other apps recorded (runs, rides, watch sessions). */
     val exerciseMinutes: Int? = null,
+    /** Heart rate over the day, bpm, from every sample. */
+    val heartRateMin: Long? = null,
+    val heartRateAvg: Long? = null,
+    val heartRateMax: Long? = null,
+    /** Average blood oxygen, %. */
+    val spo2: Double? = null,
+    /** Average heart-rate variability (RMSSD), ms. */
+    val hrvMs: Double? = null,
+    /** Active calories burned, kcal. */
+    val activeKcal: Double? = null,
+    /** Distance walked or run, metres. */
+    val distanceM: Double? = null,
+    /** Sleep stages, minutes, in the sessions counted in [sleepMinutes]; light includes unclassified sleep. */
+    val sleepDeepMinutes: Int? = null,
+    val sleepLightMinutes: Int? = null,
+    val sleepRemMinutes: Int? = null,
+    val sleepAwakeMinutes: Int? = null,
+    /** App that recorded the day's steps and sleep: a band's companion app when it had data, else whatever Health Connect merged. */
+    val source: String? = null,
 )
 
 /** A workout another app (a watch, a running app) wrote to Health Connect. */
@@ -405,9 +430,9 @@ interface MaintenanceDao {
         ExerciseEntity::class, WorkoutEntity::class, SetEntity::class, TemplateEntity::class, MeasurementEntity::class,
         HealthDayEntity::class, HealthSessionEntity::class,
     ],
-    version = 7,
+    version = 8,
     exportSchema = true,
-    autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3), AutoMigration(from = 3, to = 4), AutoMigration(from = 4, to = 5), AutoMigration(from = 5, to = 6), AutoMigration(from = 6, to = 7)],
+    autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3), AutoMigration(from = 3, to = 4), AutoMigration(from = 4, to = 5), AutoMigration(from = 5, to = 6), AutoMigration(from = 6, to = 7), AutoMigration(from = 7, to = 8)],
 )
 @TypeConverters(Converters::class)
 abstract class AppDatabase : RoomDatabase() {

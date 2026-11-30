@@ -52,7 +52,14 @@ class HealthDailyTest {
 
     @Test fun healthRowsUseTheCloudColumnNames() {
         val row = HealthDayEntity(id = 20_000, date = "2024-10-04", steps = 1234).cloudRow()
-        assertEquals(setOf("id", "date", "steps", "resting_heart_rate", "sleep_minutes", "sleep_start", "sleep_end", "exercise_minutes"), row.keys)
+        assertEquals(
+            setOf(
+                "id", "date", "steps", "resting_heart_rate", "sleep_minutes", "sleep_start", "sleep_end", "exercise_minutes",
+                "heart_rate_min", "heart_rate_avg", "heart_rate_max", "spo2", "hrv_ms", "active_kcal", "distance_m",
+                "sleep_deep_minutes", "sleep_light_minutes", "sleep_rem_minutes", "sleep_awake_minutes", "source",
+            ),
+            row.keys,
+        )
         assertEquals(
             setOf("id", "hc_id", "title", "exercise_type", "type_label", "started_at", "ended_at", "source"),
             session(1, 2).cloudRow().keys,

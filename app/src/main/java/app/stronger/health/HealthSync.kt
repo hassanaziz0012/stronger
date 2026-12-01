@@ -361,7 +361,28 @@ class HealthSync(
         val days = dailySummaries(first, today, z, steps, heart, nights, sessions, Extras(hr, spo2, hrv, kcal, distance, stepSources))
         val changed = db.health().replaceFrom(first.toEpochDay(), today.toEpochDay(), days, fromInstant.toEpochMilli(), sessions)
         if (full) dailyPrefs.edit().putBoolean(K_BACKFILLED, true).apply()
-        changed
+        val measured = if (readHr) {
+            val n = storeWorkoutHeartRate(fromInstant.toEpochMilli(), all = full || !dailyPrefs.getBoolean(K_WORKOUT_HR, false))
+            dailyPrefs.edit().putBoolean(K_WORKOUT_HR, true).apply()
+            n
+        } else 0
+        changed + measured
+    }
+
+    /**
+     * Stores each workout's heart rate (so it reaches the cloud): those that started since [from]
+     * are measured again (a band uploads late), and with [all] also every older one still without
+     * a figure. Returns how many workouts changed.
+     */
+    private suspend fun storeWorkoutHeartRate(from: Long, all: Boolean): Int {
+        var changed = 0
+        for (w in db.workouts().forHeartRate(from, all)) {
+            val h = heartRateDuring(w.startedAt, w.endedAt) ?: continue
+            if (h.min == w.heartRateMin && h.avg == w.heartRateAvg && h.max == w.heartRateMax) continue
+            db.workouts().setHeartRate(w.id, h.min, h.avg, h.max)
+            changed++
+        }
+        return changed
     }
 
     private suspend fun <T : Any> perDay(metric: androidx.health.connect.client.aggregate.AggregateMetric<T>, from: LocalDateTime, to: LocalDateTime): Map<LocalDate, T> {
@@ -411,17 +432,23 @@ class HealthSync(
             l.filter { it.metadata.dataOrigin in pref }.ifEmpty { l }.map(value).average()
         }
 
-    /** Average and highest heart rate between [start] and [end] (a workout), preferring a wearable's; null without data. */
+    /**
+     * Heart rate between [start] and [end] (a workout), preferring a wearable's samples; null without data.
+     * Reads the samples rather than aggregating: bands (Gadgetbridge) write hours-long records, and
+     * Health Connect's aggregate finds nothing in a window that only covers part of one.
+     */
     suspend fun heartRateDuring(start: Long, end: Long): HeartDay? {
         if (!available || !settings.current().healthConnect || !canRead(HeartRateRecord::class)) return null
-        val metrics = setOf(HeartRateRecord.BPM_MIN, HeartRateRecord.BPM_AVG, HeartRateRecord.BPM_MAX)
-        val range = TimeRangeFilter.between(Instant.ofEpochMilli(start), Instant.ofEpochMilli(maxOf(end, start + 60_000)))
-        suspend fun read(origins: Set<DataOrigin>) = runCatching { client.aggregate(AggregateRequest(metrics, range, origins)) }.getOrNull()
-            ?.takeIf { HeartRateRecord.BPM_AVG in it }
+        val from = Instant.ofEpochMilli(start)
+        val to = Instant.ofEpochMilli(maxOf(end, start + 60_000))
+        // Reading only returns records that start inside the window, so start a day early to catch one already running.
+        val records = runCatching { readAll(HeartRateRecord::class, TimeRangeFilter.between(from.minusSeconds(86_400), to)) }.getOrNull() ?: return null
         val pref = preferredOrigins()
-        val r = (if (pref.isEmpty()) null else read(pref)) ?: read(emptySet()) ?: return null
-        val avg = r[HeartRateRecord.BPM_AVG] ?: return null
-        return HeartDay(r[HeartRateRecord.BPM_MIN] ?: avg, avg, r[HeartRateRecord.BPM_MAX] ?: avg)
+        val inside = records.map { r -> r.metadata.dataOrigin to r.samples.filter { it.time >= from && it.time < to } }
+            .filter { it.second.isNotEmpty() }
+        val chosen = inside.filter { it.first in pref }.ifEmpty { inside }.flatMap { it.second }.map { it.beatsPerMinute }
+        if (chosen.isEmpty()) return null
+        return HeartDay(chosen.min(), Math.round(chosen.average()), chosen.max())
     }
 
     /** Apps (other than this one) that wrote steps, sleep or heart rate in the last month, for picking a preferred source. */
@@ -462,6 +489,9 @@ class HealthSync(
 
         /** v2 re-reads history once for heart rate, SpO2, HRV, calories, distance and sleep stages. */
         private const val K_BACKFILLED = "backfilled_v2"
+
+        /** Set once every past workout has been checked for heart rate. */
+        private const val K_WORKOUT_HR = "workout_hr_v2"
 
         /** Companion apps of bands and watches, whose figures beat a phone's guesses. */
         val WEARABLE_APPS = listOf(

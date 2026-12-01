@@ -18,6 +18,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import app.stronger.ui.components.Stat
+import androidx.compose.material.icons.outlined.MonitorHeart
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
@@ -313,9 +315,12 @@ fun WorkoutDetailScreen(id: Long, nav: Nav) {
     val unit = settings.unit
     val groups = sets.groupBy { it.exerciseIndex }.toSortedMap().values.toList()
     val exerciseIds = sets.map { it.exerciseId }.distinct()
-    val heart by produceState<app.stronger.health.HeartDay?>(null, w.startedAt, w.endedAt) {
-        value = runCatching { c.health.heartRateDuring(w.startedAt, w.endedAt) }.getOrNull()
+    val stored = w.heartRateAvg?.let { app.stronger.health.HeartDay(w.heartRateMin ?: it, it, w.heartRateMax ?: it) }
+    val live by produceState<app.stronger.health.HeartDay?>(null, w.startedAt, w.endedAt, stored == null) {
+        // Stored once the daily health collection has measured it; until then, ask Health Connect.
+        if (stored == null) value = runCatching { c.health.heartRateDuring(w.startedAt, w.endedAt) }.getOrNull()
     }
+    val heart = stored ?: live
     val lastTime by produceState(emptyMap<Long, List<SetEntity>>(), exerciseIds, w.startedAt) {
         value = c.repo.previousSets(exerciseIds, before = w.startedAt)
     }
@@ -383,11 +388,18 @@ fun WorkoutDetailScreen(id: Long, nav: Nav) {
                             sets.count { it.prMask != 0 }.toString() to "PRs",
                         )
                         heart?.let { h ->
-                            VSpace(10.dp)
-                            Text(
-                                "♥ ${h.avg} bpm average · ${h.max} max",
-                                style = MaterialTheme.typography.labelLarge,
-                            )
+                            VSpace(16.dp)
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Box(
+                                    Modifier.size(40.dp).background(MaterialTheme.colorScheme.tertiaryContainer, CircleShape),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(Icons.Outlined.MonitorHeart, "Heart rate", tint = MaterialTheme.colorScheme.onTertiaryContainer)
+                                }
+                                HSpace(12.dp)
+                                Stat("${h.avg} bpm", "Avg heart rate", Modifier.weight(1f))
+                                Stat("${h.max} bpm", "Peak", Modifier.weight(1f))
+                            }
                         }
                         if (w.notes.isNotBlank()) {
                             VSpace(12.dp)

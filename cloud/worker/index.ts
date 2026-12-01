@@ -219,6 +219,18 @@ async function read(env: Env, path: string, params: URLSearchParams): Promise<Re
     return json({ days: d.results, sessions: s.results });
   }
 
+  if (path === '/api/export') {
+    // Every table in full, for tools that want a local copy (e.g. .claude/skills/stronger-data).
+    const names = Object.keys(TABLES);
+    const results = await db.batch([...names.map((t) => db.prepare(`SELECT * FROM ${t} ORDER BY id`)), db.prepare('SELECT key, value FROM meta')]);
+    const meta = results[names.length].results as { key: string; value: string }[];
+    return json({
+      exported_at: Date.now(),
+      meta: Object.fromEntries(meta.map((r) => [r.key, r.value])),
+      tables: Object.fromEntries(names.map((t, i) => [t, results[i].results])),
+    });
+  }
+
   if (path === '/api/templates') {
     return json({ templates: await all(db, 'SELECT * FROM templates ORDER BY position, created_at DESC') });
   }

@@ -83,7 +83,7 @@ app/src/main/java/app/stronger/
 ```
 cloud/
   migrations/  D1 schema: a mirror of the Room tables in snake_case, plus meta (unit, weekly goal, wallpaper colour, timezone)
-  worker/      POST /api/sync (phone writes), GET /api/* (reads), bearer-token auth
+  worker/      POST /api/sync (phone writes), GET /api/* (reads; /api/export is every table at once), bearer-token auth
   web/         Preact + Vite web app, Material 3 with the phone's wallpaper colour
 ```
 

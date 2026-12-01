@@ -16,7 +16,7 @@ interface Env {
 /** Columns the phone may write, per table. `id` first. */
 const TABLES: Record<string, string[]> = {
   exercises: ['id', 'name', 'body_part', 'equipment', 'tracking', 'notes', 'is_custom', 'is_archived', 'rest_seconds', 'rep_min', 'rep_max', 'increment_kg', 'focus_metrics'],
-  workouts: ['id', 'name', 'notes', 'started_at', 'ended_at', 'template_id'],
+  workouts: ['id', 'name', 'notes', 'started_at', 'ended_at', 'template_id', 'heart_rate_min', 'heart_rate_avg', 'heart_rate_max'],
   sets: [
     'id', 'workout_id', 'exercise_id', 'exercise_index', 'set_index', 'type', 'weight_kg', 'reps', 'seconds', 'distance_km',
     'pr_mask', 'superset_id', 'exercise_note', 'rest_seconds', 'rir', 'pause_reps', 'goal', 'goal_kg',

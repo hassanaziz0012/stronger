@@ -63,6 +63,7 @@ fun ExerciseEntity.cloudRow() = buildJsonObject {
 
 fun WorkoutEntity.cloudRow() = buildJsonObject {
     put("id", id); put("name", name); put("notes", notes); put("started_at", startedAt); put("ended_at", endedAt); put("template_id", templateId)
+    put("heart_rate_min", heartRateMin); put("heart_rate_avg", heartRateAvg); put("heart_rate_max", heartRateMax)
 }
 
 fun SetEntity.cloudRow() = buildJsonObject {

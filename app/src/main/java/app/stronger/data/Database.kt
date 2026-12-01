@@ -53,6 +53,10 @@ data class WorkoutEntity(
     val startedAt: Long,
     val endedAt: Long,
     val templateId: Long? = null,
+    /** Heart rate during the workout (bpm) from Health Connect, preferring a wearable's; filled in by HealthSync.collectDaily. */
+    val heartRateMin: Long? = null,
+    val heartRateAvg: Long? = null,
+    val heartRateMax: Long? = null,
 ) {
     val durationMillis: Long get() = (endedAt - startedAt).coerceAtLeast(0)
 }
@@ -330,6 +334,12 @@ interface WorkoutDao {
     @Update suspend fun updateSets(s: List<SetEntity>)
     @Update suspend fun update(w: WorkoutEntity)
 
+    @Query("SELECT * FROM workouts WHERE startedAt >= :from OR heartRateAvg IS NULL AND :all")
+    suspend fun forHeartRate(from: Long, all: Boolean): List<WorkoutEntity>
+
+    @Query("UPDATE workouts SET heartRateMin = :min, heartRateAvg = :avg, heartRateMax = :max WHERE id = :id")
+    suspend fun setHeartRate(id: Long, min: Long?, avg: Long?, max: Long?)
+
     @Query("DELETE FROM workouts WHERE id = :id")
     suspend fun delete(id: Long)
 
@@ -430,9 +440,9 @@ interface MaintenanceDao {
         ExerciseEntity::class, WorkoutEntity::class, SetEntity::class, TemplateEntity::class, MeasurementEntity::class,
         HealthDayEntity::class, HealthSessionEntity::class,
     ],
-    version = 8,
+    version = 9,
     exportSchema = true,
-    autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3), AutoMigration(from = 3, to = 4), AutoMigration(from = 4, to = 5), AutoMigration(from = 5, to = 6), AutoMigration(from = 6, to = 7), AutoMigration(from = 7, to = 8)],
+    autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3), AutoMigration(from = 3, to = 4), AutoMigration(from = 4, to = 5), AutoMigration(from = 5, to = 6), AutoMigration(from = 6, to = 7), AutoMigration(from = 7, to = 8), AutoMigration(from = 8, to = 9)],
 )
 @TypeConverters(Converters::class)
 abstract class AppDatabase : RoomDatabase() {

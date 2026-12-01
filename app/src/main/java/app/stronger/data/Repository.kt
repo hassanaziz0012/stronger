@@ -236,7 +236,13 @@ class Repository(private val db: AppDatabase, val settings: SettingsStore, priva
     suspend fun updateWorkout(id: Long, session: Session, endedAt: Long) {
         val w = workoutDao.get(id) ?: return
         val before = workoutDao.sets(id).map { it.exerciseId }
-        val updated = w.copy(name = session.name.ifBlank { w.name }, notes = session.notes, startedAt = session.startedAt, endedAt = endedAt)
+        val moved = w.startedAt != session.startedAt || w.endedAt != endedAt
+        // New times make the stored heart rate stale; the next health collection measures it again.
+        val updated = w.copy(
+            name = session.name.ifBlank { w.name }, notes = session.notes, startedAt = session.startedAt, endedAt = endedAt,
+            heartRateMin = w.heartRateMin.takeUnless { moved }, heartRateAvg = w.heartRateAvg.takeUnless { moved },
+            heartRateMax = w.heartRateMax.takeUnless { moved },
+        )
         workoutDao.replace(updated, toSetEntities(session, id))
         health.workoutSaved(id)
         refreshRecords(before + session.exercises.map { it.exerciseId })

@@ -44,7 +44,7 @@ class FinishWorkoutTest {
     @Test fun finishSavesDoneSetsClearsTheSessionAndReturnsTheId() = runBlocking {
         val active = ActiveWorkout(env.context, env.repo, env.scope)
         active.start(session(startedAt = 1_000_000))
-        val id = active.finish()
+        val id = active.finish()?.id
         assertNotNull(id)
         assertNull(active.session.value)
         assertFalse(active.finishing.value)
@@ -62,7 +62,7 @@ class FinishWorkoutTest {
             s.copy(exercises = s.exercises.take(1).map { ex -> ex.copy(sets = listOf(SessionSet(key = 9, weightKg = 80.0, reps = 5, done = true))) })
         }
         active.start(later)
-        val id2 = active.finish()!!
+        val id2 = active.finish()!!.id
         assertTrue(env.db.workouts().sets(id2).single().prMask != 0)
     }
 

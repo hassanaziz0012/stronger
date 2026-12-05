@@ -78,7 +78,7 @@ import kotlinx.serialization.Serializable
 @Serializable data class ExerciseDetail(val id: Long)
 @Serializable data class WorkoutDetail(val id: Long)
 @Serializable data class EditWorkout(val id: Long)
-@Serializable data class Finished(val id: Long)
+@Serializable data class Finished(val id: Long, val trimmedMs: Long = 0)
 @Serializable object SettingsRoute
 @Serializable object BodyRoute
 @Serializable object CloudSyncRoute
@@ -96,7 +96,7 @@ class Nav(private val c: NavHostController) {
     fun body() = c.navigate(BodyRoute)
     fun cloudSync() = c.navigate(CloudSyncRoute)
     fun health() = c.navigate(HealthRoute)
-    fun finished(id: Long) = c.navigate(Finished(id)) { popUpTo(LiveWorkout) { inclusive = true } }
+    fun finished(id: Long, trimmedMs: Long = 0) = c.navigate(Finished(id, trimmedMs)) { popUpTo(LiveWorkout) { inclusive = true } }
     fun tab(route: Any) = c.navigate(route) {
         popUpTo(c.graph.findStartDestination().id) { saveState = true }
         launchSingleTop = true
@@ -169,7 +169,7 @@ fun StrongerNav(openWorkoutRequests: StateFlow<Int>) {
             composable<EditWorkout> { SessionEditorRoute(EditorMode.History(it.toRoute<EditWorkout>().id), nav) }
             composable<ExerciseDetail> { ExerciseDetailScreen(it.toRoute<ExerciseDetail>().id, nav) }
             composable<WorkoutDetail> { WorkoutDetailScreen(it.toRoute<WorkoutDetail>().id, nav) }
-            composable<Finished> { FinishedScreen(it.toRoute<Finished>().id, nav) }
+            composable<Finished> { it.toRoute<Finished>().let { f -> FinishedScreen(f.id, nav, f.trimmedMs) } }
             composable<SettingsRoute> { SettingsScreen(nav) }
             composable<BodyRoute> { BodyScreen(nav) }
             composable<CloudSyncRoute> { CloudSyncScreen(nav) }

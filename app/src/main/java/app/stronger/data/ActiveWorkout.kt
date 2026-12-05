@@ -238,16 +238,17 @@ class ActiveWorkout(context: Context, private val repo: Repository, private val 
      * and saving is idempotent (see [Repository.finishWorkout]), so a kill between the save and
      * clearing the file can't produce a duplicate either.
      */
-    suspend fun finish(): Long? {
+    suspend fun finish(): Finish? {
         if (!finishLock.tryLock()) return null
         _finishing.value = true
         try {
             val s = _session.value ?: return null
             val defaultRest = repo.settings.current().defaultRestSeconds
-            val endedAt = s.realEnd(System.currentTimeMillis()) { ex -> ex.restSeconds ?: _exercises[ex.exerciseId]?.restSeconds ?: defaultRest }
+            val now = System.currentTimeMillis()
+            val endedAt = s.realEnd(now) { ex -> ex.restSeconds ?: _exercises[ex.exerciseId]?.restSeconds ?: defaultRest }
             val id = repo.finishWorkout(s.copy(restEndsAt = null), endedAt)
             discard()
-            return id
+            return Finish(id, trimmedMs = (now - endedAt).coerceAtLeast(0))
         } finally {
             _finishing.value = false
             finishLock.unlock()
@@ -261,6 +262,9 @@ class ActiveWorkout(context: Context, private val repo: Repository, private val 
         _pace.value = null
     }
 }
+
+/** A saved workout, and how much later than its recorded end it was finished. */
+data class Finish(val id: Long, val trimmedMs: Long)
 
 /**
  * The JSON file mirroring the workout in progress. Writes go to a temp file that's then renamed

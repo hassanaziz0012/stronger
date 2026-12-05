@@ -200,7 +200,7 @@ fun SessionEditorRoute(mode: EditorMode, nav: Nav) {
         onSave = {
             scope.launch {
                 when (mode) {
-                    EditorMode.Live -> c.active.finish()?.let { nav.finished(it) }
+                    EditorMode.Live -> c.active.finish()?.let { nav.finished(it.id, it.trimmedMs) }
                     else -> {
                         (store as LocalEditor).save()
                         nav.back()

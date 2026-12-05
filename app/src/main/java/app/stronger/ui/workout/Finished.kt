@@ -70,6 +70,7 @@ import app.stronger.ui.components.StatRow
 import app.stronger.ui.components.VSpace
 import app.stronger.ui.formatCompact
 import app.stronger.ui.formatDurationShort
+import app.stronger.ui.formatDate
 import app.stronger.ui.fromKg
 import app.stronger.ui.ordinal
 import kotlinx.coroutines.launch
@@ -84,7 +85,7 @@ class MorphShape(private val morph: Morph, private val progress: Float) : Shape 
 }
 
 @Composable
-fun FinishedScreen(workoutId: Long, nav: Nav) {
+fun FinishedScreen(workoutId: Long, nav: Nav, trimmedMs: Long = 0) {
     val c = LocalContext.current.container
     val workout by remember(workoutId) { c.repo.workout(workoutId) }.collectAsStateWithLifecycle(null)
     val sets by remember(workoutId) { c.repo.workoutSets(workoutId) }.collectAsStateWithLifecycle(emptyList())
@@ -127,6 +128,14 @@ fun FinishedScreen(workoutId: Long, nav: Nav) {
                     sets.size.toString() to "Sets",
                     records.size.toString() to "Records",
                 )
+                // Finished well after the last set: say the duration was cut back, and to when.
+                if (trimmedMs >= 60_000) {
+                    VSpace(12.dp)
+                    Text(
+                        "Duration counts to ${w.endedAt.formatDate("h:mm a")}, after your last set. You finished ${formatDurationShort(trimmedMs)} later.",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
         }
         if (records.isNotEmpty()) {

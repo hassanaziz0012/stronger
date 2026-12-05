@@ -43,7 +43,6 @@ import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -51,13 +50,16 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.snapshots.SnapshotStateList
+import androidx.compose.runtime.toMutableStateList
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -82,6 +84,7 @@ import app.stronger.data.ExerciseEntity
 import app.stronger.data.ExerciseUsage
 import app.stronger.ui.components.ExerciseAvatar
 import app.stronger.ui.components.SectionHeader
+import app.stronger.ui.components.TextInputSheet
 import app.stronger.ui.components.VSpace
 import kotlinx.coroutines.launch
 
@@ -150,10 +153,12 @@ fun ExercisePickerDialog(
     val repo = LocalContext.current.container.repo
     val exercises by repo.exercises.collectAsStateWithLifecycle(emptyList())
     val usage by repo.exerciseUsage.collectAsStateWithLifecycle(emptyList<ExerciseUsage>())
-    var query by remember { mutableStateOf("") }
-    var part by remember { mutableStateOf<BodyPart?>(null) }
-    val picked = remember { mutableStateListOf<Long>() }
-    var creating by remember { mutableStateOf(false) }
+    var query by rememberSaveable { mutableStateOf("") }
+    var part by rememberSaveable { mutableStateOf<BodyPart?>(null) }
+    val picked = rememberSaveable(saver = listSaver<SnapshotStateList<Long>, Long>(save = { it.toList() }, restore = { it.toMutableStateList() })) {
+        mutableStateListOf<Long>()
+    }
+    var creating by rememberSaveable { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
@@ -253,8 +258,7 @@ fun ExerciseEditorSheet(
     var part by remember { mutableStateOf(initial?.bodyPart ?: BodyPart.CHEST) }
     var equipment by remember { mutableStateOf(initial?.equipment ?: Equipment.BARBELL) }
     var notes by remember { mutableStateOf(initial?.notes ?: "") }
-    val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheet) {
+    TextInputSheet(onDismissRequest = onDismiss) {
         Column(
             Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 24.dp).padding(bottom = 24.dp).navigationBarsPadding()
         ) {

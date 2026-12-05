@@ -8,7 +8,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -35,7 +34,6 @@ import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.outlined.FitnessCenter
 import androidx.compose.material.icons.outlined.SearchOff
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.AssistChip
 import androidx.compose.material3.ButtonGroupDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -74,6 +72,8 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.stronger.container
 import app.stronger.data.rirLabel
+import app.stronger.ui.components.SetLabels
+import app.stronger.ui.components.SetSummaryRow
 import app.stronger.data.AppSettings
 import app.stronger.data.BodyPart
 import app.stronger.data.Equipment
@@ -191,7 +191,7 @@ fun ExercisesScreen(nav: Nav) {
             val grouped = sort == Sort.NAME
             var lastLetter: Char? = null
             shown.forEach { e ->
-                val letter = e.name.first().uppercaseChar().let { if (it.isLetter()) it else '#' }
+                val letter = e.name.firstOrNull()?.uppercaseChar()?.let { if (it.isLetter()) it else '#' } ?: '#'
                 if (grouped && letter != lastLetter) {
                     lastLetter = letter
                     stickyHeader(key = "h$letter") {
@@ -578,20 +578,16 @@ private fun HistoryTab(e: ExerciseEntity, sessions: List<ExerciseSession>, setti
                         }
                     }
                     VSpace(8.dp)
-                    var n = 0
+                    val labels = SetLabels()
                     s.sets.forEach { set ->
-                        val label = if (set.type == SetType.WARMUP) "W" else if (set.type == SetType.NORMAL) "${++n}" else { n++; set.type.short }
-                        Row(Modifier.padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Text(label, Modifier.padding(end = 12.dp).size(width = 20.dp, height = 20.dp), style = MaterialTheme.typography.labelLargeEmphasized, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            Text(formatSet(set, e.tracking, settings.unit) + (set.rir?.let { " · ${rirLabel(it)}" } ?: ""), style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
-                            if (e.tracking == TrackingType.WEIGHT_REPS && !e.isAssisted && set.oneRm > 0) {
-                                Text("${formatOneRm(set.oneRm, settings.unit)} 1RM", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                            if (set.prMask != 0) {
-                                HSpace(6.dp)
-                                Icon(Icons.Filled.EmojiEvents, "Record", Modifier.size(16.dp), tint = MaterialTheme.colorScheme.tertiary)
-                            }
-                        }
+                        SetSummaryRow(
+                            label = labels.next(set.type),
+                            text = formatSet(set, e.tracking, settings.unit) + (set.rir?.let { " · ${rirLabel(it)}" } ?: ""),
+                            oneRm = if (e.tracking == TrackingType.WEIGHT_REPS && !e.isAssisted && set.oneRm > 0) formatOneRm(set.oneRm, settings.unit) else null,
+                            record = if (set.prMask != 0) "Record" else null,
+                            verticalPadding = 2.dp,
+                            labelModifier = Modifier.padding(end = 12.dp).size(width = 20.dp, height = 20.dp),
+                        )
                     }
                 }
             }

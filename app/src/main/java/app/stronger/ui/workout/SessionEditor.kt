@@ -121,7 +121,12 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.text.input.TextFieldValue
 
 sealed interface EditorMode {
     data object Live : EditorMode
@@ -239,19 +244,20 @@ fun SessionEditorScreen(
 ) {
     val live = mode == EditorMode.Live
     val c = LocalContext.current.container
-    var picking by remember { mutableStateOf(false) }
-    var replacing by remember { mutableStateOf<Long?>(null) }
-    var timerSheet by remember { mutableStateOf(false) }
-    var confirmFinish by remember { mutableStateOf(false) }
+    var picking by rememberSaveable { mutableStateOf(false) }
+    var replacing by rememberSaveable { mutableStateOf<Long?>(null) }
+    var timerSheet by rememberSaveable { mutableStateOf(false) }
+    var confirmFinish by rememberSaveable { mutableStateOf(false) }
     // Sets that look like typos, checked when finishing.
     var suspects by remember { mutableStateOf(emptyList<Suspect>()) }
-    var confirmDiscard by remember { mutableStateOf(false) }
-    var confirmLeave by remember { mutableStateOf(false) }
+    var confirmDiscard by rememberSaveable { mutableStateOf(false) }
+    var confirmLeave by rememberSaveable { mutableStateOf(false) }
     // The set whose "reps left?" picker is open, if any.
-    var effortKey by remember { mutableStateOf<Long?>(null) }
+    var effortKey by rememberSaveable { mutableStateOf<Long?>(null) }
     val bests by (if (live) c.active.bests else remember { MutableStateFlow(emptyMap<Long, Bests>()) }).collectAsStateWithLifecycle()
     val pace by (if (live) c.active.pace else remember { MutableStateFlow<Long?>(null) }).collectAsStateWithLifecycle()
     val finishing by (if (live) c.active.finishing else remember { MutableStateFlow(false) }).collectAsStateWithLifecycle()
+    val saveFailed by (if (live) c.active.saveFailed else remember { MutableStateFlow(false) }).collectAsStateWithLifecycle()
     val now = rememberNow()
     val scope = rememberCoroutineScope()
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
@@ -306,6 +312,14 @@ fun SessionEditorScreen(
                 contentPadding = PaddingValues(start = 12.dp, end = 12.dp, bottom = 160.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
+                if (saveFailed) item(key = "saveFailed") {
+                    Text(
+                        "Couldn't save this workout to storage; finish it soon.",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.padding(horizontal = 8.dp),
+                    )
+                }
                 item(key = "header") { SessionHeader(mode, session, store, if (live) session.estimatedEnd(pace, now) else null) }
                 items(session.exercises, key = { it.key }) { ex ->
                     val info = exercises[ex.exerciseId]
@@ -342,7 +356,10 @@ fun SessionEditorScreen(
                         },
                         onAddPause = if (live) c.active::addPause else { e, st, goal -> store.update { it.updateSet(e, st) { x -> x.addPause(goal) } } },
                         onStickyNote = if (mode is EditorMode.Template || info == null) null else { v ->
-                            scope.launch { c.repo.getExercise(info.id)?.let { c.repo.updateExercise(it.copy(notes = v.trim())) } }
+                            // Starts at once and can't be cancelled, so a note saved as the screen closes still lands.
+                            scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                                withContext(NonCancellable) { c.repo.getExercise(info.id)?.let { c.repo.updateExercise(it.copy(notes = v.trim())) } }
+                            }
                         },
                         onDeleted = { message, undo ->
                             scope.launch {
@@ -428,53 +445,13 @@ fun SessionEditorScreen(
         )
     }
     if (confirmFinish) {
-        val undone = session.exercises.sumOf { ex -> ex.sets.count { !it.done } }
-        val done = session.doneSetCount
-        AlertDialog(
-            onDismissRequest = { confirmFinish = false },
-            title = { Text(if (done == 0) "Nothing logged yet" else "Finish workout?") },
-            text = {
-                Text(
-                    when {
-                        done == 0 -> "Tick off at least one set to save this workout, or cancel it instead."
-                        undone > 0 -> "$undone unfinished ${if (undone == 1) "set" else "sets"} will be left out."
-                        else -> "Nice work. Everything's ticked off."
-                    }
-                )
-            },
-            confirmButton = {
-                if (done > 0) TextButton(onClick = { confirmFinish = false; onSave() }) { Text("Finish") }
-            },
-            dismissButton = { TextButton(onClick = { confirmFinish = false }) { Text("Keep going") } },
-        )
+        FinishDialog(session, onDismiss = { confirmFinish = false }, onFinish = { confirmFinish = false; onSave() })
     }
     if (suspects.isNotEmpty()) {
-        AlertDialog(
-            onDismissRequest = { suspects = emptyList() },
-            title = { Text(if (suspects.size == 1) "Is this set right?" else "Are these sets right?") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        if (suspects.size == 1) "This is far beyond your best, which usually means a typo. Saved as it is, it'd become a record you can't beat."
-                        else "These are far beyond your best, which usually means a typo. Saved as they are, they'd become records you can't beat."
-                    )
-                    suspects.forEach { x ->
-                        val name = exercises[x.exercise.exerciseId]?.name ?: "Exercise"
-                        val (value, best) = when (x.field) {
-                            SuspectField.WEIGHT -> formatWeightWithUnit(x.set.weightKg ?: 0.0, settings.unit) to formatWeightWithUnit(x.best, settings.unit)
-                            SuspectField.REPS -> "${x.set.reps} reps" to "${x.best.toInt()} reps"
-                            SuspectField.TIME -> formatSeconds(x.set.seconds ?: 0) to formatSeconds(x.best.toInt())
-                            SuspectField.DISTANCE -> "${(x.set.distanceKm ?: 0.0).clean()} km" to "${x.best.clean()} km"
-                        }
-                        Text(
-                            "$name: $value" + if (x.best > 0) " (best $best)" else "",
-                            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error,
-                        )
-                    }
-                }
-            },
-            confirmButton = { TextButton(onClick = { suspects = emptyList() }) { Text("Fix them") } },
-            dismissButton = { TextButton(onClick = { suspects = emptyList(); confirmFinish = true }) { Text("They're right") } },
+        SuspectsDialog(
+            suspects, exercises, settings,
+            onFix = { suspects = emptyList() },
+            onKeep = { suspects = emptyList(); confirmFinish = true },
         )
     }
     if (confirmDiscard) {
@@ -500,19 +477,84 @@ fun SessionEditorScreen(
     }
 }
 
+/** Asks before saving a live workout, saying how many unticked sets will be left out. */
+@Composable
+private fun FinishDialog(session: Session, onDismiss: () -> Unit, onFinish: () -> Unit) {
+    val undone = session.exercises.sumOf { ex -> ex.sets.count { !it.done } }
+    val done = session.doneSetCount
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (done == 0) "Nothing logged yet" else "Finish workout?") },
+        text = {
+            Text(
+                when {
+                    done == 0 -> "Tick off at least one set to save this workout, or cancel it instead."
+                    undone > 0 -> "$undone unfinished ${if (undone == 1) "set" else "sets"} will be left out."
+                    else -> "Nice work. Everything's ticked off."
+                }
+            )
+        },
+        confirmButton = {
+            if (done > 0) TextButton(onClick = onFinish) { Text("Finish") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Keep going") } },
+    )
+}
+
+/** Warns about sets far beyond the exercise's best, which are usually typos. */
+@Composable
+private fun SuspectsDialog(
+    suspects: List<Suspect>,
+    exercises: Map<Long, ExerciseEntity>,
+    settings: AppSettings,
+    onFix: () -> Unit,
+    onKeep: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onFix,
+        title = { Text(if (suspects.size == 1) "Is this set right?" else "Are these sets right?") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    if (suspects.size == 1) "This is far beyond your best, which usually means a typo. Saved as it is, it'd become a record you can't beat."
+                    else "These are far beyond your best, which usually means a typo. Saved as they are, they'd become records you can't beat."
+                )
+                suspects.forEach { x ->
+                    val name = exercises[x.exercise.exerciseId]?.name ?: "Exercise"
+                    val (value, best) = when (x.field) {
+                        SuspectField.WEIGHT -> formatWeightWithUnit(x.set.weightKg ?: 0.0, settings.unit) to formatWeightWithUnit(x.best, settings.unit)
+                        SuspectField.REPS -> "${x.set.reps} reps" to "${x.best.toInt()} reps"
+                        SuspectField.TIME -> formatSeconds(x.set.seconds ?: 0) to formatSeconds(x.best.toInt())
+                        SuspectField.DISTANCE -> "${(x.set.distanceKm ?: 0.0).clean()} km" to "${x.best.clean()} km"
+                    }
+                    Text(
+                        "$name: $value" + if (x.best > 0) " (best $best)" else "",
+                        style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error,
+                    )
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onFix) { Text("Fix them") } },
+        dismissButton = { TextButton(onClick = onKeep) { Text("They're right") } },
+    )
+}
+
 @Composable
 private fun SessionHeader(mode: EditorMode, session: Session, store: SessionStore, estimatedEnd: Long?) {
+    // Typed locally so the store's echo can't revert fast typing; the store gets every change.
+    var name by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue(session.name)) }
+    var notes by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue(session.notes)) }
     Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp).animateContentSize()) {
         BasicTextField(
-            value = session.name,
-            onValueChange = { v -> store.update { it.copy(name = v) } },
+            value = name,
+            onValueChange = { v -> name = v; if (v.text != session.name) store.update { it.copy(name = v.text) } },
             textStyle = MaterialTheme.typography.headlineMediumEmphasized.copy(color = MaterialTheme.colorScheme.onSurface),
             cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
             keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
             singleLine = true,
             modifier = Modifier.fillMaxWidth(),
             decorationBox = { inner ->
-                if (session.name.isEmpty()) Text(if (mode is EditorMode.Template) "Template name" else "Workout name", style = MaterialTheme.typography.headlineMediumEmphasized, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (name.text.isEmpty()) Text(if (mode is EditorMode.Template) "Template name" else "Workout name", style = MaterialTheme.typography.headlineMediumEmphasized, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 inner()
             },
         )
@@ -527,14 +569,14 @@ private fun SessionHeader(mode: EditorMode, session: Session, store: SessionStor
         }
         VSpace(8.dp)
         BasicTextField(
-            value = session.notes,
-            onValueChange = { v -> store.update { it.copy(notes = v) } },
+            value = notes,
+            onValueChange = { v -> notes = v; if (v.text != session.notes) store.update { it.copy(notes = v.text) } },
             textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurfaceVariant),
             cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
             keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
             modifier = Modifier.fillMaxWidth(),
             decorationBox = { inner ->
-                if (session.notes.isEmpty()) Text("Add notes", style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.outline)
+                if (notes.text.isEmpty()) Text("Add notes", style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.outline)
                 inner()
             },
         )
@@ -546,7 +588,7 @@ private fun SessionHeader(mode: EditorMode, session: Session, store: SessionStor
 private fun WorkoutTimes(session: Session, editor: LocalEditor) {
     val endedAt by editor.endedAt.collectAsStateWithLifecycle()
     // Which time's picker is open: true for the start, false for the end.
-    var picking by remember { mutableStateOf<Boolean?>(null) }
+    var picking by rememberSaveable { mutableStateOf<Boolean?>(null) }
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text(session.startedAt.formatDate("EEEE, MMM d ·"), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         TextButton(onClick = { picking = true }) { Text(session.startedAt.formatDate("h:mm a")) }

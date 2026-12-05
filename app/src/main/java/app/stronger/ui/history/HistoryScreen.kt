@@ -48,6 +48,8 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -64,6 +66,8 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.stronger.container
 import app.stronger.data.rirLabel
+import app.stronger.ui.components.SetLabels
+import app.stronger.ui.components.SetSummaryRow
 import app.stronger.data.focus
 import app.stronger.data.focusReadings
 import app.stronger.data.metricSet
@@ -74,7 +78,6 @@ import app.stronger.data.isAssisted
 import app.stronger.data.volumeLiftedKg
 import app.stronger.data.ExerciseEntity
 import app.stronger.data.SetEntity
-import app.stronger.data.SetType
 import app.stronger.data.TrackingType
 import app.stronger.data.WorkoutEntity
 import app.stronger.data.freshCopy
@@ -87,18 +90,20 @@ import app.stronger.ui.formatCompact
 import app.stronger.ui.formatDate
 import app.stronger.ui.formatDurationShort
 import app.stronger.ui.formatSet
-import app.stronger.ui.formatWeight
 import app.stronger.ui.formatOneRm
 import app.stronger.ui.fromKg
+import app.stronger.ui.rememberNow
 import app.stronger.ui.toLocalDate
-import app.stronger.ui.workout.firstDayOfWeek
-import app.stronger.ui.workout.weekStart
+import app.stronger.data.firstDayOfWeek
+import app.stronger.data.weekStart
 import java.time.LocalDate
 import java.time.YearMonth
 import java.time.format.TextStyle
 import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 
 data class WorkoutCardData(
@@ -132,13 +137,11 @@ fun buildCards(workouts: List<WorkoutEntity>, sets: List<SetEntity>, exercises: 
 fun HistoryScreen(nav: Nav) {
     val c = LocalContext.current.container
     val workouts by c.repo.workouts.collectAsStateWithLifecycle(emptyList())
-    val sets by c.repo.allSets.collectAsStateWithLifecycle(emptyList())
     val exercises by c.repo.exerciseIndex.collectAsStateWithLifecycle(emptyMap())
     val settings by c.settings.settings.collectAsStateWithLifecycle(AppSettings())
-    val cards by produceState(emptyList(), workouts, sets, exercises) {
-        value = withContext(Dispatchers.Default) { buildCards(workouts, sets, exercises) }
-    }
-    var month by remember { mutableStateOf(YearMonth.now()) }
+    val today = rememberNow(60_000).toLocalDate()
+    var month by rememberSaveable(stateSaver = YearMonthSaver) { mutableStateOf(YearMonth.from(today)) }
+    var pickDay by remember { mutableStateOf<List<WorkoutEntity>>(emptyList()) }
     val scroll = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
 
     Scaffold(
@@ -150,18 +153,23 @@ fun HistoryScreen(nav: Nav) {
             contentPadding = PaddingValues(top = padding.calculateTopPadding(), bottom = 24.dp, start = 16.dp, end = 16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            item { MonthCalendar(month, { month = it }, workouts) { nav.workout(it) } }
-            if (cards.isEmpty()) {
-                item {
-                    EmptyState(Icons.Outlined.CalendarMonth, "No workouts yet", "Finished workouts land here. Importing from Strong works too: Profile → Settings.")
+            item {
+                MonthCalendar(month, { month = it }, workouts, today) { day ->
+                    if (day.size == 1) nav.workout(day.first().id) else pickDay = day
                 }
             }
+            if (workouts.isEmpty()) {
+                item {
+                    EmptyState(Icons.Outlined.CalendarMonth, "No workouts yet", "Finished workouts land here.")
+                }
+            }
+            val perMonth = workouts.groupingBy { YearMonth.from(it.startedAt.toLocalDate()) }.eachCount()
             var lastMonth: YearMonth? = null
-            cards.forEach { card ->
-                val ym = YearMonth.from(card.workout.startedAt.toLocalDate())
+            workouts.forEach { w ->
+                val ym = YearMonth.from(w.startedAt.toLocalDate())
                 if (ym != lastMonth) {
                     lastMonth = ym
-                    val count = cards.count { YearMonth.from(it.workout.startedAt.toLocalDate()) == ym }
+                    val count = perMonth[ym] ?: 0
                     item(key = "m$ym") {
                         Row(Modifier.padding(start = 8.dp, top = 16.dp, bottom = 4.dp), verticalAlignment = Alignment.Bottom) {
                             Text(
@@ -175,16 +183,47 @@ fun HistoryScreen(nav: Nav) {
                         }
                     }
                 }
-                item(key = card.workout.id) { WorkoutCard(card, settings) { nav.workout(card.workout.id) } }
+                // Each card reads just its own workout's sets, and only once it scrolls into view.
+                item(key = w.id) {
+                    val card by remember(w, exercises) {
+                        c.repo.workoutSets(w.id).map { buildCards(listOf(w), it, exercises).first() }.flowOn(Dispatchers.Default)
+                    }.collectAsStateWithLifecycle(WorkoutCardData(w, 0.0, 0, emptyList()))
+                    WorkoutCard(card, settings) { nav.workout(w.id) }
+                }
             }
         }
     }
+    if (pickDay.isNotEmpty()) {
+        AlertDialog(
+            onDismissRequest = { pickDay = emptyList() },
+            title = { Text(pickDay.first().startedAt.formatDate("EEE, MMM d")) },
+            text = {
+                Column {
+                    pickDay.forEach { w ->
+                        TextButton(onClick = { pickDay = emptyList(); nav.workout(w.id) }, Modifier.fillMaxWidth()) {
+                            Text(
+                                "${w.name} · ${w.startedAt.formatDate("h:mm a")}", Modifier.fillMaxWidth(),
+                                maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = androidx.compose.ui.text.style.TextAlign.Start,
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { pickDay = emptyList() }) { Text("Cancel") } },
+        )
+    }
 }
 
+private val YearMonthSaver = Saver<YearMonth, String>(
+    save = { it.toString() },
+    restore = { YearMonth.parse(it) },
+)
+
 @Composable
-private fun MonthCalendar(month: YearMonth, onMonth: (YearMonth) -> Unit, workouts: List<WorkoutEntity>, onOpen: (Long) -> Unit) {
+private fun MonthCalendar(
+    month: YearMonth, onMonth: (YearMonth) -> Unit, workouts: List<WorkoutEntity>, today: LocalDate, onOpen: (List<WorkoutEntity>) -> Unit,
+) {
     val byDay = remember(workouts) { workouts.groupBy { it.startedAt.toLocalDate() } }
-    val today = LocalDate.now()
     val first = month.atDay(1)
     val gridStart = first.weekStart()
     val weeks = ((month.atEndOfMonth().toEpochDay() - gridStart.toEpochDay()) / 7 + 1).toInt()
@@ -203,7 +242,7 @@ private fun MonthCalendar(month: YearMonth, onMonth: (YearMonth) -> Unit, workou
                     )
                 }
                 IconButton(onClick = { onMonth(month.minusMonths(1)) }) { Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, "Previous month") }
-                IconButton(onClick = { onMonth(month.plusMonths(1)) }, enabled = month < YearMonth.now()) {
+                IconButton(onClick = { onMonth(month.plusMonths(1)) }, enabled = month < YearMonth.from(today)) {
                     Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, "Next month")
                 }
             }
@@ -229,7 +268,7 @@ private fun MonthCalendar(month: YearMonth, onMonth: (YearMonth) -> Unit, workou
                             if (visible) {
                                 val base = Modifier.fillMaxSize()
                                 val m = when {
-                                    did != null -> base.clip(cookie).background(MaterialTheme.colorScheme.primary).clickable { onOpen(did.first().id) }
+                                    did != null -> base.clip(cookie).background(MaterialTheme.colorScheme.primary).clickable { onOpen(did.sortedByDescending { it.startedAt }) }
                                     day == today -> base.border(1.5.dp, MaterialTheme.colorScheme.primary, CircleShape)
                                     else -> base
                                 }
@@ -425,20 +464,16 @@ fun WorkoutDetailScreen(id: Long, nav: Nav) {
                             unit, Modifier.padding(top = 6.dp),
                         )
                         VSpace(6.dp)
-                        var n = 0
+                        val labels = SetLabels()
                         group.forEach { set ->
-                            val label = if (set.type == SetType.WARMUP) "W" else if (set.type == SetType.NORMAL) "${++n}" else { n++; set.type.short }
-                            Row(Modifier.padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Text(label, Modifier.size(width = 28.dp, height = 20.dp), style = MaterialTheme.typography.labelLargeEmphasized, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                Text(formatSet(set, tracking, unit) + (set.rir?.let { " · ${rirLabel(it)}" } ?: ""), style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
-                                if (tracking == TrackingType.WEIGHT_REPS && e?.isAssisted != true && set.oneRm > 0) {
-                                    Text("${formatOneRm(set.oneRm, unit)} 1RM", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                }
-                                if (set.prMask != 0) {
-                                    HSpace(6.dp)
-                                    Icon(Icons.Filled.EmojiEvents, "Record: " + app.stronger.data.Pr.labels(set.prMask).joinToString(), Modifier.size(16.dp), tint = MaterialTheme.colorScheme.tertiary)
-                                }
-                            }
+                            SetSummaryRow(
+                                label = labels.next(set.type),
+                                text = formatSet(set, tracking, unit) + (set.rir?.let { " · ${rirLabel(it)}" } ?: ""),
+                                oneRm = if (tracking == TrackingType.WEIGHT_REPS && e?.isAssisted != true && set.oneRm > 0) formatOneRm(set.oneRm, unit) else null,
+                                record = if (set.prMask != 0) "Record: " + app.stronger.data.Pr.labels(set.prMask).joinToString() else null,
+                                verticalPadding = 3.dp,
+                                labelModifier = Modifier.size(width = 28.dp, height = 20.dp),
+                            )
                         }
                     }
                 }

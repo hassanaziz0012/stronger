@@ -16,6 +16,7 @@ import android.media.MediaPlayer
 import android.media.RingtoneManager
 import android.os.Build
 import android.os.IBinder
+import android.os.PowerManager
 import android.os.VibrationEffect
 import android.os.VibratorManager
 import app.stronger.MainActivity
@@ -50,12 +51,9 @@ class WorkoutService : Service() {
     private val active by lazy { container.active }
     /** The last-activity time already asked about, so "Still training?" goes out once per lull. */
     private var askedAbout = 0L
+    private var wakeLock: PowerManager.WakeLock? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
-
-    override fun onCreate() {
-        super.onCreate()
-    }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
@@ -69,6 +67,13 @@ class WorkoutService : Service() {
         }
         val session = active.session.value
         if (session == null) {
+            // A service started with startForegroundService must call startForeground in time, even if it stops right away.
+            startForeground(
+                ONGOING_ID,
+                Notification.Builder(this, ONGOING_CHANNEL).setSmallIcon(R.drawable.ic_notification).setContentTitle("Stronger").build(),
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE,
+            )
+            stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
             return START_NOT_STICKY
         }
@@ -86,13 +91,20 @@ class WorkoutService : Service() {
             }
             nm.notify(ONGOING_ID, build(session))
             session.setTimer?.let { return@collectLatest watchSetTimer(it) }
-            val endsAt = session.restEndsAt ?: return@collectLatest askIfStillTraining(session)
-            // Tick the progress bar while resting, then alert once rest is over.
+            val endsAt = session.restEndsAt ?: run { releaseAwake(); return@collectLatest askIfStillTraining(session) }
+            // Coroutine delays don't advance while the CPU sleeps, so keep it awake until rest ends.
+            holdAwake(endsAt - System.currentTimeMillis() + 10_000)
+            // The countdown is a chronometer; only the Android 16 progress bar needs re-posting as it fills.
             while (currentCoroutineContext().isActive && System.currentTimeMillis() < endsAt) {
-                delay(1000)
-                nm.notify(ONGOING_ID, build(session))
+                if (Build.VERSION.SDK_INT >= 36) {
+                    delay(1000)
+                    nm.notify(ONGOING_ID, build(session))
+                } else {
+                    delay((endsAt - System.currentTimeMillis()).coerceAtLeast(1))
+                }
             }
             if (currentCoroutineContext().isActive) {
+                releaseAwake()
                 // A rest that ran out while the app was dead isn't worth buzzing about.
                 if (System.currentTimeMillis() - endsAt < 5_000) restOver()
                 active.skipRest()
@@ -104,6 +116,8 @@ class WorkoutService : Service() {
     private suspend fun watchSetTimer(timer: SetTimer) {
         if (timer.paused) return
         val goAt = timer.startedAt
+        // Keep the CPU awake until the goal alert (bounded, in case the timer has no goal).
+        holdAwake(((goAt + (timer.targetSeconds ?: 0) * 1000L) - System.currentTimeMillis()).coerceIn(0, 2 * 60 * 60_000L) + 10_000)
         if (goAt > System.currentTimeMillis()) {
             delay(goAt - System.currentTimeMillis())
             setStarted(timer)
@@ -148,6 +162,16 @@ class WorkoutService : Service() {
         val name = active.exerciseInfo(ex.exerciseId)?.name ?: "Timed set"
         val number = ex.sets.filter { it.type != SetType.WARMUP }.indexOfFirst { it.key == timer.setKey } + 1
         return if (number > 0) "$name · set $number" else name
+    }
+
+    private fun holdAwake(forMs: Long) {
+        val lock = wakeLock ?: getSystemService(PowerManager::class.java)
+            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "stronger:timer").apply { setReferenceCounted(false) }.also { wakeLock = it }
+        lock.acquire(forMs.coerceAtLeast(1_000))
+    }
+
+    private fun releaseAwake() {
+        wakeLock?.takeIf { it.isHeld }?.release()
     }
 
     private fun vibrate(pattern: LongArray) {
@@ -219,9 +243,11 @@ class WorkoutService : Service() {
             player.setDataSource(this, RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION))
             player.setOnCompletionListener { done() }
             player.setOnErrorListener { _, _, _ -> done(); true }
-            player.prepare()
-            audio.requestAudioFocus(focus)
-            player.start()
+            player.setOnPreparedListener {
+                audio.requestAudioFocus(focus)
+                it.start()
+            }
+            player.prepareAsync()
         }.onFailure { done() }
     }
 
@@ -312,6 +338,7 @@ class WorkoutService : Service() {
     )
 
     override fun onDestroy() {
+        releaseAwake()
         scope.cancel()
         super.onDestroy()
     }

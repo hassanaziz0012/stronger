@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.KeyboardOptions
@@ -19,8 +18,6 @@ import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -41,6 +38,7 @@ import app.stronger.data.TrackingType
 import app.stronger.data.WeightUnit
 import app.stronger.data.defaultIncrementKg
 import app.stronger.ui.clean
+import app.stronger.ui.components.TextInputSheet
 import app.stronger.ui.components.VSpace
 import app.stronger.ui.fromKg
 import app.stronger.ui.toKg
@@ -58,9 +56,8 @@ fun TargetsSheet(exercise: ExerciseEntity, unit: WeightUnit, onSave: (ExerciseEn
     val defaultStep = unit.fromKg(defaultIncrementKg(exercise.equipment, unit)).clean(1)
     var step by remember { mutableStateOf(exercise.incrementKg?.let { unit.fromKg(it).clean(2) } ?: "") }
 
-    // Fully expanded, so the content can sit above the keyboard.
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
-        Column(Modifier.padding(horizontal = 24.dp).padding(bottom = 24.dp).navigationBarsPadding().imePadding().animateContentSize()) {
+    TextInputSheet(onDismissRequest = onDismiss) {
+        Column(Modifier.padding(horizontal = 24.dp).padding(bottom = 24.dp).navigationBarsPadding().animateContentSize()) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text("Rep targets", style = MaterialTheme.typography.headlineSmallEmphasized)

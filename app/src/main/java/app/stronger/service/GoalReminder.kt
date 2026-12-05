@@ -2,7 +2,6 @@ package app.stronger.service
 
 import android.app.AlarmManager
 import android.app.Notification
-import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
@@ -14,8 +13,9 @@ import app.stronger.container
 import app.stronger.data.goalNudge
 import app.stronger.data.usualStartMinute
 import app.stronger.ui.toLocalDate
-import app.stronger.ui.workout.firstDayOfWeek
-import app.stronger.ui.workout.weekStreak
+import app.stronger.data.firstDayOfWeek
+import kotlinx.coroutines.flow.first
+import app.stronger.data.weekStreak
 import kotlinx.coroutines.launch
 import java.time.LocalDate
 import java.time.ZoneId
@@ -33,7 +33,7 @@ object GoalReminder {
 
     suspend fun schedule(context: Context) {
         val zone = ZoneId.systemDefault()
-        val starts = context.container.repo.workoutsWithSetCounts().first.map { it.startedAt }
+        val starts = context.container.repo.workouts.first().map { it.startedAt }
         val minute = ((usualStartMinute(starts, zone) ?: DEFAULT_MINUTE) - LEAD_MINUTES).coerceAtLeast(6 * 60)
         val now = ZonedDateTime.now(zone)
         var at = now.toLocalDate().atStartOfDay(zone).plusMinutes(minute.toLong())
@@ -51,7 +51,7 @@ object GoalReminder {
         val c = context.container
         val today = LocalDate.now()
         if (c.active.isActive || c.settings.nudgedOn() == today.toString()) return
-        val workouts = c.repo.workoutsWithSetCounts().first
+        val workouts = c.repo.workouts.first()
         val message = goalNudge(
             days = workouts.map { it.startedAt.toLocalDate() },
             goal = c.settings.current().weeklyGoal,
@@ -69,7 +69,7 @@ object GoalReminder {
                 .setContentText(message)
                 .setStyle(Notification.BigTextStyle())
                 .setContentIntent(
-                    PendingIntent.getActivity(context, 0, Intent(context, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
+                    PendingIntent.getActivity(context, 8, Intent(context, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
                 )
                 .setAutoCancel(true)
                 .build(),

@@ -63,7 +63,6 @@ import app.stronger.data.AppSettings
 import app.stronger.data.countsVolume
 import app.stronger.data.volumeLiftedKg
 import app.stronger.data.Pr
-import app.stronger.data.SetType
 import app.stronger.ui.Nav
 import app.stronger.ui.components.HSpace
 import app.stronger.ui.components.StatRow
@@ -166,7 +165,9 @@ fun FinishedScreen(workoutId: Long, nav: Nav, trimmedMs: Long = 0) {
             shapes = ButtonDefaults.shapes(),
         ) { Text("Done", style = MaterialTheme.typography.titleMediumEmphasized) }
         if (w.templateId != null) {
-            val isPool by androidx.compose.runtime.produceState(false, w.templateId) { value = c.repo.template(w.templateId)?.isPool == true }
+            // null until the template has loaded, so an early tap can't treat a pool as a plain template.
+            val poolState by androidx.compose.runtime.produceState<Boolean?>(null, w.templateId) { value = c.repo.template(w.templateId)?.isPool == true }
+            val isPool = poolState == true
             VSpace(8.dp)
             OutlinedButton(
                 onClick = {
@@ -178,7 +179,7 @@ fun FinishedScreen(workoutId: Long, nav: Nav, trimmedMs: Long = 0) {
                         savedTemplate = true
                     }
                 },
-                enabled = !savedTemplate,
+                enabled = !savedTemplate && poolState != null,
                 modifier = Modifier.fillMaxWidth(),
                 shapes = ButtonDefaults.shapes(),
             ) {

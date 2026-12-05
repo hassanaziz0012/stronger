@@ -1,5 +1,6 @@
 package app.stronger.ui.profile
 
+import java.util.Locale
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -52,9 +53,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -70,6 +69,7 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import app.stronger.container
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.stronger.data.HealthDayEntity
 import app.stronger.data.HealthMetric
 import app.stronger.data.HealthSessionEntity
@@ -103,7 +103,7 @@ private val HealthMetric.icon: ImageVector get() = when (this) {
 
 private fun HealthMetric.format(v: Double): String = when (this) {
     HealthMetric.SLEEP -> hm(v.roundToInt())
-    HealthMetric.STEPS -> "%,d".format(v.roundToLong())
+    HealthMetric.STEPS -> "%,d".format(Locale.US, v.roundToLong())
     HealthMetric.RESTING_HR, HealthMetric.HEART_RATE -> "${v.roundToInt()} bpm"
     HealthMetric.HRV -> "${v.roundToInt()} ms"
     HealthMetric.SPO2 -> "${v.clean(1)}%"
@@ -145,10 +145,9 @@ private data class DayRow(val day: HealthDayEntity, val index: Int, val count: I
 @Composable
 fun HealthScreen(nav: Nav) {
     val c = LocalContext.current.container
-    val data by produceState<Pair<List<HealthDayEntity>, List<HealthSessionEntity>>?>(null) {
-        value = runCatching { c.db.health().allDays() to c.db.health().allSessions() }.getOrDefault(emptyList<HealthDayEntity>() to emptyList())
-    }
-    val days = data?.first.orEmpty()
+    val loadedDays by remember { c.db.health().observeAllDays() }.collectAsStateWithLifecycle(null)
+    val loadedSessions by remember { c.db.health().observeAllSessions() }.collectAsStateWithLifecycle(emptyList())
+    val days = loadedDays.orEmpty()
     val metrics = remember(days) { HealthMetric.entries.filter { m -> days.any { m.of(it) != null } } }
     var picked by rememberSaveable { mutableStateOf(HealthMetric.SLEEP) }
     val metric = picked.takeIf { it in metrics } ?: metrics.firstOrNull() ?: HealthMetric.SLEEP
@@ -185,7 +184,7 @@ fun HealthScreen(nav: Nav) {
         modifier = Modifier.nestedScroll(scroll.nestedScrollConnection),
     ) { padding ->
         when {
-            data == null -> Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) { LoadingIndicator() }
+            loadedDays == null -> Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) { LoadingIndicator() }
             metrics.isEmpty() -> Box(Modifier.padding(padding).padding(16.dp)) {
                 EmptyState(Icons.Outlined.MonitorHeart, "No health data yet", "Once your band or watch syncs to Health Connect, every day's sleep, steps and heart figures collect here.")
             }
@@ -209,7 +208,7 @@ fun HealthScreen(nav: Nav) {
         }
     }
 
-    opened?.let { d -> DaySheet(d, days, data?.second.orEmpty()) { opened = null } }
+    opened?.let { d -> DaySheet(d, days, loadedSessions) { opened = null } }
 }
 
 /** Every metric with data, as scrollable primary tabs: they switch everything below them. */

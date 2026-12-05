@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
@@ -34,8 +33,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
@@ -74,6 +71,7 @@ import app.stronger.ui.charts.ChartPoint
 import app.stronger.ui.charts.LineChart
 import app.stronger.ui.clean
 import app.stronger.ui.components.EmptyState
+import app.stronger.ui.components.TextInputSheet
 import app.stronger.ui.components.VSpace
 import app.stronger.ui.formatDate
 import app.stronger.ui.formatMeasure
@@ -209,10 +207,9 @@ fun MeasurementSheet(
     onDismiss: () -> Unit,
 ) {
     var kind by remember { mutableStateOf(initial.kind) }
-    var field by remember {
-        val start = if (initial.value > 0) measureToDisplay(initial.kind, initial.value, unit).clean(1) else ""
-        mutableStateOf(TextFieldValue(start, TextRange(start.length)))
-    }
+    // The text is rounded for display, so an untouched field keeps the stored value rather than re-parsing it.
+    val startText = remember { if (initial.value > 0) measureToDisplay(initial.kind, initial.value, unit).clean(1) else "" }
+    var field by remember { mutableStateOf(TextFieldValue(startText, TextRange(startText.length))) }
     val text = field.text
     var date by remember { mutableStateOf(initial.takenAt.toLocalDate()) }
     var picking by remember { mutableStateOf(false) }
@@ -227,14 +224,15 @@ fun MeasurementSheet(
             date == LocalDate.now() -> System.currentTimeMillis()
             else -> date.atTime(LocalTime.NOON).atZone(zone).toInstant().toEpochMilli()
         }
-        onSave(initial.copy(kind = kind, value = measureFromDisplay(kind, v, unit), takenAt = takenAt))
+        val unchanged = initial.value > 0 && kind == initial.kind && text == startText
+        onSave(initial.copy(kind = kind, value = if (unchanged) initial.value else measureFromDisplay(kind, v, unit), takenAt = takenAt))
     }
 
     // Fully expanded, so the content can sit above the keyboard.
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+    TextInputSheet(onDismissRequest = onDismiss) {
         Column(
             Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 24.dp).padding(bottom = 24.dp)
-                .navigationBarsPadding().imePadding()
+                .navigationBarsPadding()
         ) {
             Text(if (initial.id == 0L) "Log measurement" else "Edit measurement", style = MaterialTheme.typography.headlineSmallEmphasized)
             VSpace(12.dp)
@@ -275,7 +273,9 @@ fun MeasurementSheet(
         val state = rememberDatePickerState(
             initialSelectedDateMillis = date.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli(),
             selectableDates = object : androidx.compose.material3.SelectableDates {
-                override fun isSelectableDate(utcTimeMillis: Long) = utcTimeMillis <= System.currentTimeMillis()
+                // Days are UTC midnights, so compare with today's date as a UTC midnight, not the current instant.
+                override fun isSelectableDate(utcTimeMillis: Long) =
+                    utcTimeMillis <= LocalDate.now().atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
             },
         )
         DatePickerDialog(

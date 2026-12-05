@@ -1,5 +1,6 @@
 package app.stronger.ui.profile
 
+import java.util.Locale
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -20,7 +21,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -31,8 +32,8 @@ import app.stronger.container
 import app.stronger.data.HealthDayEntity
 import app.stronger.ui.components.VSpace
 import app.stronger.ui.formatDate
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import java.time.LocalDate
-import kotlinx.coroutines.delay
 
 internal fun hm(minutes: Int) = "${minutes / 60}h ${minutes % 60}m"
 
@@ -44,14 +45,8 @@ internal fun hm(minutes: Int) = "${minutes / 60}h ${minutes % 60}m"
 fun BandCard(enabled: Boolean, onOpen: () -> Unit) {
     val c = LocalContext.current.container
     if (!enabled || !c.health.available) return
-    val days by produceState(emptyList<HealthDayEntity>()) {
-        while (true) {
-            val today = LocalDate.now().toEpochDay()
-            value = runCatching { c.db.health().days(today - 7, today) }.getOrDefault(emptyList()).sortedBy { it.id }
-            delay(30_000)
-        }
-    }
     val todayId = LocalDate.now().toEpochDay()
+    val days by remember(todayId) { c.db.health().observeDays(todayId - 7, todayId) }.collectAsStateWithLifecycle(emptyList())
     val today = days.lastOrNull { it.id == todayId }
     val week = days.filter { it.id < todayId }
     if (today == null && week.isEmpty()) return
@@ -99,7 +94,7 @@ fun DayFigures(today: HealthDayEntity?, week: List<HealthDayEntity>, against: St
         }
 
         val activity = listOfNotNull(
-            today?.steps?.let { Triple("%,d".format(it), "Steps", avg { d -> d.steps }?.let { a -> "%,d".format(a.toLong()) }) },
+            today?.steps?.let { Triple("%,d".format(Locale.US, it), "Steps", avg { d -> d.steps }?.let { a -> "%,d".format(Locale.US, a.toLong()) }) },
             today?.distanceM?.let { Triple("%.1f km".format(it / 1000), "Distance", avg { d -> d.distanceM }?.let { a -> "%.1f".format(a / 1000) }) },
             today?.activeKcal?.let { Triple("${it.toInt()}", "Active kcal", avg { d -> d.activeKcal }?.let { a -> "${a.toInt()}" }) },
         )

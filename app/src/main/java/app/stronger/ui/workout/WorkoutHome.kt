@@ -80,6 +80,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.stronger.container
 import app.stronger.data.AppSettings
 import app.stronger.data.ExerciseEntity
+import app.stronger.data.weekStart
+import app.stronger.data.weekStreak
 import app.stronger.data.Session
 import app.stronger.data.TemplateEntity
 import app.stronger.data.WorkoutEntity
@@ -109,14 +111,10 @@ import app.stronger.ui.formatClock
 import app.stronger.ui.rememberNow
 import app.stronger.ui.relativeDay
 import app.stronger.ui.toLocalDate
-import java.time.DayOfWeek
-import java.time.LocalDate
 import java.time.LocalTime
 import java.time.YearMonth
 import java.time.ZoneId
 import java.time.format.TextStyle
-import java.time.temporal.TemporalAdjusters
-import java.time.temporal.WeekFields
 import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -129,19 +127,6 @@ fun defaultWorkoutName(): String = when (LocalTime.now().hour) {
     else -> "Night Workout"
 }
 
-val firstDayOfWeek: DayOfWeek get() = WeekFields.of(Locale.getDefault()).firstDayOfWeek
-fun LocalDate.weekStart(): LocalDate = with(TemporalAdjusters.previousOrSame(firstDayOfWeek))
-
-/** Consecutive weeks with at least one workout, counting back from this week (or last, if this one is still empty). */
-fun weekStreak(workouts: List<WorkoutEntity>): Int {
-    val weeks = workouts.map { it.startedAt.toLocalDate().weekStart() }.toSet()
-    var week = LocalDate.now().weekStart()
-    if (week !in weeks) week = week.minusWeeks(1)
-    var n = 0
-    while (week in weeks) { n++; week = week.minusWeeks(1) }
-    return n
-}
-
 @Composable
 fun WorkoutHomeScreen(nav: Nav) {
     val c = LocalContext.current.container
@@ -150,7 +135,15 @@ fun WorkoutHomeScreen(nav: Nav) {
     val exercises by c.repo.exerciseIndex.collectAsStateWithLifecycle(emptyMap())
     val settings by c.settings.settings.collectAsStateWithLifecycle(AppSettings())
     val active by c.active.session.collectAsStateWithLifecycle()
-    val sets by c.repo.allSets.collectAsStateWithLifecycle(emptyList())
+    // Plateaus look back 70 days and the recap 3 months before last month; nothing needs older sets.
+    val now = rememberNow(60_000)
+    val today = now.toLocalDate()
+    val sets by remember(today) {
+        val zone = ZoneId.systemDefault()
+        val plateauFrom = today.minusDays(71)
+        val recapFrom = YearMonth.from(today).minusMonths(4).atDay(1)
+        c.repo.setsSince((if (today.dayOfMonth <= 7) minOf(plateauFrom, recapFrom) else plateauFrom).atStartOfDay(zone).toInstant().toEpochMilli())
+    }.collectAsStateWithLifecycle(emptyList())
     val measurements by c.repo.measurements.collectAsStateWithLifecycle(emptyList())
     val assisted = remember(exercises) { exercises.filterValues { it.isAssisted }.keys }
     val plateaus by produceState(emptyMap(), sets, workouts, exercises, measurements) {
@@ -165,9 +158,9 @@ fun WorkoutHomeScreen(nav: Nav) {
     val upNext = remember(templates, workouts) { nextTemplate(templates, workouts) }
     val ordered = remember(templates, upNext) { templates.sortedByDescending { it.id == upNext } }
     // Last month's recap shows for the first week of the new one.
-    val recapMonth = YearMonth.now().minusMonths(1)
-    val recapState = produceState<MonthRecap?>(null, workouts, sets, exercises, measurements) {
-        value = if (LocalDate.now().dayOfMonth > 7) null
+    val recapMonth = YearMonth.from(today).minusMonths(1)
+    val recapState = produceState<MonthRecap?>(null, workouts, sets, exercises, measurements, today) {
+        value = if (today.dayOfMonth > 7) null
         else withContext(Dispatchers.Default) {
             monthRecap(
                 recapMonth, workouts, sets, exercises.mapValues { it.value.tracking },
@@ -244,8 +237,11 @@ fun WorkoutHomeScreen(nav: Nav) {
                 }
             }
             items(ordered, key = { it.id }) { t ->
+                val summary = remember(t.exercisesJson, exercises) {
+                    c.repo.templateExercises(t).map { it.sets.size to (exercises[it.exerciseId]?.name ?: "Exercise") }
+                }
                 TemplateCard(
-                    t, c.repo.templateExercises(t).map { it.sets.size to (exercises[it.exerciseId]?.name ?: "Exercise") },
+                    t, summary,
                     upNext = t.id == upNext,
                     duration = remember(workouts, t.id, t.name) { typicalDuration(workouts, t.id, t.name) },
                     onClick = { preview = t },
@@ -261,8 +257,11 @@ fun WorkoutHomeScreen(nav: Nav) {
     if (orderInfo) TemplateOrderSheet(templates.firstOrNull { it.id == upNext }?.name) { orderInfo = false }
 
     preview?.let { t ->
+        val previewRows = remember(t.exercisesJson, exercises) {
+            c.repo.templateExercises(t).map { it.sets.size to exercises[it.exerciseId] }
+        }
         TemplatePreviewSheet(
-            t, c.repo.templateExercises(t).map { it.sets.size to exercises[it.exerciseId] },
+            t, previewRows,
             onDismiss = { preview = null },
             onEdit = { preview = null; nav.template(t.id) },
             onStart = { count ->
@@ -325,12 +324,12 @@ private fun ResumeCard(session: Session, onResume: () -> Unit) {
 
 @Composable
 private fun WeekCard(workouts: List<WorkoutEntity>, goal: Int) {
-    val today = LocalDate.now()
+    val today = rememberNow(60_000).toLocalDate()
     val start = today.weekStart()
     val days = (0L..6L).map { start.plusDays(it) }
     val worked = workouts.map { it.startedAt.toLocalDate() }.filter { it >= start }.toSet()
     val count = workouts.count { it.startedAt.toLocalDate() >= start }
-    val streak = remember(workouts) { weekStreak(workouts) }
+    val streak = remember(workouts, today) { weekStreak(workouts) }
     Card(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
         shape = RoundedCornerShape(28.dp),

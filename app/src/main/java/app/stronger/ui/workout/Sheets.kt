@@ -33,6 +33,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import app.stronger.data.AppSettings
 import app.stronger.ui.clean
+import app.stronger.ui.components.TextInputSheet
 import app.stronger.ui.components.VSpace
 import app.stronger.ui.formatClock
 import app.stronger.ui.fromKg
@@ -91,7 +92,7 @@ fun PlateCalculatorSheet(initialKg: Double?, settings: AppSettings, onDismiss: (
     val bar = unit.fromKg(settings.barWeightKg).let { Math.round(it * 10) / 10.0 }
     var text by remember { mutableStateOf(initialKg?.let { unit.fromKg(it).clean() } ?: "") }
     val target = text.toDoubleOrNull()
-    ModalBottomSheet(onDismissRequest = onDismiss) {
+    TextInputSheet(onDismissRequest = onDismiss) {
         Column(Modifier.padding(horizontal = 24.dp).padding(bottom = 24.dp).navigationBarsPadding().animateContentSize()) {
             Text("Plate calculator", style = MaterialTheme.typography.headlineSmallEmphasized)
             Text(

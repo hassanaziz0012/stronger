@@ -84,7 +84,6 @@ import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.SwipeToDismissBox
-import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberSwipeToDismissBoxState
@@ -95,6 +94,9 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -127,6 +129,7 @@ import app.stronger.data.addSet
 import app.stronger.data.hintFor
 import app.stronger.data.Bests
 import app.stronger.data.RIR_MAX
+import app.stronger.ui.components.SetLabels
 import app.stronger.data.estimateRir
 import app.stronger.data.tracksEffort
 import app.stronger.data.readyToProgress
@@ -177,6 +180,14 @@ private fun NoteField(text: String, sticky: Boolean, onChange: (String) -> Unit,
     val dismiss = rememberSwipeToDismissBoxState()
     val container = if (sticky) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.tertiaryContainer
     val content = if (sticky) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onTertiaryContainer
+    // Typed locally so a slow echo from the store can't revert fast typing; outside changes (e.g. merging a pinned note) are
+    // taken in once typing has paused.
+    var field by remember { mutableStateOf(TextFieldValue(text, TextRange(text.length))) }
+    var lastTyped by remember { mutableStateOf(0L) }
+    LaunchedEffect(text) {
+        if (text != field.text && System.currentTimeMillis() - lastTyped > 500) field = TextFieldValue(text, TextRange(text.length))
+    }
+    // Never put this inside a Modifier.height(IntrinsicSize.Min) parent (layout loops forever -> ANR).
     SwipeToDismissBox(
         state = dismiss,
         enableDismissFromStartToEnd = false,
@@ -195,15 +206,19 @@ private fun NoteField(text: String, sticky: Boolean, onChange: (String) -> Unit,
             verticalAlignment = Alignment.CenterVertically,
         ) {
             BasicTextField(
-                value = text,
-                onValueChange = onChange,
+                value = field,
+                onValueChange = {
+                    val changed = it.text != field.text
+                    field = it
+                    if (changed) { lastTyped = System.currentTimeMillis(); onChange(it.text) }
+                },
                 textStyle = MaterialTheme.typography.bodyMedium.copy(color = content),
                 cursorBrush = SolidColor(if (sticky) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.tertiary),
                 keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
                 modifier = Modifier.weight(1f),
                 decorationBox = { inner ->
                     Box(Modifier.fillMaxWidth().padding(start = 12.dp, end = if (onTogglePin == null) 12.dp else 0.dp, top = 8.dp, bottom = 8.dp)) {
-                        if (text.isEmpty()) Text(
+                        if (field.text.isEmpty()) Text(
                             if (sticky) "Sticky note, shown every time" else "Note for this workout",
                             style = MaterialTheme.typography.bodyMedium, color = content.copy(alpha = 0.6f),
                         )
@@ -253,15 +268,22 @@ fun ExerciseBlock(
     val live = mode == EditorMode.Live
     val tracking = info?.tracking ?: TrackingType.WEIGHT_REPS
     var menu by remember { mutableStateOf(false) }
-    var editingNote by remember { mutableStateOf(false) }
-    var editingSticky by remember { mutableStateOf(false) }
-    // Typed locally and saved as it changes, so the database echo can't move the cursor.
+    var editingNote by rememberSaveable { mutableStateOf(false) }
+    var editingSticky by rememberSaveable { mutableStateOf(false) }
+    // Typed locally and saved shortly after typing stops, so neither the database echo nor a write per keystroke gets in the way.
     var sticky by remember(info?.id) { mutableStateOf(info?.notes.orEmpty()) }
-    var restSheet by remember { mutableStateOf(false) }
-    var supersetPicker by remember { mutableStateOf(false) }
-    var plates by remember { mutableStateOf(false) }
-    var targets by remember { mutableStateOf(false) }
-    var focusSheet by remember { mutableStateOf(false) }
+    var savedSticky by remember(info?.id) { mutableStateOf(sticky) }
+    val saveSticky = { v: String -> savedSticky = v; onStickyNote?.invoke(v); Unit }
+    LaunchedEffect(sticky) {
+        if (onStickyNote != null && sticky != savedSticky) {
+            delay(500)
+            saveSticky(sticky)
+        }
+    }
+    // Typing that's still waiting out the delay is saved when the exercise leaves the screen.
+    val flushSticky by rememberUpdatedState { if (onStickyNote != null && sticky != savedSticky) saveSticky(sticky) }
+    DisposableEffect(Unit) { onDispose { flushSticky() } }
+    var dialog by rememberSaveable { mutableStateOf<ExerciseDialog?>(null) }
     val repTarget = info?.repTarget(settings.unit)
     val canTarget = info != null && mode !is EditorMode.History && (tracking == TrackingType.WEIGHT_REPS || tracking == TrackingType.REPS)
     val superset = ex.supersetId != null
@@ -304,7 +326,7 @@ fun ExerciseBlock(
                         )
                         if (repTarget != null && mode !is EditorMode.History) {
                             Row(
-                                Modifier.padding(top = 2.dp).clip(RoundedCornerShape(8.dp)).clickable { targets = true },
+                                Modifier.padding(top = 2.dp).clip(RoundedCornerShape(8.dp)).clickable { dialog = ExerciseDialog.TARGETS },
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Icon(Icons.Filled.TrackChanges, null, Modifier.size(14.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -333,96 +355,40 @@ fun ExerciseBlock(
                             val now = ex.sets.filter { !live || it.done }.map { it.metricSet() }
                             FocusChips(
                                 focusReadings(info.focus, now, previous?.map { it.metricSet() }), settings.unit,
-                                Modifier.padding(top = 6.dp), onClick = { focusSheet = true },
+                                Modifier.padding(top = 6.dp), onClick = { dialog = ExerciseDialog.FOCUS },
                             )
                         }
                     }
                     if (mode !is EditorMode.History) {
-                        TextButton(onClick = { restSheet = true }) {
+                        TextButton(onClick = { dialog = ExerciseDialog.REST }) {
                             Icon(Icons.Outlined.Timer, null, Modifier.size(18.dp))
                             Text(if (restSeconds > 0) " ${formatClock(restSeconds.toLong())}" else " Off", style = MaterialTheme.typography.labelLarge)
                         }
                     }
                     Box {
                         IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, "Exercise options") }
-                        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                            DropdownMenuItem(
-                                text = { Text(if (ex.note.isEmpty()) "Add note" else "Edit note") },
-                                leadingIcon = { Icon(Icons.Outlined.StickyNote2, null) },
-                                onClick = { menu = false; editingNote = true },
-                            )
-                            if (onStickyNote != null) DropdownMenuItem(
-                                text = { Text(if (sticky.isEmpty()) "Add sticky note" else "Edit sticky note") },
-                                leadingIcon = { Icon(Icons.Outlined.PushPin, null) },
-                                onClick = { menu = false; editingSticky = true },
-                            )
-                            if (session.exercises.size > 1) {
-                                if (superset) {
-                                    DropdownMenuItem(
-                                        text = { Text("Remove from superset") }, leadingIcon = { Icon(Icons.Filled.LinkOff, null) },
-                                        onClick = { menu = false; store.update { it.removeFromSuperset(ex.key) } },
-                                    )
-                                }
-                                DropdownMenuItem(
-                                    text = { Text(if (superset) "Add to superset…" else "Superset with…") },
-                                    leadingIcon = { Icon(Icons.Filled.Link, null) },
-                                    onClick = { menu = false; supersetPicker = true },
-                                )
-                            }
-                            if (index > 0) DropdownMenuItem(
-                                text = { Text("Move up") }, leadingIcon = { Icon(Icons.Filled.ArrowUpward, null) },
-                                onClick = { menu = false; store.update { it.moveExercise(ex.key, -1) } },
-                            )
-                            if (index < session.exercises.lastIndex) DropdownMenuItem(
-                                text = { Text("Move down") }, leadingIcon = { Icon(Icons.Filled.ArrowDownward, null) },
-                                onClick = { menu = false; store.update { it.moveExercise(ex.key, 1) } },
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Replace exercise") }, leadingIcon = { Icon(Icons.Filled.SwapHoriz, null) },
-                                onClick = { menu = false; onReplace() },
-                            )
-                            if (info?.equipment == Equipment.BARBELL) DropdownMenuItem(
-                                text = { Text("Plate calculator") }, leadingIcon = { Icon(Icons.Filled.Calculate, null) },
-                                onClick = { menu = false; plates = true },
-                            )
-                            if (canTarget) DropdownMenuItem(
-                                text = { Text("Rep targets") }, leadingIcon = { Icon(Icons.Filled.TrackChanges, null) },
-                                onClick = { menu = false; targets = true },
-                            )
-                            if (live && session.pool != null) DropdownMenuItem(
-                                text = { Text("Swap for another from pool") }, leadingIcon = { Icon(Icons.Filled.Shuffle, null) },
-                                enabled = session.poolLeft.isNotEmpty(),
-                                onClick = { menu = false; store.update { it.swapFromPool(ex.key) } },
-                            )
-                            if (info != null) DropdownMenuItem(
-                                text = { Text("Focus metrics") }, leadingIcon = { Icon(Icons.Filled.Insights, null) },
-                                onClick = { menu = false; focusSheet = true },
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Exercise details") }, leadingIcon = { Icon(Icons.Filled.Info, null) },
-                                onClick = { menu = false; onOpenExercise() },
-                            )
-                            HorizontalDivider()
-                            DropdownMenuItem(
-                                text = { Text("Remove exercise", color = MaterialTheme.colorScheme.error) },
-                                leadingIcon = { Icon(Icons.Filled.Delete, null, tint = MaterialTheme.colorScheme.error) },
-                                onClick = { menu = false; store.update { it.removeExercise(ex.key) } },
-                            )
-                        }
+                        ExerciseMenu(
+                            expanded = menu, onDismiss = { menu = false },
+                            ex = ex, index = index, session = session, info = info, store = store,
+                            live = live, canTarget = canTarget,
+                            hasSticky = sticky.isNotEmpty(), canSticky = onStickyNote != null,
+                            onEditNote = { editingNote = true }, onEditSticky = { editingSticky = true },
+                            onDialog = { dialog = it }, onReplace = onReplace, onOpenExercise = onOpenExercise,
+                        )
                     }
                 }
                 if (onStickyNote != null && (sticky.isNotEmpty() || editingSticky)) {
                     NoteField(
                         text = sticky, sticky = true,
-                        onChange = { v -> sticky = v; onStickyNote(v) },
+                        onChange = { v -> sticky = v },
                         onDelete = {
                             val was = sticky
-                            editingSticky = false; sticky = ""; onStickyNote("")
-                            if (was.isNotBlank()) onDeleted("Sticky note deleted") { sticky = was; onStickyNote(was) }
+                            editingSticky = false; sticky = ""; saveSticky("")
+                            if (was.isNotBlank()) onDeleted("Sticky note deleted") { sticky = was; saveSticky(was) }
                         },
                         onTogglePin = {
                             store.update { it.updateExercise(ex.key) { e -> e.copy(note = joinNotes(e.note, sticky)) } }
-                            sticky = ""; onStickyNote("")
+                            sticky = ""; saveSticky("")
                             editingSticky = false; editingNote = true
                         },
                     )
@@ -440,22 +406,18 @@ fun ExerciseBlock(
                             }
                         },
                         onTogglePin = if (onStickyNote == null) null else ({
-                            sticky = joinNotes(sticky, ex.note); onStickyNote(sticky)
+                            sticky = joinNotes(sticky, ex.note); saveSticky(sticky)
                             store.update { it.updateExercise(ex.key) { e -> e.copy(note = "") } }
                             editingNote = false; editingSticky = true
                         }),
                     )
                 }
                 ColumnHeaders(tracking, info?.equipment, settings, live)
-                var normalCount = 0
+                val labels = SetLabels()
                 val pauseFree = if (live) pauseFreeWins(ex, previous).map { it.key }.toSet() else emptySet()
                 val goal = pauseGoal(ex) { i -> (if (live) targetFor(ex, i, previous, info, settings.unit) else null) ?: hintFor(ex, i, previous) }
                 ex.sets.forEachIndexed { i, set ->
-                    val label = when (set.type) {
-                        SetType.WARMUP -> "W"
-                        SetType.NORMAL -> (++normalCount).toString()
-                        else -> { normalCount++; set.type.short }
-                    }
+                    val label = labels.next(set.type)
                     key(set.key) {
                         val target = if (live) targetFor(ex, i, previous, info, settings.unit) else null
                         val hint = target ?: hintFor(ex, i, previous)
@@ -522,52 +484,162 @@ fun ExerciseBlock(
         }
     }
 
-    if (restSheet) {
-        RestPickerSheet(
+    ExerciseDialogs(
+        dialog = dialog, onDismiss = { dialog = null },
+        ex = ex, session = session, info = info, previous = previous, settings = settings, store = store, exerciseNames = exerciseNames,
+    )
+}
+
+/** Which of an exercise's sheets or dialogs is open. */
+private enum class ExerciseDialog { REST, TARGETS, FOCUS, PLATES, SUPERSET }
+
+/** The overflow menu on an exercise's header. */
+@Composable
+private fun ExerciseMenu(
+    expanded: Boolean,
+    onDismiss: () -> Unit,
+    ex: SessionExercise,
+    index: Int,
+    session: Session,
+    info: ExerciseEntity?,
+    store: SessionStore,
+    live: Boolean,
+    canTarget: Boolean,
+    hasSticky: Boolean,
+    canSticky: Boolean,
+    onEditNote: () -> Unit,
+    onEditSticky: () -> Unit,
+    onDialog: (ExerciseDialog) -> Unit,
+    onReplace: () -> Unit,
+    onOpenExercise: () -> Unit,
+) {
+    val superset = ex.supersetId != null
+    DropdownMenu(expanded = expanded, onDismissRequest = onDismiss) {
+        DropdownMenuItem(
+            text = { Text(if (ex.note.isEmpty()) "Add note" else "Edit note") },
+            leadingIcon = { Icon(Icons.Outlined.StickyNote2, null) },
+            onClick = { onDismiss(); onEditNote() },
+        )
+        if (canSticky) DropdownMenuItem(
+            text = { Text(if (!hasSticky) "Add sticky note" else "Edit sticky note") },
+            leadingIcon = { Icon(Icons.Outlined.PushPin, null) },
+            onClick = { onDismiss(); onEditSticky() },
+        )
+        if (session.exercises.size > 1) {
+            if (superset) {
+                DropdownMenuItem(
+                    text = { Text("Remove from superset") }, leadingIcon = { Icon(Icons.Filled.LinkOff, null) },
+                    onClick = { onDismiss(); store.update { it.removeFromSuperset(ex.key) } },
+                )
+            }
+            DropdownMenuItem(
+                text = { Text(if (superset) "Add to superset…" else "Superset with…") },
+                leadingIcon = { Icon(Icons.Filled.Link, null) },
+                onClick = { onDismiss(); onDialog(ExerciseDialog.SUPERSET) },
+            )
+        }
+        if (index > 0) DropdownMenuItem(
+            text = { Text("Move up") }, leadingIcon = { Icon(Icons.Filled.ArrowUpward, null) },
+            onClick = { onDismiss(); store.update { it.moveExercise(ex.key, -1) } },
+        )
+        if (index < session.exercises.lastIndex) DropdownMenuItem(
+            text = { Text("Move down") }, leadingIcon = { Icon(Icons.Filled.ArrowDownward, null) },
+            onClick = { onDismiss(); store.update { it.moveExercise(ex.key, 1) } },
+        )
+        DropdownMenuItem(
+            text = { Text("Replace exercise") }, leadingIcon = { Icon(Icons.Filled.SwapHoriz, null) },
+            onClick = { onDismiss(); onReplace() },
+        )
+        if (info?.equipment == Equipment.BARBELL) DropdownMenuItem(
+            text = { Text("Plate calculator") }, leadingIcon = { Icon(Icons.Filled.Calculate, null) },
+            onClick = { onDismiss(); onDialog(ExerciseDialog.PLATES) },
+        )
+        if (canTarget) DropdownMenuItem(
+            text = { Text("Rep targets") }, leadingIcon = { Icon(Icons.Filled.TrackChanges, null) },
+            onClick = { onDismiss(); onDialog(ExerciseDialog.TARGETS) },
+        )
+        if (live && session.pool != null) DropdownMenuItem(
+            text = { Text("Swap for another from pool") }, leadingIcon = { Icon(Icons.Filled.Shuffle, null) },
+            enabled = session.poolLeft.isNotEmpty(),
+            onClick = { onDismiss(); store.update { it.swapFromPool(ex.key) } },
+        )
+        if (info != null) DropdownMenuItem(
+            text = { Text("Focus metrics") }, leadingIcon = { Icon(Icons.Filled.Insights, null) },
+            onClick = { onDismiss(); onDialog(ExerciseDialog.FOCUS) },
+        )
+        DropdownMenuItem(
+            text = { Text("Exercise details") }, leadingIcon = { Icon(Icons.Filled.Info, null) },
+            onClick = { onDismiss(); onOpenExercise() },
+        )
+        HorizontalDivider()
+        DropdownMenuItem(
+            text = { Text("Remove exercise", color = MaterialTheme.colorScheme.error) },
+            leadingIcon = { Icon(Icons.Filled.Delete, null, tint = MaterialTheme.colorScheme.error) },
+            onClick = { onDismiss(); store.update { it.removeExercise(ex.key) } },
+        )
+    }
+}
+
+/** The sheets and dialogs an exercise opens from its menu; [dialog] says which one is showing. */
+@Composable
+private fun ExerciseDialogs(
+    dialog: ExerciseDialog?,
+    onDismiss: () -> Unit,
+    ex: SessionExercise,
+    session: Session,
+    info: ExerciseEntity?,
+    previous: List<SetEntity>?,
+    settings: AppSettings,
+    store: SessionStore,
+    exerciseNames: Map<Long, ExerciseEntity>,
+) {
+    when (dialog) {
+        null -> Unit
+        ExerciseDialog.REST -> RestPickerSheet(
             title = "Rest after ${info?.name ?: "this exercise"}",
             current = ex.restSeconds, allowDefault = true, defaultSeconds = info?.restSeconds ?: settings.defaultRestSeconds,
-            onPick = { v -> restSheet = false; store.update { it.updateExercise(ex.key) { e -> e.copy(restSeconds = v) } } },
-            onDismiss = { restSheet = false },
+            onPick = { v -> onDismiss(); store.update { it.updateExercise(ex.key) { e -> e.copy(restSeconds = v) } } },
+            onDismiss = onDismiss,
         )
-    }
-    if (targets && info != null) {
-        val c = LocalContext.current.container
-        val scope = rememberCoroutineScope()
-        TargetsSheet(
-            info, settings.unit,
-            onSave = { updated -> targets = false; scope.launch { c.repo.updateExercise(updated) } },
-            onDismiss = { targets = false },
-        )
-    }
-    if (focusSheet && info != null) {
-        val c = LocalContext.current.container
-        val scope = rememberCoroutineScope()
-        FocusPickerSheet(
-            info,
-            onSave = { v -> scope.launch { c.repo.getExercise(info.id)?.let { c.repo.updateExercise(it.copy(focusMetrics = v)) } } },
-            onDismiss = { focusSheet = false },
-        )
-    }
-    if (plates) {
-        val lastWeight = ex.sets.lastOrNull { it.weightKg != null }?.weightKg ?: previous?.lastOrNull()?.weightKg
-        PlateCalculatorSheet(lastWeight, settings) { plates = false }
-    }
-    if (supersetPicker) {
-        val others = session.exercises.filter { it.key != ex.key && (ex.supersetId == null || it.supersetId != ex.supersetId) }
-        AlertDialog(
-            onDismissRequest = { supersetPicker = false },
-            title = { Text("Superset with") },
-            text = {
-                Column {
-                    others.forEach { o ->
-                        ListItem(
-                            onClick = { supersetPicker = false; store.update { it.superset(ex.key, o.key) } },
-                        ) { Text(exerciseNames[o.exerciseId]?.name ?: "Exercise") }
+        ExerciseDialog.TARGETS -> if (info != null) {
+            val c = LocalContext.current.container
+            val scope = rememberCoroutineScope()
+            TargetsSheet(
+                info, settings.unit,
+                onSave = { updated -> onDismiss(); scope.launch { c.repo.updateExercise(updated) } },
+                onDismiss = onDismiss,
+            )
+        }
+        ExerciseDialog.FOCUS -> if (info != null) {
+            val c = LocalContext.current.container
+            val scope = rememberCoroutineScope()
+            FocusPickerSheet(
+                info,
+                onSave = { v -> scope.launch { c.repo.getExercise(info.id)?.let { c.repo.updateExercise(it.copy(focusMetrics = v)) } } },
+                onDismiss = onDismiss,
+            )
+        }
+        ExerciseDialog.PLATES -> {
+            val lastWeight = ex.sets.lastOrNull { it.weightKg != null }?.weightKg ?: previous?.lastOrNull()?.weightKg
+            PlateCalculatorSheet(lastWeight, settings, onDismiss)
+        }
+        ExerciseDialog.SUPERSET -> {
+            val others = session.exercises.filter { it.key != ex.key && (ex.supersetId == null || it.supersetId != ex.supersetId) }
+            AlertDialog(
+                onDismissRequest = onDismiss,
+                title = { Text("Superset with") },
+                text = {
+                    Column {
+                        others.forEach { o ->
+                            ListItem(
+                                onClick = { onDismiss(); store.update { it.superset(ex.key, o.key) } },
+                            ) { Text(exerciseNames[o.exerciseId]?.name ?: "Exercise") }
+                        }
                     }
-                }
-            },
-            confirmButton = { TextButton(onClick = { supersetPicker = false }) { Text("Cancel") } },
-        )
+                },
+                confirmButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+            )
+        }
     }
 }
 
@@ -632,6 +704,7 @@ private fun SetRow(
         label = "row",
     )
 
+    // Never put this inside a Modifier.height(IntrinsicSize.Min) parent (layout loops forever -> ANR).
     SwipeToDismissBox(
         state = dismiss,
         enableDismissFromStartToEnd = false,

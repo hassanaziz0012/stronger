@@ -1,6 +1,7 @@
 package app.stronger.data
 
 import android.content.Context
+import androidx.room.InvalidationTracker
 import androidx.room.withTransaction
 import androidx.work.BackoffPolicy
 import androidx.work.Constraints
@@ -116,11 +117,14 @@ data class SyncPlan(
     val isEmpty get() = rows == 0
 }
 
-/** Rows that are new or changed since the cloud last saw them, and ids it holds that are gone here. */
-fun planSync(snapshot: Snapshot, manifest: Manifest): SyncPlan {
+/**
+ * Rows that are new or changed since the cloud last saw them, and ids it holds that are gone here.
+ * Only [tables] are compared: a table that wasn't read this time is left as the manifest has it.
+ */
+fun planSync(snapshot: Snapshot, manifest: Manifest, tables: Collection<String> = CloudTables): SyncPlan {
     val upserts = mutableMapOf<String, List<Pair<Long, String>>>()
     val deletes = mutableMapOf<String, List<Long>>()
-    for (table in CloudTables) {
+    for (table in CloudTables.filter { it in tables }) {
         val now = snapshot[table].orEmpty()
         val sent = manifest[table].orEmpty()
         val changed = now.entries.filter { (id, json) -> sent[id] != rowHash(json) }.map { it.key to it.value }
@@ -196,20 +200,38 @@ data class CloudStatus(
 
 class CloudException(message: String, val retry: Boolean) : Exception(message)
 
+/** How requests reach the server; a fake stands in for it in tests. Returns the response body or throws [CloudException]/[IOException]. */
+fun interface CloudTransport {
+    fun send(base: String, token: String, method: String, path: String, body: String?): String
+}
+
 /**
  * Keeps a copy of the database in the Stronger cloud (a Cloudflare Worker over D1). The phone
- * stays the source of truth: each sync diffs every row against a manifest of what the cloud last
- * acknowledged and sends only what changed, so a sync after one workout is a few dozen rows.
+ * stays the source of truth: each sync diffs rows against a manifest of what the cloud last
+ * acknowledged (re-reading only the tables written since the last sync, except on verify) and sends only what changed, so a sync after one workout is a few dozen rows.
  *
  * Syncs run as WorkManager jobs a few seconds after any change, and every few hours as a check
  * that also repairs the copy if it ever drifts (a wiped database re-uploads in full).
  * The token lives in its own preferences, which data_extraction_rules.xml keeps out of Google backups and device transfers.
  */
 @OptIn(FlowPreview::class)
-class CloudSync(private val context: Context, private val db: AppDatabase, private val settings: SettingsStore) {
+class CloudSync(
+    private val context: Context,
+    private val db: AppDatabase,
+    private val settings: SettingsStore,
+    private val transport: CloudTransport = CloudTransport(::httpRequest),
+) {
     private val prefs = context.getSharedPreferences("cloud_sync", Context.MODE_PRIVATE)
     private val manifestFile = File(context.filesDir, "cloud_manifest.json")
     private val mutex = Mutex()
+
+    /**
+     * Bumped whenever the connection or the manifest is reset from outside a sync (connect,
+     * disconnect, resend). A sync that started under an older value stops writing its results,
+     * so it can't record the old server's state against the new one.
+     */
+    @Volatile private var generation = 0
+    private val manifestLock = Any()
     private val work get() = WorkManager.getInstance(context)
 
     private val _status = MutableStateFlow(
@@ -267,9 +289,12 @@ class CloudSync(private val context: Context, private val db: AppDatabase, priva
     /** Checks [url] and [token] can write, without saving them. Returns null when they work, else why not. */
     suspend fun test(url: String, token: String): String? = withContext(Dispatchers.IO) {
         try {
-            val body = request(normalize(url), token, "GET", "/api/ping", null)
+            urlProblem(url)?.let { return@withContext it }
+            val body = transport.send(normalize(url), token, "GET", "/api/ping", null)
             if (Json.parseToJsonElement(body).jsonObject["scope"]?.jsonPrimitive?.content == "write") null
             else "That's the read-only token. The phone needs the sync token."
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: CloudException) {
             e.message
         } catch (e: Exception) {
@@ -279,9 +304,13 @@ class CloudSync(private val context: Context, private val db: AppDatabase, priva
 
     /** Saves the connection and uploads everything; a new server starts from an empty copy. */
     fun connect(url: String, token: String) {
+        require(urlProblem(url) == null) { urlProblem(url)!! }
         val c = CloudConfig(normalize(url), token.trim())
-        prefs.edit().putString(K_URL, c.url).putString(K_TOKEN, c.token).remove(K_ERROR).remove(K_ROWS).apply()
-        manifestFile.delete()
+        synchronized(manifestLock) {
+            generation++
+            prefs.edit().putString(K_URL, c.url).putString(K_TOKEN, c.token).remove(K_ERROR).remove(K_ROWS).apply()
+            manifestFile.delete()
+        }
         _status.update { it.copy(config = c, error = null, rows = null) }
         schedulePeriodic()
         requestSync()
@@ -291,14 +320,20 @@ class CloudSync(private val context: Context, private val db: AppDatabase, priva
     fun disconnect() {
         work.cancelUniqueWork(WORK_NOW)
         work.cancelUniqueWork(WORK_PERIODIC)
-        prefs.edit().clear().apply()
-        manifestFile.delete()
+        synchronized(manifestLock) {
+            generation++
+            prefs.edit().clear().apply()
+            manifestFile.delete()
+        }
         _status.value = CloudStatus()
     }
 
     /** Throws away what the phone thinks the cloud holds, so the next sync re-sends everything. */
     fun resendEverything() {
-        manifestFile.delete()
+        synchronized(manifestLock) {
+            generation++
+            manifestFile.delete()
+        }
         requestSync()
     }
 
@@ -306,12 +341,14 @@ class CloudSync(private val context: Context, private val db: AppDatabase, priva
     suspend fun sync(verify: Boolean = false): Int = mutex.withLock {
         val c = config
         if (!c.configured) return 0
+        val gen = generation
         _status.update { it.copy(syncing = true) }
         running = true
         changedWhileRunning = false
         try {
-            val sent = withContext(Dispatchers.IO) { syncLocked(c, verify) }
+            val sent = withContext(Dispatchers.IO) { syncLocked(c, verify, gen) }
             if (changedWhileRunning) { changedWhileRunning = false; enqueue(false, append = true) }
+            if (gen != generation) return sent
             val now = System.currentTimeMillis()
             prefs.edit().putLong(K_LAST, now).remove(K_ERROR).apply()
             _status.update { it.copy(lastSyncAt = now, error = null) }
@@ -324,8 +361,10 @@ class CloudSync(private val context: Context, private val db: AppDatabase, priva
                 is IOException -> "No connection to the server"
                 else -> e.message ?: e::class.simpleName
             }
-            prefs.edit().putString(K_ERROR, message).apply()
-            _status.update { it.copy(error = message) }
+            if (gen == generation) {
+                prefs.edit().putString(K_ERROR, message).apply()
+                _status.update { it.copy(error = message) }
+            }
             throw e
         } finally {
             running = false
@@ -333,57 +372,124 @@ class CloudSync(private val context: Context, private val db: AppDatabase, priva
         }
     }
 
-    private suspend fun syncLocked(c: CloudConfig, verify: Boolean): Int {
-        val snapshot = snapshot()
+    /** What one pass of [sendPass] sent, and the row counts the server reported (null when it wasn't asked). */
+    private class Pass(val sent: Int, val counts: Map<String, Int>?)
+
+    /** Tables written since the last snapshot took them; only meaningful once [tracking] is on. Guarded by itself. */
+    private val dirty = mutableSetOf<String>()
+    private var tracking = false
+    private val observer = object : InvalidationTracker.Observer(CloudTables.toTypedArray()) {
+        override fun onInvalidated(tables: Set<String>) { synchronized(dirty) { dirty += tables.map { it.lowercase() } } }
+    }
+
+    /** The tables the last [snapshot] read, for tests. */
+    internal var lastRead: Set<String> = emptySet()
+        private set
+
+    /**
+     * The tables to read for this pass, and take them off the dirty list. A routine sync re-reads
+     * only tables written since the last one; the first sync after launch (writes before that
+     * weren't watched), a verify, and a sync with no manifest read everything.
+     */
+    private fun takeTables(full: Boolean): Set<String> {
+        val tracker = db.invalidationTracker
+        if (!tracking) {
+            tracker.addObserver(observer)
+            tracker.refreshVersionsSync() // makes sure the write triggers exist before the snapshot is read
+            tracking = true
+            return CloudTables.toSet()
+        }
+        // The tracker reports writes shortly after they commit. Routine syncs start seconds after the
+        // last write (they're debounced), and the manual sync button verifies, which reads everything.
+        tracker.refreshVersionsSync()
+        val taken = synchronized(dirty) { dirty.toSet().also { dirty.clear() } }
+        return if (full) CloudTables.toSet() else taken
+    }
+
+    internal suspend fun syncLocked(c: CloudConfig, verify: Boolean, gen: Int): Int {
+        val manifest = readManifest()
+        val tables = takeTables(full = verify || manifest == null)
+        try {
+            return syncTables(c, verify, gen, tables, manifest)
+        } catch (e: Throwable) {
+            // Whatever wasn't finished must be looked at again next time.
+            synchronized(dirty) { dirty += tables }
+            throw e
+        }
+    }
+
+    private suspend fun syncTables(c: CloudConfig, verify: Boolean, gen: Int, tables: Set<String>, first: Manifest?): Int {
+        var manifest = first
+        val snapshot = snapshot(tables)
+        lastRead = tables
         val meta = meta()
-        var manifest = readManifest()
         var sent = 0
         for (attempt in 0..1) {
-            // No manifest: the cloud's contents are unknown, so empty it and send everything.
-            val reset = manifest == null
-            val acked = manifest.orEmpty().mapValues { it.value.toMutableMap() }.toMutableMap()
-            val batches = planSync(snapshot, acked).batches()
-            if (batches.isEmpty() && !verify && !reset) return sent
-            val requests: List<SyncBatch?> = batches.ifEmpty { listOf(null) }
-            var counts: Map<String, Int>? = null
-            requests.forEachIndexed { i, batch ->
-                val last = i == requests.lastIndex
-                val body = syncBody(batch, meta, reset = reset && i == 0, verify = last && (verify || reset))
-                val response = request(c.url, c.token, "POST", "/api/sync", body)
-                if (batch != null) {
-                    for ((table, ids) in batch.deletes) ids.forEach { acked[table]?.remove(it) }
-                    for ((table, rows) in batch.upserts) rows.forEach { (id, json) -> acked.getOrPut(table) { mutableMapOf() }[id] = rowHash(json) }
-                    sent += batch.upserts.values.sumOf { it.size } + batch.deletes.values.sumOf { it.size }
-                }
-                // Saved after every request, so an interrupted sync resumes where it stopped.
-                writeManifest(acked)
-                if (last) counts = Json.parseToJsonElement(response).jsonObject["counts"]
-                    ?.let { it as? JsonObject }?.mapValues { (_, v) -> v.jsonPrimitive.int }
-            }
-            val held = counts ?: return sent
-            prefs.edit().putInt(K_ROWS, held.values.sum()).apply()
-            _status.update { it.copy(rows = held.values.sum()) }
+            val pass = sendPass(c, snapshot, tables, meta, manifest, verify, gen)
+            sent += pass.sent
+            val held = pass.counts ?: return sent
+            recordRowCount(held.values.sum(), gen)
             // The copy should now match this phone exactly. If it doesn't (wiped, restored, edited by
             // hand), start over from an empty copy, once.
-            val matches = CloudTables.all { (held[it] ?: 0) == snapshot[it].orEmpty().size }
-            if (matches || attempt == 1) return sent
+            if (matchesSnapshot(held, snapshot) || attempt == 1) return sent
             manifest = null
         }
         return sent
     }
 
-    private suspend fun snapshot(): Snapshot {
+    /**
+     * Sends what [manifest] says the server lacks, in batches, saving the manifest after each so an
+     * interrupted sync resumes where it stopped. No manifest means the server's contents are unknown:
+     * the first request empties it and everything is sent.
+     */
+    private fun sendPass(c: CloudConfig, snapshot: Snapshot, tables: Set<String>, meta: Map<String, String>, manifest: Manifest?, verify: Boolean, gen: Int): Pass {
+        val reset = manifest == null
+        val acked = manifest.orEmpty().mapValues { it.value.toMutableMap() }.toMutableMap()
+        val batches = planSync(snapshot, acked, tables).batches()
+        if (batches.isEmpty() && !verify && !reset) return Pass(0, null)
+        // The reset request empties the server; if its response is lost, the old manifest must not survive to claim the server is full.
+        if (reset) synchronized(manifestLock) { if (gen == generation) manifestFile.delete() }
+        val requests: List<SyncBatch?> = batches.ifEmpty { listOf(null) }
+        var sent = 0
+        var counts: Map<String, Int>? = null
+        for ((i, batch) in requests.withIndex()) {
+            val last = i == requests.lastIndex
+            val body = syncBody(batch, meta, reset = reset && i == 0, verify = last && (verify || reset))
+            val response = transport.send(c.url, c.token, "POST", "/api/sync", body)
+            if (batch != null) {
+                for ((table, ids) in batch.deletes) ids.forEach { acked[table]?.remove(it) }
+                for ((table, rows) in batch.upserts) rows.forEach { (id, json) -> acked.getOrPut(table) { mutableMapOf() }[id] = rowHash(json) }
+                sent += batch.upserts.values.sumOf { it.size } + batch.deletes.values.sumOf { it.size }
+            }
+            if (!writeManifest(acked, gen)) return Pass(sent, null)
+            if (last) counts = Json.parseToJsonElement(response).jsonObject["counts"]
+                ?.let { it as? JsonObject }?.mapValues { (_, v) -> v.jsonPrimitive.int }
+        }
+        return Pass(sent, counts)
+    }
+
+    private fun recordRowCount(rows: Int, gen: Int) {
+        if (gen != generation) return
+        prefs.edit().putInt(K_ROWS, rows).apply()
+        _status.update { it.copy(rows = rows) }
+    }
+
+    private fun matchesSnapshot(held: Map<String, Int>, snapshot: Snapshot) =
+        CloudTables.all { (held[it] ?: 0) == snapshot[it].orEmpty().size }
+
+    /** Every row of [tables], encoded; tables not asked for are absent. */
+    private suspend fun snapshot(tables: Set<String>): Snapshot {
         // Read in one transaction, then do the encoding off the main thread.
         val rows: Map<String, List<Pair<Long, () -> String>>> = db.withTransaction {
-            mapOf(
-                "exercises" to db.exercises().all().map { it.id to { it.cloudRow().toString() } },
-                "workouts" to db.workouts().all().map { it.id to { it.cloudRow().toString() } },
-                "sets" to db.workouts().allSets().map { it.id to { it.cloudRow().toString() } },
-                "templates" to db.templates().all().map { it.id to { it.cloudRow().toString() } },
-                "measurements" to db.measurements().all().map { it.id to { it.cloudRow().toString() } },
-                "health_days" to db.health().allDays().map { it.id to { it.cloudRow().toString() } },
-                "health_sessions" to db.health().allSessions().map { it.id to { it.cloudRow().toString() } },
-            )
+            buildMap {
+                if ("exercises" in tables) put("exercises", db.exercises().all().map { it.id to { it.cloudRow().toString() } })
+                if ("workouts" in tables) put("workouts", db.workouts().all().map { it.id to { it.cloudRow().toString() } })
+                if ("sets" in tables) put("sets", db.workouts().allSets().map { it.id to { it.cloudRow().toString() } })
+                if ("templates" in tables) put("templates", db.templates().all().map { it.id to { it.cloudRow().toString() } })
+                if ("measurements" in tables) put("measurements", db.measurements().all().map { it.id to { it.cloudRow().toString() } })
+                if ("health_days" in tables) put("health_days", db.health().allDays().map { it.id to { it.cloudRow().toString() } })
+                if ("health_sessions" in tables) put("health_sessions", db.health().allSessions().map { it.id to { it.cloudRow().toString() } })
+            }
         }
         return withContext(Dispatchers.Default) { rows.mapValues { (_, l) -> l.associate { (id, enc) -> id to enc() } } }
     }
@@ -406,38 +512,13 @@ class CloudSync(private val context: Context, private val db: AppDatabase, priva
         Json.decodeFromString<Map<String, Map<Long, String>>>(manifestFile.readText())
     }.getOrNull()
 
-    private fun writeManifest(m: Map<String, Map<Long, String>>) {
+    /** Saves [m] unless the connection was reset since the sync under [gen] began; returns whether it did. */
+    private fun writeManifest(m: Map<String, Map<Long, String>>, gen: Int): Boolean = synchronized(manifestLock) {
+        if (gen != generation) return false
         val tmp = File(manifestFile.path + ".tmp")
         tmp.writeText(Json.encodeToString(m))
         tmp.renameTo(manifestFile)
-    }
-
-    private fun request(base: String, token: String, method: String, path: String, body: String?): String {
-        val conn = URI(base + path).toURL().openConnection() as HttpURLConnection
-        try {
-            conn.requestMethod = method
-            conn.connectTimeout = 15_000
-            conn.readTimeout = 60_000
-            conn.setRequestProperty("Authorization", "Bearer $token")
-            if (body != null) {
-                conn.doOutput = true
-                conn.setRequestProperty("Content-Type", "application/json")
-                conn.outputStream.use { it.write(body.toByteArray()) }
-            }
-            val code = conn.responseCode
-            val text = (if (code in 200..299) conn.inputStream else conn.errorStream)?.bufferedReader()?.use { it.readText() } ?: ""
-            if (code in 200..299) return text
-            val error = runCatching { Json.parseToJsonElement(text).jsonObject["error"]?.jsonPrimitive?.content }.getOrNull()
-            throw when (code) {
-                401 -> CloudException("The server didn't accept the token", retry = false)
-                403 -> CloudException("That token can only read. The phone needs the sync token.", retry = false)
-                404 -> CloudException("No Stronger server at that address", retry = false)
-                429 -> CloudException("The database hit today's free limit; it resets at midnight UTC", retry = true)
-                else -> CloudException("Server error ($code)${error?.let { ": $it" } ?: ""}", retry = code >= 500)
-            }
-        } finally {
-            conn.disconnect()
-        }
+        true
     }
 
     companion object {
@@ -449,10 +530,43 @@ class CloudSync(private val context: Context, private val db: AppDatabase, priva
         private const val WORK_NOW = "cloud-sync"
         private const val WORK_PERIODIC = "cloud-sync-periodic"
 
+        /** Why [url] can't be used, or null. Android blocks cleartext traffic, so plain http would only fail with an obscure error. */
+        fun urlProblem(url: String): String? =
+            if (url.trim().startsWith("http://", ignoreCase = true)) "Use an https:// address; Android blocks plain http." else null
+
         fun normalize(url: String): String {
             val u = url.trim().trimEnd('/')
             return if (u.isEmpty() || u.startsWith("http://") || u.startsWith("https://")) u else "https://$u"
         }
+    }
+}
+
+/** The real transport: one HTTPS request. */
+private fun httpRequest(base: String, token: String, method: String, path: String, body: String?): String {
+    val conn = URI(base + path).toURL().openConnection() as HttpURLConnection
+    try {
+        conn.requestMethod = method
+        conn.connectTimeout = 15_000
+        conn.readTimeout = 60_000
+        conn.setRequestProperty("Authorization", "Bearer $token")
+        if (body != null) {
+            conn.doOutput = true
+            conn.setRequestProperty("Content-Type", "application/json")
+            conn.outputStream.use { it.write(body.toByteArray()) }
+        }
+        val code = conn.responseCode
+        val text = (if (code in 200..299) conn.inputStream else conn.errorStream)?.bufferedReader()?.use { it.readText() } ?: ""
+        if (code in 200..299) return text
+        val error = runCatching { Json.parseToJsonElement(text).jsonObject["error"]?.jsonPrimitive?.content }.getOrNull()
+        throw when (code) {
+            401 -> CloudException("The server didn't accept the token", retry = false)
+            403 -> CloudException("That token can only read. The phone needs the sync token.", retry = false)
+            404 -> CloudException("No Stronger server at that address", retry = false)
+            429 -> CloudException("The database hit today's free limit; it resets at midnight UTC", retry = true)
+            else -> CloudException("Server error ($code)${error?.let { ": $it" } ?: ""}", retry = code >= 500)
+        }
+    } finally {
+        conn.disconnect()
     }
 }
 
@@ -461,7 +575,7 @@ class CloudSyncWorker(context: Context, params: WorkerParameters) : CoroutineWor
         val verify = inputData.getBoolean(VERIFY, false)
         // The periodic check also brings in the day's steps and sleep, so they arrive even if the
         // app isn't opened. Needs Health Connect's background-read permission; skipped without it.
-        if (verify) runCatching { applicationContext.container.health.collectDaily() }
+        if (verify) try { applicationContext.container.health.collectDaily() } catch (e: CancellationException) { throw e } catch (_: Exception) {}
         applicationContext.container.cloud.sync(verify = verify)
         Result.success()
     } catch (e: CloudException) {

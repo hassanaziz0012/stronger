@@ -1,5 +1,6 @@
 package app.stronger.ui.profile
 
+import java.util.Locale
 import android.content.Intent
 import android.text.format.DateUtils
 import androidx.compose.foundation.layout.Arrangement
@@ -79,6 +80,7 @@ fun CloudSyncScreen(nav: Nav) {
     val cloud = context.container.cloud
     val status by cloud.status.collectAsStateWithLifecycle()
     var confirmDisconnect by remember { mutableStateOf(false) }
+    var confirmResend by remember { mutableStateOf(false) }
 
     Scaffold(
         topBar = {
@@ -112,7 +114,7 @@ fun CloudSyncScreen(nav: Nav) {
                 },
                 {
                     CloudRow(Icons.Outlined.CloudUpload, "Upload everything again", "Replaces the cloud copy with this phone's data", it) {
-                        cloud.resendEverything()
+                        confirmResend = true
                     }
                 },
                 {
@@ -132,6 +134,15 @@ fun CloudSyncScreen(nav: Nav) {
         }
     }
 
+    if (confirmResend) {
+        AlertDialog(
+            onDismissRequest = { confirmResend = false },
+            title = { Text("Upload everything again?") },
+            text = { Text("The cloud copy is replaced with what's on this phone. Anything only in the cloud is lost.") },
+            confirmButton = { TextButton(onClick = { confirmResend = false; cloud.resendEverything() }) { Text("Upload", color = MaterialTheme.colorScheme.error) } },
+            dismissButton = { TextButton(onClick = { confirmResend = false }) { Text("Cancel") } },
+        )
+    }
     if (confirmDisconnect) {
         AlertDialog(
             onDismissRequest = { confirmDisconnect = false },
@@ -160,7 +171,7 @@ private fun StatusCard(status: CloudStatus) {
             Column {
                 Text(status.summary(now), style = MaterialTheme.typography.titleMediumEmphasized)
                 status.rows?.let {
-                    Text("%,d rows in the cloud".format(it), style = MaterialTheme.typography.bodyMedium)
+                    Text("%,d rows in the cloud".format(Locale.US, it), style = MaterialTheme.typography.bodyMedium)
                 }
                 if (failed && status.lastSyncAt != null) {
                     Text(

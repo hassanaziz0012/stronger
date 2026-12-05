@@ -7,3 +7,4 @@ local.properties
 captures/
 Screenshot_*.png
 keystore.properties
+__pycache__/

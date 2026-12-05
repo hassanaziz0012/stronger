@@ -14,7 +14,7 @@ interface Env {
 }
 
 /** Columns the phone may write, per table. `id` first. */
-const TABLES: Record<string, string[]> = {
+export const TABLES: Record<string, string[]> = {
   exercises: ['id', 'name', 'body_part', 'equipment', 'tracking', 'notes', 'is_custom', 'is_archived', 'rest_seconds', 'rep_min', 'rep_max', 'increment_kg', 'focus_metrics'],
   workouts: ['id', 'name', 'notes', 'started_at', 'ended_at', 'template_id', 'heart_rate_min', 'heart_rate_avg', 'heart_rate_max'],
   sets: [
@@ -31,10 +31,23 @@ const TABLES: Record<string, string[]> = {
   health_sessions: ['id', 'hc_id', 'title', 'exercise_type', 'type_label', 'started_at', 'ended_at', 'source'],
 };
 
-/** Rows per statement: each statement binds its rows as one JSON string, well under D1's 2 MB value limit. */
+/** Rows per statement at most; statements are also capped by size (below). */
 const ROWS_PER_STATEMENT = 400;
+/** Each statement binds its rows as one JSON string, which D1 limits to 2 MB; stay well under. */
+const MAX_BYTES_PER_STATEMENT = 800_000;
 /** Guards against a runaway client; the phone sends far less per request. */
 const MAX_ROWS_PER_REQUEST = 10_000;
+
+/** Columns that are NOT NULL without a default: a row missing one can never be stored. */
+const REQUIRED: Record<string, string[]> = {
+  exercises: ['name', 'body_part', 'equipment', 'tracking'],
+  workouts: ['name', 'started_at', 'ended_at'],
+  sets: ['workout_id', 'exercise_id', 'exercise_index', 'set_index', 'type'],
+  templates: ['name', 'created_at'],
+  measurements: ['kind', 'taken_at', 'value'],
+  health_days: ['date'],
+  health_sessions: ['hc_id', 'title', 'exercise_type', 'type_label', 'started_at', 'ended_at', 'source'],
+};
 
 type Row = Record<string, unknown> & { id: number };
 
@@ -55,9 +68,42 @@ function upsertSql(table: string, cols: string[]): string {
   return `INSERT INTO ${table} (${cols.join(', ')}) SELECT ${values} FROM json_each(?1) WHERE true ON CONFLICT(id) DO UPDATE SET ${updates}`;
 }
 
+/** Own tables only: a plain-object lookup would also accept "constructor", "toString"... */
+const columnsOf = (table: string): string[] | undefined => (Object.hasOwn(TABLES, table) ? TABLES[table] : undefined);
+
+/** The first problem with a row, or null. A missing key would otherwise upsert NULL over the stored value. */
+function rowProblem(table: string, cols: string[], row: Row): string | null {
+  if (!row || typeof row !== 'object' || !Number.isInteger(row.id)) return 'bad id';
+  const missing = cols.find((c) => !Object.hasOwn(row, c));
+  if (missing) return `missing column ${missing}`;
+  const empty = (REQUIRED[table] ?? []).find((c) => row[c] == null);
+  return empty ? `${empty} must not be null` : null;
+}
+
 function chunks<T>(list: T[], size: number): T[][] {
   const out: T[][] = [];
   for (let i = 0; i < list.length; i += size) out.push(list.slice(i, i + size));
+  return out;
+}
+
+/** Splits rows into statements of at most [ROWS_PER_STATEMENT] rows and [MAX_BYTES_PER_STATEMENT] bytes of JSON. */
+function chunksBySize(list: Row[]): string[] {
+  const enc = new TextEncoder();
+  const out: string[] = [];
+  let part: string[] = [];
+  let bytes = 2;
+  for (const row of list) {
+    const text = JSON.stringify(row);
+    const n = enc.encode(text).length + 1;
+    if (part.length && (part.length >= ROWS_PER_STATEMENT || bytes + n > MAX_BYTES_PER_STATEMENT)) {
+      out.push(`[${part.join(',')}]`);
+      part = [];
+      bytes = 2;
+    }
+    part.push(text);
+    bytes += n;
+  }
+  if (part.length) out.push(`[${part.join(',')}]`);
   return out;
 }
 
@@ -75,7 +121,7 @@ async function sync(env: Env, body: SyncRequest): Promise<Response> {
   if (body.reset) for (const t of Object.keys(TABLES)) statements.push(db.prepare(`DELETE FROM ${t}`));
 
   for (const [table, ids] of Object.entries(body.deletes ?? {})) {
-    if (!TABLES[table]) return json({ error: `unknown table ${table}` }, 400);
+    if (!columnsOf(table)) return json({ error: `unknown table ${table}` }, 400);
     if (!Array.isArray(ids) || ids.some((id) => !Number.isInteger(id))) return json({ error: `bad ids for ${table}` }, 400);
     rows += ids.length;
     for (const part of chunks(ids, ROWS_PER_STATEMENT * 5)) {
@@ -84,12 +130,16 @@ async function sync(env: Env, body: SyncRequest): Promise<Response> {
   }
 
   for (const [table, list] of Object.entries(body.upserts ?? {})) {
-    const cols = TABLES[table];
+    const cols = columnsOf(table);
     if (!cols) return json({ error: `unknown table ${table}` }, 400);
-    if (!Array.isArray(list) || list.some((r) => !r || !Number.isInteger(r.id))) return json({ error: `bad rows for ${table}` }, 400);
+    if (!Array.isArray(list)) return json({ error: `bad rows for ${table}` }, 400);
+    for (const row of list) {
+      const problem = rowProblem(table, cols, row);
+      if (problem) return json({ error: `bad row in ${table}: ${problem}` }, 400);
+    }
     rows += list.length;
     const sql = upsertSql(table, cols);
-    for (const part of chunks(list, ROWS_PER_STATEMENT)) statements.push(db.prepare(sql).bind(JSON.stringify(part)));
+    for (const part of chunksBySize(list)) statements.push(db.prepare(sql).bind(part));
   }
 
   if (rows > MAX_ROWS_PER_REQUEST) return json({ error: `too many rows (${rows}); send at most ${MAX_ROWS_PER_REQUEST} per request` }, 413);
@@ -154,10 +204,14 @@ async function read(env: Env, path: string, params: URLSearchParams): Promise<Re
     const before = params.get('before') !== null && Number.isFinite(beforeParam) ? beforeParam : Number.MAX_SAFE_INTEGER;
     const limitParam = Number(params.get('limit'));
     const limit = Math.min(Math.max(params.get('limit') !== null && Number.isFinite(limitParam) ? Math.floor(limitParam) : 20, 1), 100);
-    const page = `SELECT id FROM workouts WHERE started_at < ?1 ORDER BY started_at DESC LIMIT ?2`;
+    // Pages go by (started_at, id) so workouts that start at the same moment aren't skipped.
+    const idParam = Number(params.get('before_id'));
+    const beforeId = params.get('before_id') !== null && Number.isFinite(idParam) ? idParam : Number.MAX_SAFE_INTEGER;
+    const older = `(started_at < ?1 OR (started_at = ?1 AND id < ?3))`;
+    const page = `SELECT id FROM workouts WHERE ${older} ORDER BY started_at DESC, id DESC LIMIT ?2`;
     const [workouts, sets] = await db.batch([
-      db.prepare(`SELECT * FROM workouts WHERE started_at < ?1 ORDER BY started_at DESC LIMIT ?2`).bind(before, limit),
-      db.prepare(`SELECT * FROM sets WHERE workout_id IN (${page}) ORDER BY workout_id, exercise_index, set_index`).bind(before, limit),
+      db.prepare(`SELECT * FROM workouts WHERE ${older} ORDER BY started_at DESC, id DESC LIMIT ?2`).bind(before, limit, beforeId),
+      db.prepare(`SELECT * FROM sets WHERE workout_id IN (${page}) ORDER BY workout_id, exercise_index, set_index`).bind(before, limit, beforeId),
     ]);
     return json({ workouts: workouts.results, sets: sets.results });
   }
@@ -227,6 +281,8 @@ async function read(env: Env, path: string, params: URLSearchParams): Promise<Re
     return json({
       exported_at: Date.now(),
       meta: Object.fromEntries(meta.map((r) => [r.key, r.value])),
+      // Column names too, so a table with no rows still has a schema for local copies.
+      columns: TABLES,
       tables: Object.fromEntries(names.map((t, i) => [t, results[i].results])),
     });
   }
@@ -276,7 +332,14 @@ export default {
       if (url.pathname === '/api/sync') {
         if (request.method !== 'POST') return json({ error: 'POST only' }, 405);
         if (scope !== 'write') return json({ error: 'this token is read-only' }, 403);
-        return await sync(env, await request.json<SyncRequest>());
+        let body: SyncRequest;
+        try {
+          body = await request.json<SyncRequest>();
+        } catch {
+          return json({ error: 'body is not valid JSON' }, 400);
+        }
+        if (!body || typeof body !== 'object' || Array.isArray(body)) return json({ error: 'body must be an object' }, 400);
+        return await sync(env, body);
       }
       if (request.method !== 'GET') return json({ error: 'GET only' }, 405);
       return await read(env, url.pathname, url.searchParams);

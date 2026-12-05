@@ -39,7 +39,7 @@ CREATE TABLE sets (
   reps INTEGER,                     -- total reps, rest-pause reps included
   seconds INTEGER,
   distance_km REAL,
-  pr_mask INTEGER NOT NULL DEFAULT 0, -- 1 weight, 2 est. 1RM, 4 volume, 8 reps, 16 duration, 32 distance
+  pr_mask INTEGER NOT NULL DEFAULT 0, -- 1 weight, 2 est. 1RM, 4 volume, 8 reps, 16 duration, 32 distance, 64 least assist
   superset_id INTEGER,
   exercise_note TEXT NOT NULL DEFAULT '',
   rest_seconds INTEGER,

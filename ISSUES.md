@@ -1,6 +1,6 @@
 # Stronger: audit findings
 
-Audit done 2026-12-05 against `01de3b2`. All P2 and P3 issues and all agent-doc items (A1–A9) were fixed the same day, and the Strong CSV import was removed, which also retired its issue (#19). This file lists only what remains. Numbers match the original audit.
+Audit done 2026-12-05 against `01de3b2`. All P2 and P3 issues and all agent-doc items (A1–A9) were fixed the same day, and the Strong CSV import was removed, which also retired its issue (#19). The cloud Worker and web app were redeployed with the fixes. This file lists only what remains. Numbers match the original audit.
 
 Each item has:
 
@@ -8,20 +8,6 @@ Each item has:
 - **Details**: where it is and how to fix it, for whoever picks it up.
 
 Effort: **S** = under an hour, **M** = a few hours.
-
----
-
-## Needs you
-
-### Redeploy the cloud Worker and web app
-**In plain terms:** The server and website fixes (stricter checks, correct time zones on the Health page, paging and security headers) only take effect once they are uploaded.
-
-```bash
-cd cloud && npm run deploy
-```
-
-- The Worker now rejects sync rows that are missing a column. The current app sends every column, but older app builds would get errors, so install the new app too.
-- After deploying, open the web app and check it still loads under the new Content-Security-Policy in `cloud/web/public/_headers`.
 
 ---
 

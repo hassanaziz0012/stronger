@@ -16,7 +16,7 @@ A workout tracker for Android in the spirit of Strong, built with Jetpack Compos
 **Live workout**
 - Per set: weight × reps, reps only, time, or distance + time, depending on the exercise category. Assisted/weighted bodyweight show −kg/+kg.
 - "Previous" column with last time's matching set (warm-ups pair with warm-ups). Tap it to copy; blank fields are filled from it when you tick the set.
-- Set types: warm-up, drop set, failure. Swipe a set left to delete it.
+- Set types: warm-up, drop set, failure. Swipe a set left to delete it (Undo brings it back).
 - Rest timer starts automatically when you complete a set (per-exercise or default rest, off per exercise). ±15 s and skip in-app and from the notification.
 - Supersets (rest starts after the last exercise in the round), exercise notes (one-time for this workout, or sticky so they show every time; past notes appear in the exercise history), reorder, replace, remove.
 - Live PR detection: a trophy appears on the set the moment you beat a record. Before you lift, an outlined trophy marks sets whose numbers would set one, and "+1 rep" marks sets one rep short of one.

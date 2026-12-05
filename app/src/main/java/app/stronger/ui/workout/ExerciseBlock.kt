@@ -154,6 +154,7 @@ import app.stronger.data.moveExercise
 import app.stronger.data.removeExercise
 import app.stronger.data.removeFromSuperset
 import app.stronger.data.removeSet
+import app.stronger.data.restoreSet
 import app.stronger.data.superset
 import app.stronger.data.updateExercise
 import app.stronger.data.updateSet
@@ -245,7 +246,7 @@ fun ExerciseBlock(
     /** Saves the exercise's sticky note, which shows in every workout; null where there is none (templates). */
     onStickyNote: ((String) -> Unit)? = null,
     /** Called after a note is swiped away, with a message and a way to bring it back. */
-    onNoteDeleted: (message: String, undo: () -> Unit) -> Unit = { _, _ -> },
+    onDeleted: (message: String, undo: () -> Unit) -> Unit = { _, _ -> },
     /** Adds a rest-pause aiming for [goal] reps; live workouts also restart the rest from it. */
     onAddPause: (exKey: Long, setKey: Long, goal: Int?) -> Unit = { e, st, goal -> store.update { it.updateSet(e, st) { x -> x.addPause(goal) } } },
 ) {
@@ -417,7 +418,7 @@ fun ExerciseBlock(
                         onDelete = {
                             val was = sticky
                             editingSticky = false; sticky = ""; onStickyNote("")
-                            if (was.isNotBlank()) onNoteDeleted("Sticky note deleted") { sticky = was; onStickyNote(was) }
+                            if (was.isNotBlank()) onDeleted("Sticky note deleted") { sticky = was; onStickyNote(was) }
                         },
                         onTogglePin = {
                             store.update { it.updateExercise(ex.key) { e -> e.copy(note = joinNotes(e.note, sticky)) } }
@@ -434,7 +435,7 @@ fun ExerciseBlock(
                             val was = ex.note
                             editingNote = false
                             store.update { it.updateExercise(ex.key) { e -> e.copy(note = "") } }
-                            if (was.isNotBlank()) onNoteDeleted("Note deleted") {
+                            if (was.isNotBlank()) onDeleted("Note deleted") {
                                 store.update { it.updateExercise(ex.key) { e -> e.copy(note = joinNotes(was, e.note)) } }
                             }
                         },
@@ -467,7 +468,10 @@ fun ExerciseBlock(
                             chance = if (live) recordChance(ex, i, hint, tracking, bests, info?.isAssisted == true) else null,
                             onChange = { f -> store.update { it.updateSet(ex.key, set.key, f) } },
                             onToggle = { onToggleSet(ex.key, set.key) },
-                            onDelete = { store.update { it.removeSet(ex.key, set.key) } },
+                            onDelete = {
+                                store.update { it.removeSet(ex.key, set.key) }
+                                onDeleted("Set $label deleted") { store.update { it.restoreSet(ex.key, i, set) } }
+                            },
                             onEffort = if (set.done && set.type != SetType.WARMUP && mode !is EditorMode.Template && tracksEffort(info)) ({ onEffortKey(set.key) }) else null,
                             timing = session.setTimer?.setKey == set.key,
                             onTime = if (live && !set.done) ({ onTimeSet(ex.key, set.key) }) else null,

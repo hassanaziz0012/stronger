@@ -336,7 +336,7 @@ fun SessionEditorScreen(
                         onStickyNote = if (mode is EditorMode.Template || info == null) null else { v ->
                             scope.launch { c.repo.getExercise(info.id)?.let { c.repo.updateExercise(it.copy(notes = v.trim())) } }
                         },
-                        onNoteDeleted = { message, undo ->
+                        onDeleted = { message, undo ->
                             scope.launch {
                                 snackbar.currentSnackbarData?.dismiss()
                                 if (snackbar.showSnackbar(message, actionLabel = "Undo", duration = SnackbarDuration.Short) == SnackbarResult.ActionPerformed) undo()

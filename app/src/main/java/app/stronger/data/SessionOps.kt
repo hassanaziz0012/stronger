@@ -69,6 +69,12 @@ fun Session.addSet(exKey: Long) = updateExercise(exKey) { ex ->
 fun Session.removeSet(exKey: Long, setKey: Long) =
     updateExercise(exKey) { ex -> ex.copy(sets = ex.sets.filterNot { it.key == setKey }) }
 
+/** Puts a removed set back at [index] (clamped), for undo. Does nothing if the exercise is gone or the set is back. */
+fun Session.restoreSet(exKey: Long, index: Int, set: SessionSet) = updateExercise(exKey) { ex ->
+    if (ex.sets.any { it.key == set.key }) ex
+    else ex.copy(sets = ex.sets.toMutableList().apply { add(index.coerceIn(0, size), set) })
+}
+
 /** A template keeps targets but never completion state. */
 fun Session.asTemplateExercises() = exercises.map { ex ->
     ex.copy(sets = ex.sets.map { it.copy(done = false, prMask = 0, rir = null, doneAt = null, pauseReps = emptyList(), goal = null, goalKg = null) })

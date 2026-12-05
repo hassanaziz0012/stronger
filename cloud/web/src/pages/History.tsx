@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'preact/hooks';
-import { api, Unauthorized, type Workout, type WorkoutSet } from '../api';
+import { api, onClearCache, Unauthorized, type Workout, type WorkoutSet } from '../api';
 import { formatMonth, plural } from '../format';
 import { ErrorCard, Loader, Masonry, Section, TopBar, useApp } from '../ui';
 import { setsByWorkout, WorkoutCard } from './shared';
@@ -9,6 +9,7 @@ type Page = { workouts: Workout[]; sets: WorkoutSet[] };
 
 // Kept between visits so coming back from a workout keeps your place.
 let saved: { workouts: Workout[]; sets: Map<number, WorkoutSet[]>; done: boolean } | null = null;
+onClearCache(() => { saved = null; });
 
 export function History() {
   const { signOut } = useApp();
@@ -19,9 +20,10 @@ export function History() {
   const more = async (reset = false) => {
     setBusy(true); setError(null);
     const prev = reset ? null : state;
-    const before = prev?.workouts.length ? prev.workouts[prev.workouts.length - 1].started_at : Number.MAX_SAFE_INTEGER;
+    const lastWorkout = prev?.workouts[prev.workouts.length - 1];
+    const cursor = lastWorkout ? `&before=${lastWorkout.started_at}&before_id=${lastWorkout.id}` : '';
     try {
-      const p = await api<Page>(`/workouts?limit=${PAGE}&before=${before}`);
+      const p = await api<Page>(`/workouts?limit=${PAGE}${cursor}`);
       const sets = new Map(prev?.sets ?? []);
       for (const [k, v] of setsByWorkout(p.sets)) sets.set(k, v);
       const next = { workouts: [...(prev?.workouts ?? []), ...p.workouts], sets, done: p.workouts.length < PAGE };

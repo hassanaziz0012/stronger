@@ -9,7 +9,7 @@ export const fromKg = (kg: number, u: Unit) => (u === 'KG' ? kg : kg * LB_PER_KG
 export function clean(v: number, decimals = 2): string {
   const f = 10 ** decimals;
   const r = Math.round(v * f) / f;
-  return Number.isInteger(r) ? String(r) : String(r);
+  return String(r);
 }
 
 export const formatWeight = (kg: number | null, u: Unit) => (kg == null ? '' : clean(fromKg(kg, u), 2));

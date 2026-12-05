@@ -16,6 +16,7 @@ export interface Exercise {
   rep_min: number | null;
   rep_max: number | null;
   increment_kg: number | null;
+  focus_metrics: string | null;
 }
 
 export interface Workout {
@@ -25,6 +26,9 @@ export interface Workout {
   started_at: number;
   ended_at: number;
   template_id: number | null;
+  heart_rate_min: number | null;
+  heart_rate_avg: number | null;
+  heart_rate_max: number | null;
 }
 
 export interface WorkoutSet {
@@ -70,6 +74,18 @@ export interface HealthDay {
   sleep_start: number | null;
   sleep_end: number | null;
   exercise_minutes: number | null;
+  heart_rate_min: number | null;
+  heart_rate_avg: number | null;
+  heart_rate_max: number | null;
+  spo2: number | null;
+  hrv_ms: number | null;
+  active_kcal: number | null;
+  distance_m: number | null;
+  sleep_deep_minutes: number | null;
+  sleep_light_minutes: number | null;
+  sleep_rem_minutes: number | null;
+  sleep_awake_minutes: number | null;
+  source: string | null;
 }
 
 export interface HealthSession {
@@ -107,9 +123,11 @@ export interface Template {
   created_at: number;
   last_used_at: number | null;
   position: number;
+  is_pool: number;
+  pool_draw: number | null;
 }
 
-export type Meta = Partial<Record<'unit' | 'weekly_goal' | 'seed_color' | 'last_sync_at' | 'app_version', string>>;
+export type Meta = Partial<Record<'unit' | 'weekly_goal' | 'seed_color' | 'last_sync_at' | 'app_version' | 'timezone', string>>;
 
 export interface Overview {
   totals: { workouts: number; duration_ms: number; first_at: number | null; sets: number; volume_kg: number };
@@ -141,4 +159,7 @@ export async function load<T>(path: string): Promise<T> {
   cache.set(path, v);
   return v;
 }
-export const clearCache = () => cache.clear();
+const onClear: (() => void)[] = [];
+/** Runs [f] on sign-out, for module-level caches outside this file. */
+export const onClearCache = (f: () => void) => { onClear.push(f); };
+export const clearCache = () => { cache.clear(); onClear.forEach((f) => f()); };

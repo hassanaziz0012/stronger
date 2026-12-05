@@ -1,28 +1,58 @@
 import { useState } from 'preact/hooks';
 import type { HealthDay, HealthSession } from '../api';
 import { BarChart, LineChart } from '../charts';
-import { fmt, formatDate, formatDurationShort, formatTime, plural, startOfWeek } from '../format';
+import { formatDurationShort, plural } from '../format';
 import { Icon } from '../icons';
-import { Async, ButtonGroup, Section, Stat, TopBar, useLoad } from '../ui';
+import { Async, ButtonGroup, Section, Stat, TopBar, useApp, useLoad } from '../ui';
 
 type Range = '30' | '90' | '365';
 const DAY = 86_400_000;
 
-/** Local midnight of an ISO date, so days line up with the rest of the app. */
-const dayStart = (iso: string) => { const [y, m, d] = iso.split('-').map(Number); return new Date(y, m - 1, d).getTime(); };
+/**
+ * Health days are dates in the phone's time zone (meta.timezone), not the browser's. Days are handled
+ * as UTC midnights of their ISO date and shown with timeZone UTC; instants (sleep, sessions) are shown in the phone's zone.
+ */
+const dayStart = (iso: string) => { const [y, m, d] = iso.split('-').map(Number); return Date.UTC(y, m - 1, d); };
+
+/** Today's date in [zone] as a UTC midnight; the browser's own zone when [zone] is missing or unknown. */
+function today(zone?: string): number {
+  try {
+    const [y, m, d] = new Intl.DateTimeFormat('en-CA', { timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date()).split('-').map(Number);
+    return Date.UTC(y, m - 1, d);
+  } catch { const n = new Date(); return Date.UTC(n.getFullYear(), n.getMonth(), n.getDate()); }
+}
+
+const fmtIn = (t: number, zone: string | undefined, o: Intl.DateTimeFormatOptions) => {
+  try { return new Date(t).toLocaleString(undefined, { ...o, timeZone: zone }); } catch { return new Date(t).toLocaleString(undefined, o); }
+};
+
+/** The date of an instant in [zone], as a UTC midnight like [dayStart]. */
+function isoDay(t: number, zone?: string): number {
+  try { return dayStart(new Intl.DateTimeFormat('en-CA', { timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(t))); }
+  catch { const d = new Date(t); return Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()); }
+}
+
+/** Minutes after local midnight of an instant in [zone]. */
+function minutesOfDay(t: number, zone?: string): number {
+  const parts = Object.fromEntries(new Intl.DateTimeFormat('en-GB', { timeZone: zone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(new Date(t)).map((p) => [p.type, p.value]));
+  return Number(parts.hour) * 60 + Number(parts.minute);
+}
+const safeMinutes = (t: number, zone?: string) => { try { return minutesOfDay(t, zone); } catch { const d = new Date(t); return d.getHours() * 60 + d.getMinutes(); } };
+
+/** Monday-start weeks of UTC-midnight days. */
+const startOfWeek = (t: number) => t - ((new Date(t).getUTCDay() + 6) % 7) * DAY;
 
 const avg = (xs: number[]) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null);
 
 /** Daily bars for a month; weekly averages beyond that so bars stay readable. */
-function bars(days: HealthDay[], value: (d: HealthDay) => number | null, range: Range, scale = 1) {
-  const end = new Date(); end.setHours(0, 0, 0, 0);
+function bars(days: HealthDay[], value: (d: HealthDay) => number | null, range: Range, endDay: number, scale = 1) {
   const n = Number(range);
   if (n <= 30) {
     const by = new Map(days.map((d) => [dayStart(d.date), value(d)]));
     return Array.from({ length: n }, (_, i) => {
-      const t = end.getTime() - (n - 1 - i) * DAY;
+      const t = endDay - (n - 1 - i) * DAY;
       const v = by.get(t);
-      return { label: fmt(t, { month: 'short', day: 'numeric' }), value: v == null ? 0 : Math.round((v / scale) * 10) / 10 };
+      return { label: fmtIn(t, 'UTC', { month: 'short', day: 'numeric' }), value: v == null ? 0 : Math.round((v / scale) * 10) / 10 };
     });
   }
   const weeks = new Map<number, number[]>();
@@ -33,11 +63,11 @@ function bars(days: HealthDay[], value: (d: HealthDay) => number | null, range: 
     weeks.set(w, [...(weeks.get(w) ?? []), v]);
   }
   const count = Math.ceil(n / 7);
-  const last = startOfWeek(end.getTime());
+  const last = startOfWeek(endDay);
   return Array.from({ length: count }, (_, i) => {
     const w = startOfWeek(last - (count - 1 - i) * 7 * DAY + DAY);
     const a = avg(weeks.get(w) ?? []);
-    return { label: fmt(w, { month: 'short', day: 'numeric' }), value: a == null ? 0 : Math.round((a / scale) * 10) / 10 };
+    return { label: fmtIn(w, 'UTC', { month: 'short', day: 'numeric' }), value: a == null ? 0 : Math.round((a / scale) * 10) / 10 };
   });
 }
 
@@ -51,6 +81,7 @@ function Card({ title, sub, children }: { title: string; sub?: string; children:
 }
 
 export function Health() {
+  const zone = useApp().meta.timezone;
   const l = useLoad<{ days: HealthDay[]; sessions: HealthSession[] }>('/health');
   const [range, setRange] = useState<Range>('30');
   const [shown, setShown] = useState(20);
@@ -63,8 +94,9 @@ export function Health() {
           if (!all.length && !sessions.length) {
             return <div class="empty body-l">No Health Connect data synced yet. On your phone, connect Health Connect in Stronger's Settings and allow steps, sleep and heart rate.</div>;
           }
-          const since = Date.now() - Number(range) * DAY;
-          const days = all.filter((d) => dayStart(d.date) >= since - DAY);
+          const endDay = today(zone);
+          const since = endDay - (Number(range) - 1) * DAY;
+          const days = all.filter((d) => dayStart(d.date) >= since);
           const steps = days.map((d) => d.steps).filter((x): x is number => x != null);
           const sleep = days.map((d) => d.sleep_minutes).filter((x): x is number => x != null);
           const heart = days.filter((d) => d.resting_heart_rate != null);
@@ -72,10 +104,10 @@ export function Health() {
           const per = range === '30' ? 'day' : 'day, weekly average';
           const avgSteps = avg(steps), avgSleep = avg(sleep), avgHeart = avg(heart.map((d) => d.resting_heart_rate!));
           const nights = days.filter((d) => d.sleep_start != null && d.sleep_end != null);
-          const bed = avg(nights.map((d) => { const t = new Date(d.sleep_start!); let m = t.getHours() * 60 + t.getMinutes(); if (m < 12 * 60) m += 24 * 60; return m; }));
-          const wake = avg(nights.map((d) => { const t = new Date(d.sleep_end!); return t.getHours() * 60 + t.getMinutes(); }));
-          const clock = (m: number) => fmt(new Date(2000, 0, 1, Math.floor(m / 60) % 24, Math.round(m % 60)).getTime(), { hour: 'numeric', minute: '2-digit' });
-          const recent = sessions.filter((s) => s.started_at >= since);
+          const bed = avg(nights.map((d) => { let m = safeMinutes(d.sleep_start!, zone); if (m < 12 * 60) m += 24 * 60; return m; }));
+          const wake = avg(nights.map((d) => { return safeMinutes(d.sleep_end!, zone); }));
+          const clock = (m: number) => fmtIn(Date.UTC(2000, 0, 1, Math.floor(m / 60) % 24, Math.round(m % 60)), 'UTC', { hour: 'numeric', minute: '2-digit' });
+          const recent = sessions.filter((s) => isoDay(s.started_at, zone) >= since);
 
           return (
             <>
@@ -96,12 +128,12 @@ export function Health() {
               <div class="grid two" style="margin-top:12px">
                 {steps.length > 0 && (
                   <Card title="Steps" sub={`Per ${per}`}>
-                    <BarChart labelEvery={range === '30' ? 7 : 4} bars={bars(days, (d) => d.steps, range)} />
+                    <BarChart labelEvery={range === '30' ? 7 : 4} bars={bars(days, (d) => d.steps, range, endDay)} />
                   </Card>
                 )}
                 {sleep.length > 0 && (
                   <Card title="Sleep" sub={`Hours per ${range === '30' ? 'night' : 'night, weekly average'}`}>
-                    <BarChart labelEvery={range === '30' ? 7 : 4} goal={7} bars={bars(days, (d) => d.sleep_minutes, range, 60)} />
+                    <BarChart labelEvery={range === '30' ? 7 : 4} goal={7} bars={bars(days, (d) => d.sleep_minutes, range, endDay, 60)} />
                   </Card>
                 )}
               </div>
@@ -111,7 +143,7 @@ export function Health() {
                   <Section title="Resting heart rate" />
                   <div class="card">
                     <LineChart points={heart.map((d) => ({ x: dayStart(d.date), y: d.resting_heart_rate! }))} format={(y) => `${Math.round(y)} bpm`}
-                      label={(p) => `${Math.round(p.y)} bpm · ${formatDate(p.x)}`} />
+                      label={(p) => `${Math.round(p.y)} bpm · ${fmtIn(p.x, 'UTC', { weekday: 'short', month: 'short', day: 'numeric' })}`} />
                   </div>
                 </>
               )}
@@ -125,7 +157,7 @@ export function Health() {
                         <span class="lead"><Icon name="run" size={20} /></span>
                         <div class="grow">
                           <div class="title-s">{s.title}</div>
-                          <div class="body-m muted">{formatDate(s.started_at)} · {formatTime(s.started_at)}{s.title !== s.type_label ? ` · ${s.type_label}` : ''}</div>
+                          <div class="body-m muted">{fmtIn(s.started_at, zone, { weekday: 'short', month: 'short', day: 'numeric' })} · {fmtIn(s.started_at, zone, { hour: 'numeric', minute: '2-digit' })}{s.title !== s.type_label ? ` · ${s.type_label}` : ''}</div>
                         </div>
                         <span class="title-s num">{formatDurationShort(s.ended_at - s.started_at)}</span>
                       </div>

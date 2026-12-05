@@ -12,7 +12,7 @@ All data comes from one script. Run it from the repo root (`/home/hassan/Desktop
 python3 .claude/skills/stronger-data/scripts/stronger.py <command> [options]
 ```
 
-It downloads the cloud copy into a local read-only SQLite file when the copy is older than 15 minutes, so just run commands; never fetch by hand, never read `cloud/.secrets`, and never call the cloud API or `wrangler` yourself. Every command prints a compact plain-text table.
+It downloads the cloud copy into a local read-only SQLite file when the copy is older than 15 minutes, so just run commands; never fetch by hand and never call the cloud API or `wrangler` yourself (`cloud/.secrets` is denied in settings). Every command prints a compact plain-text table.
 
 ## Step 1: always start with `status`
 
@@ -46,7 +46,7 @@ If `exercise` prints "matches N exercises" (exit code 2), rerun it with one exac
 
 ## Step 3: custom questions with SQL
 
-Only when no command above answers it. Run `schema` first, then query the **views** (they already have local dates, names and units):
+Only when no command above answers it. Run `schema` first (it is authoritative; the column lists below may lag), then query the **views** (they already have local dates, names and units):
 
 - `v_workouts`: one row per workout: `id, date, weekday, start_local, name, duration_min, exercises, working_sets, volume_kg, pr_sets, hr_avg, hr_max, notes`
 - `v_sets`: one row per set with `date, workout, exercise, body_part, tracking, type, weight_kg, reps, straight_reps, seconds, distance_km, rir, e1rm_kg, volume_kg, prs`
@@ -58,7 +58,7 @@ Only when no command above answers it. Run `schema` first, then query the **view
 python3 .claude/skills/stronger-data/scripts/stronger.py query "SELECT date, exercise, weight_kg, reps FROM v_sets WHERE exercise LIKE '%Squat%' AND type != 'WARMUP' ORDER BY date DESC" --limit 50
 ```
 
-Queries are read-only (SELECT/WITH only). Dates are `YYYY-MM-DD` text in the user's time zone, so compare with strings: `WHERE date >= '2026-11-01'`.
+Queries run on a read-only connection; use SELECT or WITH. Dates are `YYYY-MM-DD` text in the user's time zone, so compare with strings: `WHERE date >= '2026-11-01'`.
 
 ## What the data means
 

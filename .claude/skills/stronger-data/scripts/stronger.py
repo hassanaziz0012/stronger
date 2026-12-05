@@ -16,6 +16,7 @@ import os
 import re
 import sqlite3
 import sys
+import tempfile
 import time
 import urllib.error
 import urllib.request
@@ -27,21 +28,7 @@ REPO = Path(__file__).resolve().parents[4]
 SECRETS = REPO / "cloud" / ".secrets"
 CACHE = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "stronger-data" / "stronger.db"
 MAX_AGE_S = 15 * 60
-
-# Columns per table, as the cloud's Worker stores them (cloud/worker/index.ts TABLES).
-TABLES = {
-    "exercises": ["id", "name", "body_part", "equipment", "tracking", "notes", "is_custom", "is_archived", "rest_seconds",
-                  "rep_min", "rep_max", "increment_kg", "focus_metrics"],
-    "workouts": ["id", "name", "notes", "started_at", "ended_at", "template_id", "heart_rate_min", "heart_rate_avg", "heart_rate_max"],
-    "sets": ["id", "workout_id", "exercise_id", "exercise_index", "set_index", "type", "weight_kg", "reps", "seconds", "distance_km",
-             "pr_mask", "superset_id", "exercise_note", "rest_seconds", "rir", "pause_reps", "goal", "goal_kg"],
-    "templates": ["id", "name", "notes", "exercises", "created_at", "last_used_at", "position", "is_pool", "pool_draw"],
-    "measurements": ["id", "kind", "taken_at", "value", "hc_id"],
-    "health_days": ["id", "date", "steps", "resting_heart_rate", "sleep_minutes", "sleep_start", "sleep_end", "exercise_minutes",
-                    "heart_rate_min", "heart_rate_avg", "heart_rate_max", "spo2", "hrv_ms", "active_kcal", "distance_m",
-                    "sleep_deep_minutes", "sleep_light_minutes", "sleep_rem_minutes", "sleep_awake_minutes", "source"],
-    "health_sessions": ["id", "hc_id", "title", "exercise_type", "type_label", "started_at", "ended_at", "source"],
-}
+QUERY_TIMEOUT_S = 20
 
 PR_BITS = [(1, "weight"), (2, "1RM"), (4, "volume"), (8, "reps"), (16, "duration"), (32, "distance"), (64, "least assist")]
 
@@ -99,7 +86,8 @@ def secrets() -> dict[str, str]:
         if "=" in line and not line.lstrip().startswith("#"):
             k, v = line.split("=", 1)
             out[k.strip()] = v.strip().strip("'\"")
-    if not out.get("URL") or not (out.get("READ_TOKEN") or out.get("SYNC_TOKEN")):
+    # Only the read-only token: SYNC_TOKEN can write to the cloud copy, so it is never used here.
+    if not out.get("URL") or not out.get("READ_TOKEN"):
         die(f"{SECRETS} needs URL and READ_TOKEN")
     return out
 
@@ -107,18 +95,24 @@ def secrets() -> dict[str, str]:
 def download() -> dict:
     s = secrets()
     url = s["URL"].rstrip("/")
-    if not url.startswith("http"):
+    if "://" not in url:
         url = "https://" + url
+    if not url.startswith("https://"):
+        die("the cloud URL must be https:// (the token is sent with every request)")
     req = urllib.request.Request(f"{url}/api/export", headers={
-        "Authorization": f"Bearer {s.get('READ_TOKEN') or s['SYNC_TOKEN']}", "User-Agent": "stronger-data-skill"})
+        "Authorization": f"Bearer {s['READ_TOKEN']}", "User-Agent": "stronger-data-skill"})
     try:
         with urllib.request.urlopen(req, timeout=60) as r:
             return json.load(r)
     except urllib.error.HTTPError as e:
         hint = " (is the Worker deployed with /api/export? cd cloud && npm run deploy)" if e.code == 404 else ""
-        die(f"cloud returned HTTP {e.code}{hint}: {e.read()[:200].decode(errors='replace')}")
-    except urllib.error.URLError as e:
-        die(f"could not reach the cloud: {e.reason}")
+        raise Unreachable(f"cloud returned HTTP {e.code}{hint}: {e.read()[:200].decode(errors='replace')}")
+    except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as e:
+        raise Unreachable(f"could not reach the cloud: {getattr(e, 'reason', e)}")
+
+
+class Unreachable(Exception):
+    pass
 
 
 def local(ms, tz: ZoneInfo) -> datetime | None:
@@ -128,8 +122,11 @@ def local(ms, tz: ZoneInfo) -> datetime | None:
 def build(data: dict, path: Path):
     meta = data.get("meta", {})
     tz = ZoneInfo(meta.get("timezone") or "UTC")
-    tmp = path.with_suffix(".tmp")
-    tmp.unlink(missing_ok=True)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    # A private temp file per run, so two runs never write the same file.
+    fd, tmp_name = tempfile.mkstemp(prefix="stronger-", suffix=".tmp", dir=path.parent)
+    os.close(fd)
+    tmp = Path(tmp_name)
     db = sqlite3.connect(tmp)
     tables = data["tables"]
     exercises = {e["id"]: e for e in tables.get("exercises", [])}
@@ -140,9 +137,13 @@ def build(data: dict, path: Path):
         "health_days": ["weekday", "sleep_start_local", "sleep_end_local"],
         "health_sessions": ["date", "start_local", "duration_min"],
     }
-    for name, cols in TABLES.items():
-        rows = tables.get(name, [])
+    # Columns come from the export itself (`columns`, else the first row), so a new cloud column needs no change here.
+    for name, rows in tables.items():
+        cols = list(data.get("columns", {}).get(name) or [])
         cols = cols + [k for k in (rows[0] if rows else {}) if k not in cols]
+        if "id" in cols:
+            cols.remove("id")
+        cols = ["id"] + cols
         allcols = cols + extra.get(name, [])
         for r in rows:
             if name in ("workouts", "health_sessions"):
@@ -178,7 +179,7 @@ def build(data: dict, path: Path):
     db.executescript(VIEWS)
     db.commit()
     db.close()
-    path.parent.mkdir(parents=True, exist_ok=True)
+    os.chmod(tmp, 0o600)
     os.replace(tmp, path)
 
 
@@ -186,12 +187,28 @@ def ensure(args) -> sqlite3.Connection:
     stale = not CACHE.exists() or time.time() - CACHE.stat().st_mtime > MAX_AGE_S
     if getattr(args, "refresh", False) or (stale and not getattr(args, "offline", False)):
         CACHE.parent.mkdir(parents=True, exist_ok=True)
-        build(download(), CACHE)
+        os.chmod(CACHE.parent, 0o700)
+        try:
+            build(download(), CACHE)
+        except Unreachable as e:
+            if not CACHE.exists():
+                die(str(e))
+            print(f"warning: {e}; using the local copy from {ago_file()}", file=sys.stderr)
     if not CACHE.exists():
         die("no local copy yet; run without --offline")
+    os.chmod(CACHE, 0o600)
+    # mode=ro is the real guard: the connection cannot write the file. query_only and the timeout are belt and braces.
     db = sqlite3.connect(f"file:{CACHE}?mode=ro", uri=True)
     db.row_factory = sqlite3.Row
+    db.execute("PRAGMA query_only = 1")
+    deadline = time.monotonic() + QUERY_TIMEOUT_S
+    db.set_progress_handler(lambda: 1 if time.monotonic() > deadline else 0, 100_000)
     return db
+
+
+def ago_file() -> str:
+    mins = int((time.time() - CACHE.stat().st_mtime) / 60)
+    return f"{mins} minutes ago" if mins < 120 else f"{mins // 60} hours ago"
 
 
 # ---------------- Output ----------------
@@ -306,13 +323,14 @@ def cmd_status(args):
 def cmd_query(args):
     db = ensure(args)
     sql = args.sql.strip().rstrip(";")
-    if not sql.lower().startswith(("select", "with", "pragma")):
-        die("only SELECT / WITH / PRAGMA queries (the copy is read-only anyway)")
+    if not sql.lower().startswith(("select", "with")):
+        die("queries must start with SELECT or WITH (the copy is opened read-only, so nothing can change it anyway)")
     try:
         cur = db.execute(sql)
+        rows = cur.fetchmany(args.limit + 1)
     except sqlite3.Error as e:
-        die(f"SQL error: {e}\nTip: run `schema` to see the columns.")
-    rows = cur.fetchmany(args.limit + 1)
+        hint = "the query took longer than %d s and was stopped" % QUERY_TIMEOUT_S if "interrupted" in str(e) else "run `schema` to see the columns"
+        die(f"SQL error: {e}\nTip: {hint}.")
     more = len(rows) > args.limit
     table(rows[: args.limit], [d[0] for d in cur.description], args.format)
     if more and args.format == "table":

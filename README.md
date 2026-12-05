@@ -23,7 +23,7 @@ A workout tracker for Android in the spirit of Strong, built with Jetpack Compos
 - Typo check: finishing with a set far beyond your best (225 kg for 22.5, 100 reps for 10) asks whether it's right before it becomes an unbeatable record. Editing or deleting an old workout re-awards trophies on the workouts after it.
 - Estimated finish time ("done ~7:40 PM") from your usual pace per set, in the workout header and notification.
 - Forgot to finish? After 20 minutes with no set ticked (an hour if none has been) you get a "Still training?" notification, and a workout finished more than 10 minutes after its last set ends one rest after that set. Once every set is ticked, the workout ends at the last one however late you finish, and the Done page says when the duration was cut back.
-- Effort: after ticking a working set, a "Reps left?" row asks for reps in reserve (0–4+), with a guess from your best est. 1RM marked "~". Only tapped answers are saved; change them from the set-number menu, or turn the question off in Settings. Easy sets (3+ in reserve) make targets jump twice as far, and effort counts towards plateau detection, so a lift that's getting harder shows up before the numbers drop. Strong's RPE column imports as RIR.
+- Effort: after ticking a working set, a "Reps left?" row asks for reps in reserve (0–4+), with a guess from your best est. 1RM marked "~". Only tapped answers are saved; change them from the set-number menu, or turn the question off in Settings. Easy sets (3+ in reserve) make targets jump twice as far, and effort counts towards plateau detection, so a lift that's getting harder shows up before the numbers drop.
 - Rep targets (double progression): give an exercise a rep range and each working set suggests last time's weight with one more rep; once every set reaches the top, the weight goes up (2.5 kg / 5 lb by default, or your own step) and reps reset. Assisted exercises take assistance off instead. Targets replace stale template numbers.
 - "Ready to progress" badge: an exercise earns it when every working set meets its goal (the top of the rep range, the reps a template started the set with, or the time a duration set's timer ran to), and keeps it until a session falls short again, which the first heavier or longer one usually does.
 - Set timer for duration sets: counts up to the time typed into the set (else last time's), with a tick and a short buzz where last time ended.
@@ -48,7 +48,6 @@ A workout tracker for Android in the spirit of Strong, built with Jetpack Compos
 - Health Connect: finished workouts are written as exercise sessions (strength, calisthenics or the cardio type), body weight and body fat go both ways, and edits and deletes follow. Weight from scales and other apps comes in, including deletions. The profile shows the last week's cardio against 150 minutes, and today's steps, sleep and heart figures against the week before. Tap that card for the health history: pick a metric (sleep, steps, resting heart rate, HRV, heart rate, SpO2, active calories, distance) and 30 days, 90 days or a year for its daily average, change against the period before and a trend chart, then every day below, newest first; tap a day for its full breakdown and other apps' workouts. Steps, resting heart rate, sleep and other apps' workouts are also stored per day (two years back on first connect, then the last two weeks refreshed on each open and every few hours in the background), so they sync to the cloud. Heart rate (daily range and during each workout), SpO2, HRV, active calories, distance and sleep stages come in too, and when several apps write the same data a band's or watch's app (e.g. Gadgetbridge for a Huawei band) is preferred over the phone's estimates (Settings → Preferred source).
 
 **Data**
-- Import from Strong: in Strong go to Settings → Export data, then pick the CSV in Stronger's Settings. Both the older comma and newer semicolon formats work. Exercises are matched by name, unknown ones become custom exercises, and records are recalculated. Re-importing skips workouts already present.
 - Back up everything (including measurements) to a JSON file and restore it on any phone.
 - kg or lbs (stored internally as kg), default rest, weekly goal, bar weight and available plates.
 - Cloud sync: mirror everything to your own Stronger server (a Cloudflare Worker over D1) and browse it in a Material 3 web app (including a Health page for steps, sleep, resting heart rate and other apps' workouts). It syncs by itself a few seconds after any change and checks in every few hours, sending only the rows that changed; see `cloud/`.
@@ -58,19 +57,19 @@ A workout tracker for Android in the spirit of Strong, built with Jetpack Compos
 Requires JDK 21 and the Android SDK (compileSdk 37). The phone needs Android 13+.
 
 ```bash
-export JAVA_HOME=/usr/lib/jvm/java-21-openjdk
-./gradlew testDebugUnitTest assembleRelease --no-daemon --max-workers=2 -Dorg.gradle.jvmargs=-Xmx2g
+scripts/check.sh                                   # schema guard, unit tests, debug build
+./gradlew assembleRelease --no-daemon              # release APK
 adb install -r app/build/outputs/apk/release/app-release.apk
 ```
 
-The release build is signed with the debug key so it installs locally.
+Low-memory settings (`--no-daemon`, 2 workers, 1.5 GB heap) are in `gradle.properties`; point Gradle at JDK 21 with `org.gradle.java.home` in `~/.gradle/gradle.properties` if it isn't the default. The release build is signed with the debug key so it installs locally, unless a gitignored `keystore.properties` exists, in which case it uses that release key.
 
 ## Layout
 
 ```
 app/src/main/java/app/stronger/
   data/      Room entities + DAOs, repository, the live workout (ActiveWorkout), pure session edits
-             and records (SessionOps), targets, plateaus and trends (Insights), settings (DataStore), Strong CSV import and JSON backup
+             and records (SessionOps), targets, plateaus and trends (Insights), settings (DataStore), and JSON backup
   health/    HealthSync (Health Connect read/write) and the privacy screen it links to
   service/   WorkoutService: foreground notification / Live Update and rest alerts
   ui/        Navigation, theme, formatting, charts and one package per tab

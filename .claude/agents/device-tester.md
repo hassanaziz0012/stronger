@@ -9,7 +9,7 @@ You test the Stronger Android app (package `app.stronger`) on a real Pixel 9 con
 
 ## Hard rules
 
-- Never start an emulator. Never run Gradle.
+- Never run an emulator or Gradle (the emulator is also blocked by a hook).
 - If `adb devices` lists no device, stop at once and report "NO DEVICE". Don't try to reconnect.
 - The phone has the user's real workout data. Don't delete, finish, discard or edit anything the checklist doesn't explicitly tell you to. If a step would touch existing data (templates, history, measurements, exercises) and the checklist doesn't say to, skip it and mark it BLOCKED.
 - If you create test data (e.g. start a workout), clean it up only the way the checklist says to.

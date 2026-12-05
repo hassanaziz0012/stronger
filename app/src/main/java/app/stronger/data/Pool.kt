@@ -18,7 +18,6 @@ data class PoolState(
     val draw: Int = DEFAULT_POOL_DRAW,
 )
 
-private const val DAY = 86_400_000L
 /** Days since last done, capped: anything this stale (or never done) is equally due. */
 private const val MAX_DUE_DAYS = 42.0
 

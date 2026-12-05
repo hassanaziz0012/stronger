@@ -104,8 +104,14 @@ fun countsVolume(e: ExerciseEntity?) = e != null && countsVolume(e.tracking, e.i
 fun volumeLiftedKg(sets: Iterable<SetEntity>, counts: (exerciseId: Long) -> Boolean): Double =
     sets.sumOf { if (it.type != SetType.WARMUP && counts(it.exerciseId)) it.volumeKg else 0.0 }
 
-fun Session.volumeKg(exercise: (Long) -> ExerciseEntity?) = exercises.filter { countsVolume(exercise(it.exerciseId)) }.sumOf { ex ->
-    ex.sets.filter { it.done && it.type != SetType.WARMUP }.sumOf { (it.weightKg ?: 0.0) * (it.reps ?: 0) }
+/** [volumeLiftedKg] from the per-exercise totals SQL already summed (warm-ups left out). */
+fun totalVolumeKg(byExercise: Iterable<ExerciseVolume>, counts: (exerciseId: Long) -> Boolean): Double =
+    byExercise.sumOf { if (counts(it.exerciseId)) it.volumeKg else 0.0 }
+
+/** Volume of the ticked sets of this workout, by the same rule as [volumeLiftedKg]. */
+fun Session.volumeKg(exercise: (Long) -> ExerciseEntity?): Double {
+    val done = exercises.flatMapIndexed { i, ex -> ex.sets.filter { it.done }.mapIndexed { j, s -> s.toSetEntity(0, ex.exerciseId, i, j) } }
+    return volumeLiftedKg(done) { countsVolume(exercise(it)) }
 }
 
 // ---- Assisted ----
@@ -350,6 +356,9 @@ data class Bests(
 
 private fun counts(type: SetType) = type != SetType.WARMUP
 
+/** A record needs to beat the old best by more than float noise. */
+private fun beatsBest(value: Double, best: Double) = value > best + 1e-9
+
 /** The least assistance among sets with reps and a weight typed in. */
 private fun <T> List<T>.leastAssist(reps: (T) -> Int?, kg: (T) -> Double?): Double? =
     filter { (reps(it) ?: 0) > 0 }.mapNotNull(kg).minOrNull()
@@ -387,12 +396,12 @@ fun computePrMasks(sets: List<SessionSet>, tracking: TrackingType, previous: Bes
         val candidates = sets.filter { it.done && counts(it.type) }
         fun mark(bit: Int, value: (SessionSet) -> Double, prev: Double) {
             val best = candidates.maxByOrNull(value) ?: return
-            if (value(best) > prev + 1e-9) masks[best.key] = (masks[best.key] ?: 0) or bit
+            if (beatsBest(value(best), prev)) masks[best.key] = (masks[best.key] ?: 0) or bit
         }
         when {
             tracking == TrackingType.WEIGHT_REPS && assisted -> {
                 val least = candidates.filter { (it.reps ?: 0) > 0 && it.weightKg != null }.minByOrNull { it.weightKg!! }
-                if (least != null && (previous.assist == null || least.weightKg!! < previous.assist - 1e-9)) {
+                if (least != null && (previous.assist == null || beatsBest(previous.assist, least.weightKg!!))) {
                     masks[least.key] = (masks[least.key] ?: 0) or Pr.ASSIST
                 }
                 mark(Pr.REPS, { (it.straightReps ?: 0).toDouble() }, previous.reps.toDouble())
@@ -464,8 +473,8 @@ fun recordChance(ex: SessionExercise, index: Int, hint: SessionSet?, tracking: T
     val typed = set.weightKg ?: hint?.weightKg
     val w = typed ?: 0.0
     fun beats(r: Int) = when {
-        tracking == TrackingType.WEIGHT_REPS && assisted -> (typed != null && (b.assist == null || typed < b.assist - 1e-9)) || r > b.reps
-        tracking == TrackingType.WEIGHT_REPS -> w > 0 && (w > b.weight + 1e-9 || estimatedOneRepMax(w, r) > b.oneRm + 1e-9 || w * r > b.volume + 1e-9)
+        tracking == TrackingType.WEIGHT_REPS && assisted -> (typed != null && (b.assist == null || beatsBest(b.assist, typed))) || r > b.reps
+        tracking == TrackingType.WEIGHT_REPS -> w > 0 && (beatsBest(w, b.weight) || beatsBest(estimatedOneRepMax(w, r), b.oneRm) || beatsBest(w * r, b.volume))
         tracking == TrackingType.REPS -> r > b.reps
         else -> false
     }
@@ -589,7 +598,7 @@ fun Session.lastActivityAt(): Long =
 fun Session.realEnd(now: Long, restSeconds: (SessionExercise) -> Int): Long {
     val all = exercises.flatMap { it.sets }
     if (all.isNotEmpty() && all.all { it.done && it.doneAt != null }) {
-        return all.maxOf { it.doneAt!! }.coerceIn(startedAt, now)
+        return all.maxOf { it.doneAt!! }.coerceAtMost(now).coerceAtLeast(startedAt)
     }
     var last: Pair<Long, SessionExercise>? = null
     exercises.forEach { ex ->
@@ -597,5 +606,5 @@ fun Session.realEnd(now: Long, restSeconds: (SessionExercise) -> Int): Long {
     }
     val (at, ex) = last ?: return now
     if (now - at <= FORGOTTEN_AFTER_MS) return now
-    return (at + restSeconds(ex).coerceIn(0, 300) * 1000L).coerceIn(startedAt, now)
+    return (at + restSeconds(ex).coerceIn(0, 300) * 1000L).coerceAtMost(now).coerceAtLeast(startedAt)
 }

@@ -44,6 +44,10 @@ class ActiveWorkout(context: Context, private val repo: Repository, private val 
     val pace: StateFlow<Long?> = _pace.asStateFlow()
     private val _exercises = mutableMapOf<Long, ExerciseEntity>()
 
+    private val _saveFailed = MutableStateFlow(false)
+    /** True while the latest state couldn't be written to disk, so a crash now would lose the workout. */
+    val saveFailed: StateFlow<Boolean> = _saveFailed.asStateFlow()
+
     private var unit = WeightUnit.KG
     private var countdownSeconds = AppSettings().setCountdownSeconds
     private var goalGraceSeconds = AppSettings().goalGraceSeconds
@@ -51,7 +55,7 @@ class ActiveWorkout(context: Context, private val repo: Repository, private val 
     init {
         // One writer, always the latest state: a conflated StateFlow collected in order, so an
         // older snapshot can never land after a newer one (or after the file is deleted).
-        scope.launch(Dispatchers.IO) { _session.collect { mirror.save(it) } }
+        scope.launch(Dispatchers.IO) { _session.collect { _saveFailed.value = !mirror.save(it) } }
         _session.value?.let { loaded ->
             // Killed after saving but before clearing the file: it's already in history.
             scope.launch {
@@ -72,14 +76,17 @@ class ActiveWorkout(context: Context, private val repo: Repository, private val 
     }
 
     override fun update(f: (Session) -> Session) {
+        var withNewExercise: Session? = null
         _session.update { current ->
+            withNewExercise = null // the lambda can run more than once
             current?.let { old ->
                 val new = f(old)
                 val known = old.exercises.map { it.exerciseId }.toSet()
-                if (new.exercises.any { it.exerciseId !in known }) refreshHistory(new)
+                if (new.exercises.any { it.exerciseId !in known }) withNewExercise = new
                 withPrs(new).withoutStaleTimer()
             }
         }
+        withNewExercise?.let { refreshHistory(it) }
     }
 
     /** Drops the set timer once its set is deleted or its exercise removed. */
@@ -102,16 +109,20 @@ class ActiveWorkout(context: Context, private val repo: Repository, private val 
         scope.launch {
             val ids = s.exercises.map { it.exerciseId }.distinct()
             ids.forEach { id -> if (id !in _exercises) repo.getExercise(id)?.let { _exercises[id] = it } }
-            val previous = repo.previousSets(ids, before = s.startedAt)
-            _previous.value = previous
-            _bests.value = repo.bests(ids, before = s.startedAt)
+            val history = repo.history(ids, before = s.startedAt)
             val (workouts, setCounts) = repo.workoutsWithSetCounts()
             val templateName = s.templateId?.let { repo.template(it)?.name } ?: s.name
-            _pace.value = millisPerSet(workouts.filter { it.startedAt < s.startedAt }, setCounts, s.templateId, templateName)
+            val pace = millisPerSet(workouts.filter { it.startedAt < s.startedAt }, setCounts, s.templateId, templateName)
+            // Discarded or replaced by another workout while loading: these results belong to the old one.
+            if (_session.value?.startedAt != s.startedAt) return@launch
+            _previous.value = history.previous
+            _bests.value = history.bests
+            _pace.value = pace
             _session.update { current ->
-                val targeted = { id: Long -> _exercises[id]?.repTarget(unit) != null && !previous[id].isNullOrEmpty() }
-                current?.let { if (starting) it.withGoals { id -> _exercises[id]?.tracking } else it }
-                    ?.let { if (fromTemplate) it.clearForTargets(s, targeted) else it }?.let(::withPrs)
+                val targeted = { id: Long -> _exercises[id]?.repTarget(unit) != null && !history.previous[id].isNullOrEmpty() }
+                if (current == null || current.startedAt != s.startedAt) current
+                else current.let { if (starting) it.withGoals { id -> _exercises[id]?.tracking } else it }
+                    .let { if (fromTemplate) it.clearForTargets(s, targeted) else it }.let(::withPrs)
             }
         }
     }
@@ -123,19 +134,26 @@ class ActiveWorkout(context: Context, private val repo: Repository, private val 
         val index = ex.sets.indexOfFirst { it.key == setKey }
         if (index < 0) return
         val set = ex.sets[index]
-        if (!set.done && s.setTimer?.setKey == setKey) return finishSetTimer()
-        if (set.done) {
-            // An unticked timed set shows its goal again, ready for another go with the timer.
-            val timed = _exercises[ex.exerciseId]?.tracking == TrackingType.DURATION
-            update { it.updateSet(exKey, setKey) { x -> x.copy(done = false, rir = null, doneAt = null, seconds = if (timed) x.goal ?: x.seconds else x.seconds) } }
-            return
+        when {
+            !set.done && s.setTimer?.setKey == setKey -> finishSetTimer()
+            set.done -> untickSet(ex, setKey)
+            else -> tickSet(s, ex, index, set)
         }
+    }
+
+    /** An unticked timed set shows its goal again, ready for another go with the timer. */
+    private fun untickSet(ex: SessionExercise, setKey: Long) {
+        val timed = _exercises[ex.exerciseId]?.tracking == TrackingType.DURATION
+        update { it.updateSet(ex.key, setKey) { x -> x.copy(done = false, rir = null, doneAt = null, seconds = if (timed) x.goal ?: x.seconds else x.seconds) } }
+    }
+
+    /** Ticks a set, filling its blanks from its target or last time, and starts the rest unless a superset partner is still to come. */
+    private fun tickSet(s: Session, ex: SessionExercise, index: Int, set: SessionSet) {
         val hint = suggestionFor(ex, index, _previous.value[ex.exerciseId], _exercises[ex.exerciseId], unit)
         // Nothing to fill it with (no target, no history): leave it for the lifter to enter numbers.
         if (set.applyHint(hint).isBlank) return
-        update { it.updateSet(exKey, setKey) { x -> x.applyHint(hint).copy(done = true, doneAt = System.currentTimeMillis()) } }
-        val inSuperset = ex.supersetId != null
-        val lastOfGroup = !inSuperset || s.exercises.last { it.supersetId == ex.supersetId }.key == exKey
+        update { it.updateSet(ex.key, set.key) { x -> x.applyHint(hint).copy(done = true, doneAt = System.currentTimeMillis()) } }
+        val lastOfGroup = ex.supersetId == null || s.exercises.last { it.supersetId == ex.supersetId }.key == ex.key
         if (lastOfGroup) scope.launch { startRest(restSecondsFor(ex)) }
     }
 
@@ -269,7 +287,7 @@ data class Finish(val id: Long, val trimmedMs: Long)
 /**
  * The JSON file mirroring the workout in progress. Writes go to a temp file that's then renamed
  * over the real one, so a kill mid-write leaves the last good copy. A file that won't parse is
- * moved aside to `<name>.bad.json` instead of being silently dropped.
+ * moved aside to `<name>.bad-<time>.json` instead of being silently dropped.
  */
 class SessionFile(private val file: File) {
     private val temp = File(file.parentFile, file.name + ".tmp")
@@ -277,22 +295,35 @@ class SessionFile(private val file: File) {
     fun load(): Session? {
         if (!file.exists()) return null
         return runCatching { AppJson.decodeFromString<Session>(file.readText()) }.getOrElse {
-            runCatching { file.renameTo(File(file.parentFile, file.nameWithoutExtension + ".bad.json")) }
+            keepAside()
             null
         }
     }
 
-    fun save(s: Session?) {
+    /** Moves the unreadable file to a timestamped `.bad-<time>.json`, keeping the newest few. */
+    private fun keepAside() {
+        val dir = file.parentFile ?: return
+        runCatching { file.renameTo(File(dir, "${file.nameWithoutExtension}.bad-${System.currentTimeMillis()}.json")) }
         runCatching {
-            if (s == null) {
-                file.delete()
-                return
-            }
+            dir.listFiles { f -> f.name.startsWith(file.nameWithoutExtension + ".bad") }
+                ?.sortedByDescending { it.name }?.drop(MAX_BAD_FILES)?.forEach { it.delete() }
+        }
+    }
+
+    /** Writes [s] (or deletes the file for null); returns whether it worked. */
+    fun save(s: Session?): Boolean = runCatching {
+        if (s == null) {
+            file.delete()
+        } else {
             FileOutputStream(temp).use { out ->
                 out.write(AppJson.encodeToString(s).toByteArray())
                 out.fd.sync()
             }
             if (!temp.renameTo(file)) error("rename failed")
         }
+    }.isSuccess
+
+    private companion object {
+        const val MAX_BAD_FILES = 5
     }
 }

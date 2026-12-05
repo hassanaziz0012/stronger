@@ -45,11 +45,14 @@ val ExerciseEntity.focus: List<FocusMetric>
 
 fun encodeFocus(metrics: List<FocusMetric>): String = metrics.joinToString(",") { it.name }
 
-/** The parts of a set the metrics read, from either a live set or a saved one. */
-data class MetricSet(val type: SetType, val weightKg: Double?, val reps: Int?, val seconds: Int?, val distanceKm: Double?)
+/**
+ * The parts of a set the metrics read, from either a live set or a saved one. [straightReps] is the reps before the first
+ * rest-pause: strength metrics (1RM, top weight, max reps) go by it, volume and total reps by [reps].
+ */
+data class MetricSet(val type: SetType, val weightKg: Double?, val reps: Int?, val seconds: Int?, val distanceKm: Double?, val straightReps: Int? = reps)
 
-fun SetEntity.metricSet() = MetricSet(type, weightKg, reps, seconds, distanceKm)
-fun SessionSet.metricSet() = MetricSet(type, weightKg, reps, seconds, distanceKm)
+fun SetEntity.metricSet() = MetricSet(type, weightKg, reps, seconds, distanceKm, straightReps)
+fun SessionSet.metricSet() = MetricSet(type, weightKg, reps, seconds, distanceKm, straightReps)
 
 /** The metric's value over [sets] (warm-ups left out), or null when no set has the numbers it needs. */
 fun FocusMetric.value(sets: List<MetricSet>): Double? {
@@ -57,16 +60,17 @@ fun FocusMetric.value(sets: List<MetricSet>): Double? {
     fun List<Double>.orNull(f: (List<Double>) -> Double) = if (isEmpty()) null else f(this)
     val volumes = work.filter { it.weightKg != null && (it.reps ?: 0) > 0 }.map { it.weightKg!! * it.reps!! }
     val reps = work.mapNotNull { it.reps?.takeIf { r -> r > 0 }?.toDouble() }
+    val straight = work.mapNotNull { it.straightReps?.takeIf { r -> r > 0 }?.toDouble() }
     val secs = work.mapNotNull { it.seconds?.takeIf { s -> s > 0 }?.toDouble() }
     val dist = work.mapNotNull { it.distanceKm?.takeIf { d -> d > 0 } }
     return when (this) {
         FocusMetric.VOLUME_TOTAL -> volumes.orNull { it.sum() }
         FocusMetric.VOLUME_MAX -> volumes.orNull { it.max() }
         FocusMetric.VOLUME_AVG -> volumes.orNull { it.average() }
-        FocusMetric.WEIGHT_MAX -> work.mapNotNull { s -> s.weightKg?.takeIf { (s.reps ?: 0) > 0 } }.orNull { it.max() }
-        FocusMetric.ONE_RM_MAX -> work.map { estimatedOneRepMax(it.weightKg ?: 0.0, it.reps ?: 0) }.filter { it > 0 }.orNull { it.max() }
+        FocusMetric.WEIGHT_MAX -> work.mapNotNull { s -> s.weightKg?.takeIf { (s.straightReps ?: 0) > 0 } }.orNull { it.max() }
+        FocusMetric.ONE_RM_MAX -> work.map { estimatedOneRepMax(it.weightKg ?: 0.0, it.straightReps ?: 0) }.filter { it > 0 }.orNull { it.max() }
         FocusMetric.REPS_TOTAL -> reps.orNull { it.sum() }
-        FocusMetric.REPS_MAX -> reps.orNull { it.max() }
+        FocusMetric.REPS_MAX -> straight.orNull { it.max() }
         FocusMetric.REPS_AVG -> reps.orNull { it.average() }
         FocusMetric.DURATION_TOTAL -> secs.orNull { it.sum() }
         FocusMetric.DURATION_MAX -> secs.orNull { it.max() }

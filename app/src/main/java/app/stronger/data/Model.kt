@@ -173,6 +173,7 @@ data class SessionSet(
     /**
      * What the set aimed for: the reps (seconds, for timed exercises) it started the workout with,
      * or the goal its set timer ran to. Meeting it on every set makes the exercise ready to progress.
+     * Captured when a workout starts and when a set timer starts; `readyToProgress` reads it.
      */
     val goal: Int? = null,
     /** The weight [goal] was to be done at; lifting less (or with more assistance) doesn't meet it. */

@@ -70,27 +70,6 @@ class LogicTest {
         assertEquals(20.0, odd.achieved, 1e-9)
     }
 
-    @Test fun csvParsing() {
-        val line = "\"2024-01-02 18:00:00\",\"Push, Day\",1h 5m,\"Bench Press (Barbell)\",W,60,8,,,\"said \"\"easy\"\"\",,"
-        val c = StrongCsvImporter.parseLine(line, ',')
-        assertEquals("Push, Day", c[1])
-        assertEquals("W", c[4])
-        assertEquals("said \"easy\"", c[9])
-        assertEquals(3900L, StrongCsvImporter.parseDuration("1h 5m", false))
-        assertEquals(2700L, StrongCsvImporter.parseDuration("45m", false))
-        assertEquals(754L, StrongCsvImporter.parseDuration("754", true))
-    }
-
-    @Test fun guessing() {
-        assertEquals(Equipment.DUMBBELL, StrongCsvImporter.guessEquipment("Romanian Deadlift (Dumbbell)", emptyList()))
-        assertEquals(Equipment.DURATION, StrongCsvImporter.guessEquipment("Pike Hold", listOf(Triple(null, null, 30 to null))))
-        assertEquals(Equipment.REPS_ONLY, StrongCsvImporter.guessEquipment("Frog Stand", listOf(Triple(null, null, null to 8))))
-        assertEquals(BodyPart.LEGS, StrongCsvImporter.guessBodyPart("Leg Press"))
-        assertEquals(BodyPart.CORE, StrongCsvImporter.guessBodyPart("Hanging Leg Raise"))
-        assertEquals(BodyPart.SHOULDERS, StrongCsvImporter.guessBodyPart("Pike Hold"))
-        assertEquals(BodyPart.BACK, StrongCsvImporter.guessBodyPart("Dead Arm Hang"))
-    }
-
     @Test fun previousPairsWarmupsSeparately() {
         val prev = listOf(
             SetEntity(workoutId = 1, exerciseId = 1, exerciseIndex = 0, setIndex = 0, type = SetType.WARMUP, weightKg = 30.0, reps = 8),
@@ -238,23 +217,5 @@ class LogicTest {
         )).withGoals { if (it == 1L) TrackingType.WEIGHT_REPS else TrackingType.DURATION }
         assertEquals(listOf(10, null, 90), s.exercises.flatMap { it.sets }.map { it.goal })
         assertEquals(listOf(50.0, null, null), s.exercises.flatMap { it.sets }.map { it.goalKg })
-    }
-
-    @Test fun csvFullParseMultilineNoteAndDecimalComma() {
-        val comma = "Date,Workout Name,Duration,Exercise Name,Set Order,Weight,Reps,Distance,Seconds,Notes,Workout Notes,RPE\n" +
-            "2024-01-02 18:00:00,Push,1h 5m,Bench Press (Barbell),1,60,8,0,0,\"line one\nline \"\"two\"\"\",,8\n" +
-            "2024-01-02 18:00:00,Push,1h 5m,Bench Press (Barbell),2,62.5,6,0,0,,,\n"
-        val (rows, _) = StrongCsvImporter.parseRows(comma, WeightUnit.KG)
-        assertEquals(2, rows.size)
-        assertEquals("line one\nline \"two\"", rows[0].note)
-        assertEquals(2, rows[0].rir)
-        assertEquals(62.5, rows[1].weight!!, 1e-9)
-
-        val semi = "Date;Workout Name;Duration;Exercise Name;Set Order;Weight (kg);Reps;Distance (meters);Seconds;Notes;Workout Notes;RPE\n" +
-            "2024-01-03 10:00:00;Pull;45m;Row;1;22,5;10;0;0;\"a;b\nc\";;\n"
-        val (srows, _) = StrongCsvImporter.parseRows(semi, WeightUnit.KG)
-        assertEquals(1, srows.size)
-        assertEquals(22.5, srows[0].weight!!, 1e-9)
-        assertEquals("a;b\nc", srows[0].note)
     }
 }

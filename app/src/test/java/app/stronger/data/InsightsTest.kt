@@ -139,13 +139,6 @@ class InsightsTest {
         assertEquals(sessionScore(prev(80.0 to 8), TrackingType.WEIGHT_REPS), sessionScore(hard, TrackingType.WEIGHT_REPS), 0.0)
     }
 
-    @Test fun strongRpeBecomesRir() {
-        assertEquals(0, StrongCsvImporter.rpeToRir(10.0))
-        assertEquals(2, StrongCsvImporter.rpeToRir(8.0))
-        assertEquals(RIR_MAX, StrongCsvImporter.rpeToRir(5.0))
-        assertNull(StrongCsvImporter.rpeToRir(0.0))
-    }
-
     @Test fun healthConnectTypes() {
         assertEquals(ExerciseSessionRecord.EXERCISE_TYPE_STRENGTH_TRAINING, HealthSync.exerciseType(listOf("Bench" to Equipment.BARBELL, "Pull Up" to Equipment.REPS_ONLY)))
         assertEquals(ExerciseSessionRecord.EXERCISE_TYPE_CALISTHENICS, HealthSync.exerciseType(listOf("Pull Up" to Equipment.REPS_ONLY, "Dip" to Equipment.WEIGHTED_BODYWEIGHT)))

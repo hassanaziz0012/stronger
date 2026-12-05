@@ -40,6 +40,16 @@ class IssuesFixTest {
         assertEquals(15.0, s.barWeightKg, 1e-9)
     }
 
+    @Test fun aCustomBarSurvivesAUnitRoundTrip() {
+        val s = AppSettings(barWeightKg = 15.0, plates = listOf(20.0, 10.0))
+        val back = s.withUnit(WeightUnit.LB).withUnit(WeightUnit.KG)
+        assertEquals(15.0, back.barWeightKg, 1e-9)
+        assertEquals(listOf(20.0, 10.0), back.plates)
+        assertEquals(WeightUnit.KG, back.unit)
+        // The standard bar goes 20 kg -> 45 lb -> 20 kg.
+        assertEquals(20.0, AppSettings().withUnit(WeightUnit.LB).withUnit(WeightUnit.KG).barWeightKg, 1e-9)
+    }
+
     @Test fun blankSetsAreDetected() {
         assertTrue(SessionSet(key = 1).isBlank)
         assertFalse(SessionSet(key = 1, reps = 5).isBlank)

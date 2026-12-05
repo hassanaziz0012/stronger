@@ -134,8 +134,8 @@ data class MeasurementEntity(
 )
 
 /**
- * One local day of activity and recovery from Health Connect. [id] is the day's epoch day.
- * Sleep belongs to the day you woke up on. Null fields had no data or weren't shared.
+ * One local day of activity and recovery from Health Connect. [id] is the day's epoch day (the
+ * local date's `toEpochDay()`), and sleep counts on the day you woke up. Null fields had no data or weren't shared.
  */
 @Serializable
 @Entity(tableName = "health_days")
@@ -199,6 +199,15 @@ interface HealthDao {
     @Query("SELECT * FROM health_days WHERE id BETWEEN :from AND :to")
     suspend fun days(from: Long, to: Long): List<HealthDayEntity>
 
+    @Query("SELECT * FROM health_days WHERE id BETWEEN :from AND :to ORDER BY id")
+    fun observeDays(from: Long, to: Long): Flow<List<HealthDayEntity>>
+
+    @Query("SELECT * FROM health_days ORDER BY id")
+    fun observeAllDays(): Flow<List<HealthDayEntity>>
+
+    @Query("SELECT * FROM health_sessions ORDER BY startedAt")
+    fun observeAllSessions(): Flow<List<HealthSessionEntity>>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun upsertDays(d: List<HealthDayEntity>)
 
     @Query("DELETE FROM health_days WHERE id IN (:ids)")
@@ -221,10 +230,12 @@ interface HealthDao {
 
     /** Brings days and sessions from [from] on in line with what Health Connect holds now, touching only what changed. */
     @Transaction
-    suspend fun replaceFrom(fromDay: Long, toDay: Long, days: List<HealthDayEntity>, fromMillis: Long, sessions: List<HealthSessionEntity>): Int {
+    suspend fun replaceFrom(fromDay: Long, toDay: Long, days: List<HealthDayEntity>, fromMillis: Long, reported: List<HealthSessionEntity>): Int {
+        // Health Connect can report one record twice; the unique hcId index would fail the whole update.
+        val sessions = reported.distinctBy { it.hcId }
         val oldDays = days(fromDay, toDay).associateBy { it.id }
         val newDays = days.associateBy { it.id }
-        val changedDays = days.filter { oldDays[it.id] != it }
+        val changedDays = newDays.values.filter { oldDays[it.id] != it }
         val goneDays = oldDays.keys.filter { it !in newDays }
         if (changedDays.isNotEmpty()) upsertDays(changedDays)
         if (goneDays.isNotEmpty()) deleteDays(goneDays)
@@ -250,6 +261,12 @@ data class SetWithWorkout(
 
 data class SetCount(val workoutId: Long, val sets: Int)
 
+/** When an exercise was last done in workouts started from one template. */
+data class ExerciseLastDone(val exerciseId: Long, val lastAt: Long)
+
+/** Non-warm-up volume (weight x reps) logged for one exercise, all time. */
+data class ExerciseVolume(val exerciseId: Long, val volumeKg: Double)
+
 data class ExerciseUsage(val exerciseId: Long, val workouts: Int, val lastAt: Long)
 
 @Dao
@@ -268,9 +285,6 @@ interface ExerciseDao {
 
     @Query("SELECT * FROM exercises WHERE id = :id")
     suspend fun get(id: Long): ExerciseEntity?
-
-    @Query("SELECT COUNT(*) FROM exercises")
-    suspend fun count(): Int
 
     @Insert suspend fun insert(e: ExerciseEntity): Long
     @Insert suspend fun insertAll(e: List<ExerciseEntity>): List<Long>
@@ -300,11 +314,28 @@ interface WorkoutDao {
     @Query("SELECT COUNT(*) FROM workouts")
     suspend fun count(): Int
 
-    @Query("SELECT * FROM sets ORDER BY workoutId, exerciseIndex, setIndex")
-    fun observeAllSets(): Flow<List<SetEntity>>
-
     @Query("SELECT * FROM sets")
     suspend fun allSets(): List<SetEntity>
+
+    /** Sets of workouts started at or after [from], ordered by workout, exercise and set. */
+    @Query(
+        """SELECT * FROM sets WHERE workoutId IN (SELECT id FROM workouts WHERE startedAt >= :from)
+           ORDER BY workoutId, exerciseIndex, setIndex"""
+    )
+    fun observeSetsSince(from: Long): Flow<List<SetEntity>>
+
+    /** The [limit] newest sets that set a record (newest workout first). */
+    @Query(
+        """SELECT s.* FROM sets s JOIN workouts w ON w.id = s.workoutId WHERE s.prMask != 0
+           ORDER BY w.startedAt DESC, s.workoutId, s.exerciseIndex, s.setIndex LIMIT :limit"""
+    )
+    fun observeRecentRecords(limit: Int): Flow<List<SetEntity>>
+
+    @Query(
+        """SELECT exerciseId, SUM(IFNULL(weightKg, 0) * IFNULL(reps, 0)) AS volumeKg
+           FROM sets WHERE type != 'WARMUP' GROUP BY exerciseId"""
+    )
+    fun observeVolumeByExercise(): Flow<List<ExerciseVolume>>
 
     @Query("SELECT * FROM sets WHERE workoutId = :workoutId ORDER BY exerciseIndex, setIndex")
     fun observeSets(workoutId: Long): Flow<List<SetEntity>>
@@ -328,6 +359,12 @@ interface WorkoutDao {
 
     @Query("SELECT workoutId, COUNT(*) AS sets FROM sets GROUP BY workoutId")
     suspend fun setCounts(): List<SetCount>
+
+    @Query(
+        """SELECT s.exerciseId AS exerciseId, MAX(w.startedAt) AS lastAt
+           FROM sets s JOIN workouts w ON w.id = s.workoutId WHERE w.templateId = :templateId GROUP BY s.exerciseId"""
+    )
+    suspend fun lastDoneFrom(templateId: Long): List<ExerciseLastDone>
 
     @Insert suspend fun insert(w: WorkoutEntity): Long
     @Insert suspend fun insertSets(s: List<SetEntity>)
@@ -401,9 +438,6 @@ interface MeasurementDao {
 
     @Query("SELECT * FROM measurements")
     suspend fun all(): List<MeasurementEntity>
-
-    @Query("SELECT * FROM measurements WHERE id = :id")
-    suspend fun get(id: Long): MeasurementEntity?
 
     @Insert suspend fun insert(m: MeasurementEntity): Long
     @Update suspend fun update(m: MeasurementEntity)

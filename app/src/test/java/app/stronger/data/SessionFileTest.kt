@@ -33,7 +33,25 @@ class SessionFileTest {
         val file = File(tmp.root, "active_session.json").apply { writeText("{\"name\":\"Pu") }
         assertNull(SessionFile(file).load())
         assertFalse(file.exists())
-        assertTrue(File(tmp.root, "active_session.bad.json").readText().startsWith("{\"name\""))
+        assertTrue(bad().single().readText().startsWith("{\"name\""))
+    }
+
+    private fun bad() = tmp.root.listFiles { f -> f.name.startsWith("active_session.bad") }!!.toList()
+
+    @Test fun eachBrokenFileIsKeptAndOnlyTheNewestFewSurvive() {
+        val file = File(tmp.root, "active_session.json")
+        repeat(8) { i ->
+            file.writeText("{\"broken\":$i")
+            assertNull(SessionFile(file).load())
+            Thread.sleep(2)
+        }
+        assertEquals(5, bad().size)
+        assertTrue(bad().any { it.readText().endsWith("7") })
+    }
+
+    @Test fun saveReportsFailure() {
+        assertTrue(SessionFile(File(tmp.root, "active_session.json")).save(session))
+        assertFalse(SessionFile(File(tmp.root, "missing/dir/active_session.json")).save(session))
     }
 
     @Test fun aLeftoverTempFileDoesNotReplaceTheLastGoodCopy() {

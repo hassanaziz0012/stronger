@@ -21,6 +21,20 @@ class FocusPoolTest {
         assertEquals(100.0, FocusMetric.WEIGHT_MAX.value(sets)!!, 1e-9)
     }
 
+    @Test fun strengthMetricsGoByStraightRepsButVolumeAndTotalRepsCountEverything() {
+        // 5 straight reps, then 3 more after a rest-pause.
+        val paused = SessionSet(key = 1, weightKg = 100.0, reps = 8, pauseReps = listOf(3), done = true).metricSet()
+        val plain = set(100.0, 6)
+        assertEquals(5, paused.straightReps)
+        assertEquals(5.0, FocusMetric.REPS_MAX.value(listOf(paused))!!, 1e-9)
+        assertEquals(estimatedOneRepMax(100.0, 5), FocusMetric.ONE_RM_MAX.value(listOf(paused))!!, 1e-9)
+        assertEquals(800.0, FocusMetric.VOLUME_TOTAL.value(listOf(paused))!!, 1e-9)
+        assertEquals(8.0, FocusMetric.REPS_TOTAL.value(listOf(paused))!!, 1e-9)
+        assertEquals(6.0, FocusMetric.REPS_MAX.value(listOf(paused, plain))!!, 1e-9)
+        // A set that was all rest-pause reps has no straight reps, so it can't set a top weight.
+        assertNull(FocusMetric.WEIGHT_MAX.value(listOf(SessionSet(key = 2, weightKg = 120.0, reps = 3, pauseReps = listOf(3)).metricSet())))
+    }
+
     @Test fun changeIsAgainstLastSession() {
         val r = focusReadings(listOf(FocusMetric.VOLUME_TOTAL), listOf(set(100.0, 11)), listOf(set(100.0, 10))).single()
         assertEquals(10.0, r.changePct!!, 1e-9)

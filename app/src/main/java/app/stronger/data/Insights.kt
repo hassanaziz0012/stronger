@@ -7,6 +7,7 @@ import java.time.YearMonth
 import java.time.ZoneId
 import java.time.temporal.ChronoUnit
 import java.time.temporal.TemporalAdjusters
+import kotlin.math.abs
 import kotlin.math.exp
 
 /**
@@ -14,7 +15,7 @@ import kotlin.math.exp
  * workout, weekly-goal nudges and monthly recaps.
  */
 
-private const val DAY = 86_400_000L
+internal const val DAY = 86_400_000L
 
 enum class Trend { PROGRESSING, STALLED, REGRESSING }
 
@@ -110,7 +111,7 @@ fun smoothedTrend(points: List<Pair<Long, Double>>, halfLifeDays: Double = 10.0)
     var last = sorted.first().first
     return sorted.map { (t, v) ->
         val days = (t - last).coerceAtLeast(0) / DAY.toDouble()
-        val keep = exp(-days * kotlin.math.ln(2.0) / halfLifeDays).coerceAtMost(0.9)
+        val keep = exp(-days * kotlin.math.ln(2.0) / halfLifeDays)
         trend = trend * keep + v * (1 - keep)
         last = t
         t to trend
@@ -201,13 +202,20 @@ fun goalNudge(days: List<LocalDate>, goal: Int, streak: Int, today: LocalDate, f
 }
 
 /**
- * When you usually start training, in minutes after midnight: the median start of your workouts
- * in the last 60 days, or null with fewer than 3.
+ * When you usually start training, in minutes after midnight: the circular median start of your
+ * workouts in the last 60 days (so 23:50 and 00:10 average to midnight, not noon), or null with
+ * fewer than 3.
  */
 fun usualStartMinute(startTimes: List<Long>, zone: ZoneId, now: Long = System.currentTimeMillis()): Int? {
     val recent = startTimes.filter { it >= now - 60 * DAY }
     if (recent.size < 3) return null
-    return recent.map { Instant.ofEpochMilli(it).atZone(zone).let { t -> t.hour * 60 + t.minute } }.median()
+    return circularMedianMinute(recent.map { Instant.ofEpochMilli(it).atZone(zone).let { t -> t.hour * 60 + t.minute } })
+}
+
+/** The minute of day (0 until 1440) with the least total distance around the clock to all of [minutes]; ties go to the later one. */
+internal fun circularMedianMinute(minutes: List<Int>): Int? {
+    fun gap(a: Int, b: Int) = abs(a - b).let { minOf(it, 1440 - it) }
+    return minutes.minWithOrNull(compareBy<Int>({ c -> minutes.sumOf { gap(c, it) } }, { -it }))
 }
 
 // ---- Monthly recap ----

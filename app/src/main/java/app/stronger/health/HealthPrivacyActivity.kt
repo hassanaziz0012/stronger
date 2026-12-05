@@ -39,8 +39,8 @@ class HealthPrivacyActivity : ComponentActivity() {
                     Column(Modifier.padding(padding).padding(horizontal = 24.dp).verticalScroll(rememberScrollState())) {
                         listOf(
                             "What's written" to "Each workout you finish, as an exercise session with its name, time and exercises, plus the body weight and body fat you log in Stronger. Editing or deleting them in Stronger updates Health Connect too.",
-                            "What's read" to "Weight and body fat from scales and other apps, so your trend is complete. Cardio sessions, steps, resting heart rate and sleep from the last week, shown on your profile.",
-                            "Where it goes" to "Nowhere. Stronger has no account or server: everything stays on this phone, in Health Connect and in backups you save yourself.",
+                            "What's read" to "Weight, body fat, exercise sessions from other apps, steps, sleep (with stages), resting and total heart rate, heart rate variability, blood oxygen (SpO2), active calories and distance. On first connect Stronger reads up to two years back; after that it reads what's new. It's shown on your profile and health screens.",
+                            "Where it goes" to "Nowhere by default: it stays on this phone, in Health Connect and in backups you save yourself. If you set up your own cloud server in Stronger's settings, a copy is sent to that server.",
                             "Turning it off" to "Switch Health Connect off in Stronger's settings, or remove Stronger's access in Health Connect. Data already written stays there until you delete it.",
                         ).forEach { (title, body) ->
                             VSpace(16.dp)

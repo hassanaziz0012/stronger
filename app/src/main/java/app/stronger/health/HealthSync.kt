@@ -23,7 +23,6 @@ import androidx.health.connect.client.records.WeightRecord
 import androidx.health.connect.client.records.metadata.DataOrigin
 import androidx.health.connect.client.records.metadata.Metadata
 import androidx.health.connect.client.request.AggregateGroupByPeriodRequest
-import androidx.health.connect.client.request.AggregateRequest
 import androidx.health.connect.client.request.ChangesTokenRequest
 import androidx.health.connect.client.request.ReadRecordsRequest
 import androidx.health.connect.client.time.TimeRangeFilter
@@ -267,7 +266,10 @@ class HealthSync(
             if (existing == null) { dao.insert(m); count++ } else dao.update(m.copy(id = existing.id))
         }
 
+        // A token only covers the types granted when it was made, so a type granted later needs a fresh one.
+        val typeSet = types.map { it.simpleName.orEmpty() }.sorted().joinToString(",")
         var token = settings.healthToken()
+        if (dailyPrefs.getString(K_TOKEN_TYPES, null) != typeSet) token = null
         if (token != null) {
             while (true) {
                 val response = client.getChanges(token!!)
@@ -291,6 +293,7 @@ class HealthSync(
             if (types.size == 2) dao.hcIds().filter { it !in seen }.forEach { dao.deleteByHcId(it) }
         }
         settings.setHealthToken(token)
+        dailyPrefs.edit().putString(K_TOKEN_TYPES, typeSet).apply()
         count
     }
 
@@ -358,8 +361,12 @@ class HealthSync(
                 )
             } else emptyList()
 
-        val days = dailySummaries(first, today, z, steps, heart, nights, sessions, Extras(hr, spo2, hrv, kcal, distance, stepSources))
-        val changed = db.health().replaceFrom(first.toEpochDay(), today.toEpochDay(), days, fromInstant.toEpochMilli(), sessions)
+        val computed = dailySummaries(first, today, z, steps, heart, nights, sessions, Extras(hr, spo2, hrv, kcal, distance, stepSources))
+        // A metric we can't read (permission revoked) comes back empty; keep what's stored for it instead of erasing it.
+        val kept = Readable(readSteps, readHeart, readSleep, readSessions, readHr, readSpo2, readHrv, readKcal, readDistance)
+        val days = if (kept.all) computed else keepUnreadable(computed, db.health().days(first.toEpochDay(), today.toEpochDay()), kept)
+        val storedSessions = if (readSessions) sessions else db.health().sessionsFrom(fromInstant.toEpochMilli())
+        val changed = db.health().replaceFrom(first.toEpochDay(), today.toEpochDay(), days, fromInstant.toEpochMilli(), storedSessions)
         if (full) dailyPrefs.edit().putBoolean(K_BACKFILLED, true).apply()
         val measured = if (readHr) {
             val n = storeWorkoutHeartRate(fromInstant.toEpochMilli(), all = full || !dailyPrefs.getBoolean(K_WORKOUT_HR, false))
@@ -383,19 +390,6 @@ class HealthSync(
             changed++
         }
         return changed
-    }
-
-    private suspend fun <T : Any> perDay(metric: androidx.health.connect.client.aggregate.AggregateMetric<T>, from: LocalDateTime, to: LocalDateTime): Map<LocalDate, T> {
-        val out = mutableMapOf<LocalDate, T>()
-        // Health Connect caps how much one grouped request covers, so go a few months at a time.
-        var start = from
-        while (start < to) {
-            val end = minOf(start.plusDays(90), to)
-            client.aggregateGroupByPeriod(AggregateGroupByPeriodRequest(setOf(metric), TimeRangeFilter.between(start, end), Period.ofDays(1)))
-                .forEach { g -> g.result[metric]?.let { out[g.startTime.toLocalDate()] = it } }
-            start = end
-        }
-        return out
     }
 
     /** The apps to prefer: wearables' by default, the one picked in settings, or none for Health Connect's merged figures. */
@@ -436,6 +430,9 @@ class HealthSync(
      * Heart rate between [start] and [end] (a workout), preferring a wearable's samples; null without data.
      * Reads the samples rather than aggregating: bands (Gadgetbridge) write hours-long records, and
      * Health Connect's aggregate finds nothing in a window that only covers part of one.
+     * Reads start a day early because they only return records starting inside the window.
+     * [collectDaily] re-measures the last [RECENT_DAYS] days' workouts each run (a band uploads late),
+     * and older workouts without a figure once.
      */
     suspend fun heartRateDuring(start: Long, end: Long): HeartDay? {
         if (!available || !settings.current().healthConnect || !canRead(HeartRateRecord::class)) return null
@@ -488,6 +485,7 @@ class HealthSync(
         private val syncLock = Mutex()
 
         /** v2 re-reads history once for heart rate, SpO2, HRV, calories, distance and sleep stages. */
+        private const val K_TOKEN_TYPES = "hc_token_types"
         private const val K_BACKFILLED = "backfilled_v2"
 
         /** Set once every past workout has been checked for heart rate. */
@@ -539,6 +537,48 @@ class HealthSync(
             val start: Long, val end: Long, val asleepMinutes: Int,
             val origin: String = "", val deep: Int = 0, val light: Int = 0, val rem: Int = 0, val awake: Int = 0,
         )
+
+        /** Which daily metrics can be read right now. */
+        private data class Readable(
+            val steps: Boolean, val heart: Boolean, val sleep: Boolean, val sessions: Boolean, val hr: Boolean,
+            val spo2: Boolean, val hrv: Boolean, val kcal: Boolean, val distance: Boolean,
+        ) {
+            val all get() = steps && heart && sleep && sessions && hr && spo2 && hrv && kcal && distance
+        }
+
+        /** [fresh] rows, with the stored values of every metric that [r] says couldn't be read. */
+        private fun keepUnreadable(fresh: List<HealthDayEntity>, old: List<HealthDayEntity>, r: Readable): List<HealthDayEntity> {
+            val newById = fresh.associateBy { it.id }
+            return (newById.keys + old.map { it.id }).sorted().mapNotNull { id ->
+                val o = old.firstOrNull { it.id == id }
+                val n = newById[id] ?: HealthDayEntity(id = id, date = o!!.date)
+                if (o == null) return@mapNotNull n
+                val row = n.copy(
+                    steps = if (r.steps) n.steps else o.steps,
+                    restingHeartRate = if (r.heart) n.restingHeartRate else o.restingHeartRate,
+                    sleepMinutes = if (r.sleep) n.sleepMinutes else o.sleepMinutes,
+                    sleepStart = if (r.sleep) n.sleepStart else o.sleepStart,
+                    sleepEnd = if (r.sleep) n.sleepEnd else o.sleepEnd,
+                    sleepDeepMinutes = if (r.sleep) n.sleepDeepMinutes else o.sleepDeepMinutes,
+                    sleepLightMinutes = if (r.sleep) n.sleepLightMinutes else o.sleepLightMinutes,
+                    sleepRemMinutes = if (r.sleep) n.sleepRemMinutes else o.sleepRemMinutes,
+                    sleepAwakeMinutes = if (r.sleep) n.sleepAwakeMinutes else o.sleepAwakeMinutes,
+                    exerciseMinutes = if (r.sessions) n.exerciseMinutes else o.exerciseMinutes,
+                    heartRateMin = if (r.hr) n.heartRateMin else o.heartRateMin,
+                    heartRateAvg = if (r.hr) n.heartRateAvg else o.heartRateAvg,
+                    heartRateMax = if (r.hr) n.heartRateMax else o.heartRateMax,
+                    spo2 = if (r.spo2) n.spo2 else o.spo2,
+                    hrvMs = if (r.hrv) n.hrvMs else o.hrvMs,
+                    activeKcal = if (r.kcal) n.activeKcal else o.activeKcal,
+                    distanceM = if (r.distance) n.distanceM else o.distanceM,
+                    source = if (r.steps && r.sleep) n.source else o.source ?: n.source,
+                )
+                val hasData = listOf(
+                    row.steps, row.restingHeartRate, row.sleepMinutes, row.exerciseMinutes, row.heartRateAvg, row.spo2, row.hrvMs, row.activeKcal, row.distanceM,
+                ).any { it != null }
+                row.takeIf { hasData }
+            }
+        }
 
         /** The day's per-sample figures beyond steps, resting heart rate and sleep. */
         data class Extras(

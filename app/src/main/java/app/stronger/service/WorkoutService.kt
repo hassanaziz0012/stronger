@@ -155,17 +155,18 @@ class WorkoutService : Service() {
     }
 
     /**
-     * After [FORGOTTEN_AFTER_MS] without a ticked set, asks once whether the workout is still going.
+     * Twenty minutes without a ticked set (an hour if nothing's been ticked yet, to allow for warming
+     * up), asks once whether the workout is still going.
      * Finishing later still ends it at the last set, so this is only a reminder.
      */
     private suspend fun askIfStillTraining(session: Session) {
         val last = session.lastActivityAt()
         if (last != askedAbout) nm.cancel(IDLE_ID)
-        val at = last + FORGOTTEN_AFTER_MS * 2
+        val done = session.exercises.sumOf { e -> e.sets.count { it.done } }
+        val at = last + if (done == 0) 60 * 60_000L else FORGOTTEN_AFTER_MS * 2
         delay((at - System.currentTimeMillis()).coerceAtLeast(0))
         if (last == askedAbout) return
         askedAbout = last
-        val done = session.exercises.sumOf { e -> e.sets.count { it.done } }
         nm.notify(
             IDLE_ID,
             Notification.Builder(this, REMINDER_CHANNEL)

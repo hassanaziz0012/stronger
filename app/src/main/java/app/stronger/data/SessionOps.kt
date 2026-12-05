@@ -574,18 +574,23 @@ fun suspiciousSets(session: Session, bests: Map<Long, Bests>, info: (Long) -> Ex
 // ---- Timing ----
 
 /** Gap after the last set beyond which the workout counts as forgotten rather than still going. */
-const val FORGOTTEN_AFTER_MS = 30 * 60_000L
+const val FORGOTTEN_AFTER_MS = 10 * 60_000L
 
 /** When the last set was ticked, or the start if none has been. */
 fun Session.lastActivityAt(): Long =
     exercises.flatMap { it.sets }.mapNotNull { it.doneAt }.maxOrNull()?.coerceAtLeast(startedAt) ?: startedAt
 
 /**
- * When the workout really ended. Finishing long after the last set (the app was left open) ends it
+ * When the workout really ended. Once every set is ticked it ended with the last one, however late
+ * it's finished. Otherwise, finishing long after the last set (the app was left open) ends it
  * one rest after that set instead, so duration and Health Connect aren't padded with the drive
  * home. A finish within [FORGOTTEN_AFTER_MS] keeps the current time, so a cooldown still counts.
  */
 fun Session.realEnd(now: Long, restSeconds: (SessionExercise) -> Int): Long {
+    val all = exercises.flatMap { it.sets }
+    if (all.isNotEmpty() && all.all { it.done && it.doneAt != null }) {
+        return all.maxOf { it.doneAt!! }.coerceIn(startedAt, now)
+    }
     var last: Pair<Long, SessionExercise>? = null
     exercises.forEach { ex ->
         ex.sets.forEach { s -> if (s.done && s.doneAt != null && s.doneAt > (last?.first ?: 0)) last = s.doneAt to ex }

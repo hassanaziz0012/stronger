@@ -87,13 +87,33 @@ class SmartTest {
     // ---- Real end ----
 
     @Test fun aWorkoutLeftOpenEndsOneRestAfterTheLastSet() {
-        val s = Session(name = "W", startedAt = now, exercises = listOf(ex(set(100.0, 5, done = true, doneAt = now + 50 * min))))
+        val s = Session(name = "W", startedAt = now, exercises = listOf(ex(set(100.0, 5, done = true, doneAt = now + 50 * min), set(100.0, 5))))
         assertEquals(now + 50 * min + 120_000, s.realEnd(now + 3 * 60 * min) { 120 })
     }
 
     @Test fun aPromptFinishKeepsTheCurrentTime() {
-        val s = Session(name = "W", startedAt = now, exercises = listOf(ex(set(100.0, 5, done = true, doneAt = now + 50 * min))))
-        assertEquals(now + 70 * min, s.realEnd(now + 70 * min) { 120 })
+        val s = Session(name = "W", startedAt = now, exercises = listOf(ex(set(100.0, 5, done = true, doneAt = now + 50 * min), set(100.0, 5))))
+        assertEquals(now + 58 * min, s.realEnd(now + 58 * min) { 120 })
+    }
+
+    @Test fun aFinishTenMinutesAfterTheLastSetTrims() {
+        val s = Session(name = "W", startedAt = now, exercises = listOf(ex(set(100.0, 5, done = true, doneAt = now + 50 * min), set(100.0, 5))))
+        assertEquals(now + 50 * min + 120_000, s.realEnd(now + 61 * min) { 120 })
+    }
+
+    @Test fun aWorkoutWithEverySetTickedEndsAtTheLastSet() {
+        val s = Session(name = "W", startedAt = now, exercises = listOf(ex(set(100.0, 5, done = true, doneAt = now + 40 * min), set(100.0, 5, done = true, doneAt = now + 50 * min))))
+        assertEquals(now + 50 * min, s.realEnd(now + 52 * min) { 120 })
+        assertEquals(now + 50 * min, s.realEnd(now + 3 * 60 * min) { 120 })
+    }
+
+    @Test fun restoreSetPutsItBackInPlace() {
+        val a = set(100.0, 5); val b = set(110.0, 5); val c = set(120.0, 5)
+        val e = ex(a, b, c)
+        val s = Session(name = "W", startedAt = now, exercises = listOf(e))
+        val restored = s.removeSet(e.key, b.key).restoreSet(e.key, 1, b)
+        assertEquals(listOf(a.key, b.key, c.key), restored.exercises[0].sets.map { it.key })
+        assertEquals(restored, restored.restoreSet(e.key, 1, b))
     }
 
     @Test fun setsWithoutTimesKeepTheCurrentTime() {

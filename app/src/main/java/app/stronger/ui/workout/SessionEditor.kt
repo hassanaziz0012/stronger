@@ -50,6 +50,10 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.outlined.Timer
 import androidx.compose.material3.AlertDialog
+import java.time.ZoneId
+import java.time.Instant
+import androidx.compose.material3.rememberTimePickerState
+import androidx.compose.material3.TimePicker
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
@@ -129,7 +133,11 @@ sealed interface EditorMode {
 class LocalEditor(private val repo: Repository, private val mode: EditorMode) : ViewModel(), SessionStore {
     private val _session = MutableStateFlow<Session?>(null)
     override val session: StateFlow<Session?> = _session.asStateFlow()
-    private var endedAt = 0L
+    private val _endedAt = MutableStateFlow(0L)
+    /** When the workout ended; editable alongside [Session.startedAt] when fixing up history. */
+    val endedAt: StateFlow<Long> = _endedAt.asStateFlow()
+
+    fun setEndedAt(at: Long) { _endedAt.value = at }
 
     init {
         viewModelScope.launch {
@@ -138,7 +146,7 @@ class LocalEditor(private val repo: Repository, private val mode: EditorMode) : 
                     repo.sessionFromTemplate(t).copy(templateId = t.id)
                 } ?: Session(name = "")
                 is EditorMode.History -> {
-                    endedAt = repo.workoutEndedAt(mode.id) ?: 0L
+                    _endedAt.value = repo.workoutEndedAt(mode.id) ?: 0L
                     repo.sessionFromWorkout(mode.id)
                 }
                 EditorMode.Live -> null
@@ -157,7 +165,7 @@ class LocalEditor(private val repo: Repository, private val mode: EditorMode) : 
                 val done = s.copy(exercises = s.exercises.map { ex ->
                     ex.copy(sets = ex.sets.map { it.copy(done = it.weightKg != null || it.reps != null || it.seconds != null || it.distanceKm != null) })
                 })
-                repo.updateWorkout(mode.id, done, endedAt)
+                repo.updateWorkout(mode.id, done, _endedAt.value.coerceAtLeast(s.startedAt))
             }
             EditorMode.Live -> Unit
         }
@@ -510,7 +518,8 @@ private fun SessionHeader(mode: EditorMode, session: Session, store: SessionStor
         )
         if (mode is EditorMode.Template) PoolSettings(session, store)
         if (mode == EditorMode.Live && session.pool != null) PoolControls(session)
-        if (mode !is EditorMode.Template) {
+        if (mode is EditorMode.History && store is LocalEditor) WorkoutTimes(session, store)
+        else if (mode !is EditorMode.Template) {
             Text(
                 session.startedAt.formatDate("EEEE, MMM d · h:mm a") + (estimatedEnd?.let { " · done ~" + it.formatDate("h:mm a") } ?: ""),
                 style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -530,6 +539,47 @@ private fun SessionHeader(mode: EditorMode, session: Session, store: SessionStor
             },
         )
     }
+}
+
+/** The date and editable start and end times of a workout being fixed up in history. */
+@Composable
+private fun WorkoutTimes(session: Session, editor: LocalEditor) {
+    val endedAt by editor.endedAt.collectAsStateWithLifecycle()
+    // Which time's picker is open: true for the start, false for the end.
+    var picking by remember { mutableStateOf<Boolean?>(null) }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(session.startedAt.formatDate("EEEE, MMM d ·"), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        TextButton(onClick = { picking = true }) { Text(session.startedAt.formatDate("h:mm a")) }
+        Text("–", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        TextButton(onClick = { picking = false }) { Text(endedAt.formatDate("h:mm a")) }
+    }
+    val start = picking ?: return
+    val zone = ZoneId.systemDefault()
+    val current = Instant.ofEpochMilli(if (start) session.startedAt else endedAt).atZone(zone)
+    val state = rememberTimePickerState(current.hour, current.minute)
+    // Times land on the workout's day.
+    val day = Instant.ofEpochMilli(session.startedAt).atZone(zone)
+    AlertDialog(
+        onDismissRequest = { picking = null },
+        title = { Text(if (start) "Started" else "Ended") },
+        text = { TimePicker(state) },
+        confirmButton = {
+            TextButton(onClick = {
+                val picked = day.withHour(state.hour).withMinute(state.minute).withSecond(0).withNano(0).toInstant().toEpochMilli()
+                if (start) {
+                    // Moving the start keeps the duration.
+                    val duration = endedAt - session.startedAt
+                    editor.update { it.copy(startedAt = picked) }
+                    editor.setEndedAt(picked + duration)
+                } else {
+                    // An end before the start means it ran past midnight.
+                    editor.setEndedAt(if (picked < session.startedAt) picked + 24 * 3_600_000L else picked)
+                }
+                picking = null
+            }) { Text("OK") }
+        },
+        dismissButton = { TextButton(onClick = { picking = null }) { Text("Cancel") } },
+    )
 }
 
 /** The stopwatch for a duration set: counts up after a short get-ready countdown, toward the set's goal. */

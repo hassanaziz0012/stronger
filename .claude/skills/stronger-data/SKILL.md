@@ -34,7 +34,7 @@ It shows when the phone last synced, today's date in the user's time zone, row c
 | Personal records | `prs` (`--days 30`) |
 | Week-by-week trends (training + health together) | `weekly` (`--weeks 12`) |
 | Steps, heart rate, HRV, SpO2, calories, distance | `health` (`--days 7`; add `--daily` for every day) |
-| Sleep | `sleep` (`--days 14`) |
+| Sleep | `sleep` (`--days 14`); one night's stage timeline: `night [YYYY-MM-DD]` (default latest) |
 | Body weight, body fat, tape measurements | `body`, or `body --kind WEIGHT` for every reading |
 | Anything else | `schema`, then `query "SELECT …"` |
 

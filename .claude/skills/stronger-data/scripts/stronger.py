@@ -574,6 +574,35 @@ def cmd_sleep(args):
           out_format=args.format)
 
 
+STAGES = {"A": "awake", "R": "rem", "L": "light", "D": "deep"}
+
+
+def cmd_night(args):
+    """One night's sleep stages in order (health_days.sleep_stages: <code><start epoch s>+<length s>, comma-separated)."""
+    db = ensure(args)
+    day = args.date
+    if day == "latest":
+        row = db.execute("SELECT date FROM health_days WHERE sleep_stages IS NOT NULL ORDER BY date DESC LIMIT 1").fetchone()
+        if not row:
+            sys.exit("No night with sleep stages yet.")
+        day = row[0]
+    row = db.execute("SELECT sleep_stages FROM health_days WHERE date = ?", (day,)).fetchone()
+    if not row or not row[0]:
+        sys.exit(f"No sleep stages for the night that ended on {day}.")
+    tz = ZoneInfo(meta(db).get("timezone") or "UTC")
+    rows = []
+    for part in row[0].split(","):
+        try:
+            start, length = (int(x) for x in part[1:].split("+"))
+        except ValueError:
+            continue
+        rows.append({"stage": STAGES.get(part[:1], part[:1]), "start": local(start * 1000, tz).strftime("%H:%M"),
+                     "end": local((start + length) * 1000, tz).strftime("%H:%M"), "minutes": round(length / 60)})
+    if args.format == "table":
+        print(f"Night ending {day} (stages in order, local time)")
+    table(rows, out_format=args.format)
+
+
 def cmd_body(args):
     db = ensure(args)
     if args.kind:
@@ -616,6 +645,8 @@ def main():
     sp.add_argument("--days", type=int, default=30)
     sp.add_argument("--daily", action="store_true")
     add("sleep", cmd_sleep, "Nights with sleep data (counted on the day you woke).").add_argument("--days", type=int, default=30)
+    add("night", cmd_night, "One night's sleep-stage timeline: each stretch with its start, end and minutes.").add_argument(
+        "date", nargs="?", default="latest", help="the day you woke up, YYYY-MM-DD, or 'latest'")
     sp = add("body", cmd_body, "Latest body measurements with 30/90-day change; --kind lists one kind's readings.")
     sp.add_argument("--kind", help="WEIGHT, BODY_FAT, WAIST, CHEST, SHOULDERS, ARMS, THIGHS, CALVES, HIPS, NECK")
     sp.add_argument("--limit", type=int, default=50)

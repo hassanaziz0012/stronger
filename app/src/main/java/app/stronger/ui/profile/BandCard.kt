@@ -30,6 +30,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import app.stronger.container
 import app.stronger.data.HealthDayEntity
+import app.stronger.data.SleepStage
 import app.stronger.ui.components.VSpace
 import app.stronger.ui.formatDate
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -67,7 +68,7 @@ fun BandCard(enabled: Boolean, onOpen: () -> Unit) {
  * beneath it. [isToday] adds a hint when sleep or heart rate hasn't synced yet.
  */
 @Composable
-fun DayFigures(today: HealthDayEntity?, week: List<HealthDayEntity>, against: String, isToday: Boolean = false) {
+fun DayFigures(today: HealthDayEntity?, week: List<HealthDayEntity>, against: String, isToday: Boolean = false, timeline: Boolean = false) {
     fun <T : Number> avg(f: (HealthDayEntity) -> T?): Double? = week.mapNotNull(f).takeIf { it.isNotEmpty() }?.map { it.toDouble() }?.average()
     Column(Modifier.fillMaxWidth()) {
         Text(
@@ -90,7 +91,13 @@ fun DayFigures(today: HealthDayEntity?, week: List<HealthDayEntity>, against: St
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            SleepStages(today)
+            val night = if (timeline) remember(today) { mainNightStages(today) } else emptyList()
+            if (night.isNotEmpty()) {
+                VSpace(16.dp)
+                SleepTimelineChart(night)
+                VSpace(8.dp)
+                StageLegend(today)
+            } else SleepStages(today)
         }
 
         val activity = listOfNotNull(
@@ -135,23 +142,28 @@ private fun FigureRow(items: List<Triple<String, String, String?>>) {
     }
 }
 
+private fun stageMinutes(d: HealthDayEntity) = listOf(
+    SleepStage.DEEP to (d.sleepDeepMinutes ?: 0), SleepStage.LIGHT to (d.sleepLightMinutes ?: 0),
+    SleepStage.REM to (d.sleepRemMinutes ?: 0), SleepStage.AWAKE to (d.sleepAwakeMinutes ?: 0),
+).filter { it.second > 0 }
+
 @Composable
 private fun SleepStages(d: HealthDayEntity) {
-    val stages = listOf(
-        Triple("Deep", d.sleepDeepMinutes ?: 0, MaterialTheme.colorScheme.primary),
-        Triple("Light", d.sleepLightMinutes ?: 0, MaterialTheme.colorScheme.primaryContainer),
-        Triple("REM", d.sleepRemMinutes ?: 0, MaterialTheme.colorScheme.tertiary),
-        Triple("Awake", d.sleepAwakeMinutes ?: 0, MaterialTheme.colorScheme.errorContainer),
-    ).filter { it.second > 0 }
+    val stages = stageMinutes(d)
     if (stages.size < 2) return
     val total = stages.sumOf { it.second }.toFloat()
     VSpace(10.dp)
     Row(Modifier.fillMaxWidth().height(12.dp).clip(RoundedCornerShape(6.dp)), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-        stages.forEach { (_, m, color) -> Box(Modifier.weight(m / total).fillMaxHeight().background(color)) }
+        stages.forEach { (stage, m) -> Box(Modifier.weight(m / total).fillMaxHeight().background(sleepStageColor(stage))) }
     }
     VSpace(6.dp)
+    StageLegend(d)
+}
+
+@Composable
+private fun StageLegend(d: HealthDayEntity) {
     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        stages.forEach { (label, m, color) -> Legend(color, "$label ${hm(m)}") }
+        stageMinutes(d).forEach { (stage, m) -> Legend(sleepStageColor(stage), "${stage.label} ${hm(m)}") }
     }
 }
 

@@ -362,7 +362,7 @@ private fun DaySheet(day: HealthDayEntity, days: List<HealthDayEntity>, sessions
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 24.dp).padding(bottom = 24.dp).navigationBarsPadding()) {
             Text(start.formatDate("EEEE, MMMM d"), style = MaterialTheme.typography.headlineSmallEmphasized)
-            DayFigures(day, week, "Against the 7 days before", isToday = day.id == LocalDate.now().toEpochDay())
+            DayFigures(day, week, "Against the 7 days before", isToday = day.id == LocalDate.now().toEpochDay(), timeline = true)
             if (dayWorkouts.isNotEmpty()) {
                 VSpace(20.dp)
                 Text("Workouts from other apps", style = MaterialTheme.typography.titleSmallEmphasized)

@@ -26,7 +26,7 @@ export const TABLES: Record<string, string[]> = {
   health_days: [
     'id', 'date', 'steps', 'resting_heart_rate', 'sleep_minutes', 'sleep_start', 'sleep_end', 'exercise_minutes',
     'heart_rate_min', 'heart_rate_avg', 'heart_rate_max', 'spo2', 'hrv_ms', 'active_kcal', 'distance_m',
-    'sleep_deep_minutes', 'sleep_light_minutes', 'sleep_rem_minutes', 'sleep_awake_minutes', 'source',
+    'sleep_deep_minutes', 'sleep_light_minutes', 'sleep_rem_minutes', 'sleep_awake_minutes', 'sleep_stages', 'source',
   ],
   health_sessions: ['id', 'hc_id', 'title', 'exercise_type', 'type_label', 'started_at', 'ended_at', 'source'],
 };

@@ -92,7 +92,8 @@ fun HealthDayEntity.cloudRow() = buildJsonObject {
     put("heart_rate_min", heartRateMin); put("heart_rate_avg", heartRateAvg); put("heart_rate_max", heartRateMax)
     put("spo2", spo2); put("hrv_ms", hrvMs); put("active_kcal", activeKcal); put("distance_m", distanceM)
     put("sleep_deep_minutes", sleepDeepMinutes); put("sleep_light_minutes", sleepLightMinutes)
-    put("sleep_rem_minutes", sleepRemMinutes); put("sleep_awake_minutes", sleepAwakeMinutes); put("source", source)
+    put("sleep_rem_minutes", sleepRemMinutes); put("sleep_awake_minutes", sleepAwakeMinutes)
+    put("sleep_stages", sleepStages); put("source", source)
 }
 
 fun HealthSessionEntity.cloudRow() = buildJsonObject {

@@ -170,6 +170,8 @@ data class HealthDayEntity(
     val sleepLightMinutes: Int? = null,
     val sleepRemMinutes: Int? = null,
     val sleepAwakeMinutes: Int? = null,
+    /** When each stage began and ended in those sessions, encoded by [SleepTimeline]; null when the app recorded no stages. */
+    val sleepStages: String? = null,
     /** App that recorded the day's steps and sleep: a band's companion app when it had data, else whatever Health Connect merged. */
     val source: String? = null,
 )
@@ -474,9 +476,9 @@ interface MaintenanceDao {
         ExerciseEntity::class, WorkoutEntity::class, SetEntity::class, TemplateEntity::class, MeasurementEntity::class,
         HealthDayEntity::class, HealthSessionEntity::class,
     ],
-    version = 9,
+    version = 10,
     exportSchema = true,
-    autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3), AutoMigration(from = 3, to = 4), AutoMigration(from = 4, to = 5), AutoMigration(from = 5, to = 6), AutoMigration(from = 6, to = 7), AutoMigration(from = 7, to = 8), AutoMigration(from = 8, to = 9)],
+    autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3), AutoMigration(from = 3, to = 4), AutoMigration(from = 4, to = 5), AutoMigration(from = 5, to = 6), AutoMigration(from = 6, to = 7), AutoMigration(from = 7, to = 8), AutoMigration(from = 8, to = 9), AutoMigration(from = 9, to = 10)],
 )
 @TypeConverters(Converters::class)
 abstract class AppDatabase : RoomDatabase() {

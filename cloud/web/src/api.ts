@@ -85,6 +85,8 @@ export interface HealthDay {
   sleep_light_minutes: number | null;
   sleep_rem_minutes: number | null;
   sleep_awake_minutes: number | null;
+  /** Comma-separated <code><start epoch s>+<length s>; codes A awake, R REM, L light, D deep. */
+  sleep_stages: string | null;
   source: string | null;
 }
 

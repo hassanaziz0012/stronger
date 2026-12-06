@@ -35,6 +35,9 @@ import app.stronger.data.HealthSessionEntity
 import app.stronger.data.MeasureKind
 import app.stronger.data.MeasurementEntity
 import app.stronger.data.SettingsStore
+import app.stronger.data.SleepSegment
+import app.stronger.data.SleepStage
+import app.stronger.data.SleepTimeline
 import app.stronger.data.WorkoutEntity
 import java.time.Instant
 import java.time.LocalDate
@@ -484,9 +487,9 @@ class HealthSync(
         /** One import or collection at a time, whichever of the app, Sync now or the cloud job asks first. */
         private val syncLock = Mutex()
 
-        /** v2 re-reads history once for heart rate, SpO2, HRV, calories, distance and sleep stages. */
+        /** v2 re-read history once for heart rate, SpO2, HRV, calories, distance and sleep stages; v3 for each stage's times. */
         private const val K_TOKEN_TYPES = "hc_token_types"
-        private const val K_BACKFILLED = "backfilled_v2"
+        private const val K_BACKFILLED = "backfilled_v3"
 
         /** Set once every past workout has been checked for heart rate. */
         private const val K_WORKOUT_HR = "workout_hr_v2"
@@ -505,6 +508,14 @@ class HealthSync(
             SleepSessionRecord.STAGE_TYPE_AWAKE, SleepSessionRecord.STAGE_TYPE_OUT_OF_BED, SleepSessionRecord.STAGE_TYPE_AWAKE_IN_BED,
         )
 
+        private fun stageOf(stage: Int): SleepStage? = when (stage) {
+            in awakeStages -> SleepStage.AWAKE
+            SleepSessionRecord.STAGE_TYPE_REM -> SleepStage.REM
+            SleepSessionRecord.STAGE_TYPE_LIGHT, SleepSessionRecord.STAGE_TYPE_SLEEPING -> SleepStage.LIGHT
+            SleepSessionRecord.STAGE_TYPE_DEEP -> SleepStage.DEEP
+            else -> null
+        }
+
         private fun toNight(r: SleepSessionRecord): Night {
             fun minutes(stages: Set<Int>) = (r.stages.filter { it.stage in stages }.sumOf { it.endTime.epochSecond - it.startTime.epochSecond } / 60).toInt()
             val awake = r.stages.filter { it.stage in awakeStages }.sumOf { it.endTime.epochSecond - it.startTime.epochSecond }
@@ -515,6 +526,9 @@ class HealthSync(
                 light = minutes(setOf(SleepSessionRecord.STAGE_TYPE_LIGHT, SleepSessionRecord.STAGE_TYPE_SLEEPING)),
                 rem = minutes(setOf(SleepSessionRecord.STAGE_TYPE_REM)),
                 awake = (awake / 60).toInt(),
+                stages = r.stages.mapNotNull { s ->
+                    stageOf(s.stage)?.let { SleepSegment(it, s.startTime.toEpochMilli(), s.endTime.toEpochMilli()) }
+                },
             )
         }
 
@@ -536,6 +550,7 @@ class HealthSync(
         data class Night(
             val start: Long, val end: Long, val asleepMinutes: Int,
             val origin: String = "", val deep: Int = 0, val light: Int = 0, val rem: Int = 0, val awake: Int = 0,
+            val stages: List<SleepSegment> = emptyList(),
         )
 
         /** Which daily metrics can be read right now. */
@@ -563,6 +578,7 @@ class HealthSync(
                     sleepLightMinutes = if (r.sleep) n.sleepLightMinutes else o.sleepLightMinutes,
                     sleepRemMinutes = if (r.sleep) n.sleepRemMinutes else o.sleepRemMinutes,
                     sleepAwakeMinutes = if (r.sleep) n.sleepAwakeMinutes else o.sleepAwakeMinutes,
+                    sleepStages = if (r.sleep) n.sleepStages else o.sleepStages,
                     exerciseMinutes = if (r.sessions) n.exerciseMinutes else o.exerciseMinutes,
                     heartRateMin = if (r.hr) n.heartRateMin else o.heartRateMin,
                     heartRateAvg = if (r.hr) n.heartRateAvg else o.heartRateAvg,
@@ -630,6 +646,7 @@ class HealthSync(
                     sleepLightMinutes = n?.sumOf { it.light }?.takeIf { it > 0 },
                     sleepRemMinutes = n?.sumOf { it.rem }?.takeIf { it > 0 },
                     sleepAwakeMinutes = n?.sumOf { it.awake }?.takeIf { it > 0 },
+                    sleepStages = n?.let { SleepTimeline.encode(it.flatMap(Night::stages)) },
                     source = (listOfNotNull(extras.sources[d]) + n.orEmpty().map { it.origin }).flatMap { it.split(',') }
                         .filter { it.isNotBlank() }.distinct().joinToString(",").ifEmpty { null },
                 )

@@ -26,8 +26,12 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
@@ -199,6 +203,13 @@ data class CloudStatus(
     val rows: Int? = null,
 )
 
+/** How one sync ended, for the toast that reports it. */
+sealed interface SyncResult {
+    /** [sent] rows went up; 0 means the cloud already matched. */
+    data class Done(val sent: Int) : SyncResult
+    data class Failed(val message: String?) : SyncResult
+}
+
 class CloudException(message: String, val retry: Boolean) : Exception(message)
 
 /** How requests reach the server; a fake stands in for it in tests. Returns the response body or throws [CloudException]/[IOException]. */
@@ -245,6 +256,10 @@ class CloudSync(
     )
     val status: StateFlow<CloudStatus> = _status.asStateFlow()
     val config get() = status.value.config
+
+    private val _results = MutableSharedFlow<SyncResult>(extraBufferCapacity = 8, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+    /** Each finished sync, as it finishes. Not replayed. */
+    val results: SharedFlow<SyncResult> = _results.asSharedFlow()
 
     /** Watches the database and settings and queues a sync shortly after anything changes. */
     fun start(scope: CoroutineScope) {
@@ -353,6 +368,7 @@ class CloudSync(
             val now = System.currentTimeMillis()
             prefs.edit().putLong(K_LAST, now).remove(K_ERROR).apply()
             _status.update { it.copy(lastSyncAt = now, error = null) }
+            _results.tryEmit(SyncResult.Done(sent))
             sent
         } catch (e: CancellationException) {
             throw e
@@ -365,6 +381,7 @@ class CloudSync(
             if (gen == generation) {
                 prefs.edit().putString(K_ERROR, message).apply()
                 _status.update { it.copy(error = message) }
+                _results.tryEmit(SyncResult.Failed(message))
             }
             throw e
         } finally {

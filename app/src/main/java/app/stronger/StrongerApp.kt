@@ -7,6 +7,13 @@ import app.stronger.data.AppDatabase
 import app.stronger.data.CloudSync
 import app.stronger.data.Repository
 import app.stronger.data.SettingsStore
+import app.stronger.data.SyncResult
+import app.stronger.ui.components.Toast
+import app.stronger.ui.components.ToastTone
+import app.stronger.ui.components.Toaster
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CloudDone
+import androidx.compose.material.icons.filled.CloudOff
 import app.stronger.health.HealthSync
 import app.stronger.service.GoalReminder
 import app.stronger.service.WorkoutService
@@ -34,17 +41,27 @@ class AppContainer(private val app: Application) {
     val repo = Repository(db, settings, health, scope)
     val active = ActiveWorkout(app, repo, scope)
     val cloud = CloudSync(app, db, settings)
+    val toaster = Toaster()
 
     init {
         scope.launch { repo.seedIfNeeded(); repo.migrateRecords() }
         scope.launch { GoalReminder.schedule(app) }
         cloud.start(scope)
+        scope.launch { cloud.results.collect { toaster.show(it.toast()) } }
         scope.launch {
             active.session.map { it != null }.distinctUntilChanged().collect { running ->
                 if (running) WorkoutService.start(app) else WorkoutService.stop(app)
             }
         }
     }
+}
+
+private fun SyncResult.toast() = when (this) {
+    is SyncResult.Done -> Toast(
+        if (sent == 0) "Cloud sync done · already up to date" else "Cloud sync done · $sent ${if (sent == 1) "change" else "changes"} sent",
+        Icons.Filled.CloudDone, key = "cloud-sync",
+    )
+    is SyncResult.Failed -> Toast("Cloud sync failed: ${message ?: "unknown error"}", Icons.Filled.CloudOff, ToastTone.Error, key = "cloud-sync", durationMs = 4_000)
 }
 
 val Context.container: AppContainer get() = (applicationContext as StrongerApp).container

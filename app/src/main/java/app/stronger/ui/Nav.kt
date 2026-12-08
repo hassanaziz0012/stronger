@@ -26,6 +26,7 @@ import androidx.compose.material.icons.outlined.PlayCircle
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import app.stronger.ui.components.ToastHost
 import androidx.compose.material3.ShortNavigationBar
 import androidx.compose.material3.ShortNavigationBarItem
 import androidx.compose.material3.Surface
@@ -127,6 +128,7 @@ fun StrongerNav(openWorkoutRequests: StateFlow<Int>) {
     val onTab = tabs.any { t -> dest?.hasRoute(t.route::class) == true }
 
     Scaffold(
+        snackbarHost = { ToastHost(LocalContext.current.container.toaster) },
         bottomBar = {
             AnimatedVisibility(onTab, enter = expandVertically(), exit = shrinkVertically()) {
                 Column {

@@ -4,6 +4,7 @@
 set -uo pipefail
 cd "$(dirname "$0")/.."
 scripts/schema-guard.sh || exit $?
+python3 .claude/hooks/test_block_emulator.py || exit $?
 ./gradlew testDebugUnitTest assembleDebug --no-daemon -q 2>&1 | { rg -v '^w: ' || true; } | tail -40
 status=${PIPESTATUS[0]}
 if [ -d cloud/node_modules ]; then

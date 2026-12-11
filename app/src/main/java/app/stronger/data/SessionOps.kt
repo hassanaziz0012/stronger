@@ -33,7 +33,7 @@ fun Session.moveExercise(key: Long, delta: Int): Session {
 }
 
 fun Session.replaceExercise(key: Long, newExerciseId: Long) =
-    updateExercise(key) { it.copy(exerciseId = newExerciseId, sets = it.sets.map { s -> s.copy(prMask = 0) }) }
+    updateExercise(key) { it.copy(exerciseId = newExerciseId, progressionId = null, sets = it.sets.map { s -> s.copy(prMask = 0) }) }
 
 /** Links [a] and [b] into one superset, joining an existing group if either is already in one. */
 fun Session.superset(a: Long, b: Long): Session {
@@ -77,12 +77,12 @@ fun Session.restoreSet(exKey: Long, index: Int, set: SessionSet) = updateExercis
 
 /** A template keeps targets but never completion state. */
 fun Session.asTemplateExercises() = exercises.map { ex ->
-    ex.copy(sets = ex.sets.map { it.copy(done = false, prMask = 0, rir = null, doneAt = null, pauseReps = emptyList(), goal = null, goalKg = null) })
+    ex.copy(progressionId = null, sets = ex.sets.map { it.copy(done = false, prMask = 0, rir = null, doneAt = null, pauseReps = emptyList(), goal = null, goalKg = null) })
 }
 
 /** Starts a workout from template exercises with fresh keys. */
 fun List<SessionExercise>.freshCopy() = map { ex ->
-    ex.copy(key = Keys.next(), sets = ex.sets.map { it.copy(key = Keys.next(), done = false, prMask = 0, rir = null, doneAt = null, pauseReps = emptyList()) })
+    ex.copy(key = Keys.next(), progressionId = null, sets = ex.sets.map { it.copy(key = Keys.next(), done = false, prMask = 0, rir = null, doneAt = null, pauseReps = emptyList()) })
 }
 
 val Session.doneSetCount get() = exercises.sumOf { ex -> ex.sets.count { it.done } }
@@ -374,12 +374,12 @@ fun SetEntity.toSessionSet(key: Long = Keys.next()) = SessionSet(
 /** This set as a row of [workoutId]'s [exerciseIndex]th exercise, taking the exercise-level fields alongside. */
 fun SessionSet.toSetEntity(
     workoutId: Long, exerciseId: Long, exerciseIndex: Int, setIndex: Int,
-    supersetId: Int? = null, exerciseNote: String = "", restSeconds: Int? = null,
+    supersetId: Int? = null, exerciseNote: String = "", restSeconds: Int? = null, progressionId: Long? = null,
 ) = SetEntity(
     workoutId = workoutId, exerciseId = exerciseId, exerciseIndex = exerciseIndex, setIndex = setIndex,
     type = type, weightKg = weightKg, reps = reps, seconds = seconds, distanceKm = distanceKm,
     prMask = prMask, supersetId = supersetId, exerciseNote = exerciseNote, restSeconds = restSeconds,
-    rir = rir, pauseReps = pauseReps, goal = goal, goalKg = goalKg,
+    rir = rir, pauseReps = pauseReps, goal = goal, goalKg = goalKg, progressionId = progressionId,
 )
 
 /**

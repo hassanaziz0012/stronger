@@ -55,7 +55,7 @@ import kotlinx.serialization.json.put
 // ---------------- Pure parts: rows, diffing, batching ----------------
 
 /** Tables mirrored to the cloud, in the order they're sent. */
-val CloudTables = listOf("exercises", "workouts", "sets", "templates", "measurements", "health_days", "health_sessions")
+val CloudTables = listOf("exercises", "progressions", "workouts", "sets", "templates", "measurements", "health_days", "health_sessions")
 
 private fun Boolean.bit() = if (this) 1 else 0
 
@@ -63,7 +63,12 @@ fun ExerciseEntity.cloudRow() = buildJsonObject {
     put("id", id); put("name", name); put("body_part", bodyPart.name); put("equipment", equipment.name)
     put("tracking", tracking.name); put("notes", notes); put("is_custom", isCustom.bit()); put("is_archived", isArchived.bit())
     put("rest_seconds", restSeconds); put("rep_min", repMin); put("rep_max", repMax); put("increment_kg", incrementKg)
-    put("focus_metrics", focusMetrics)
+    put("focus_metrics", focusMetrics); put("current_progression_id", currentProgressionId)
+}
+
+fun ProgressionEntity.cloudRow() = buildJsonObject {
+    put("id", id); put("exercise_id", exerciseId); put("position", position); put("name", name); put("notes", notes)
+    put("start_goal", startGoal); put("advance_goal", advanceGoal); put("is_archived", isArchived.bit())
 }
 
 fun WorkoutEntity.cloudRow() = buildJsonObject {
@@ -76,7 +81,7 @@ fun SetEntity.cloudRow() = buildJsonObject {
     put("set_index", setIndex); put("type", type.name); put("weight_kg", weightKg); put("reps", reps); put("seconds", seconds)
     put("distance_km", distanceKm); put("pr_mask", prMask); put("superset_id", supersetId); put("exercise_note", exerciseNote)
     put("rest_seconds", restSeconds); put("rir", rir); put("pause_reps", JsonArray(pauseReps.map(::JsonPrimitive)))
-    put("goal", goal); put("goal_kg", goalKg)
+    put("goal", goal); put("goal_kg", goalKg); put("progression_id", progressionId)
 }
 
 /** The exercises column holds the template's JSON as text, so the server stores it as-is. */
@@ -501,6 +506,7 @@ class CloudSync(
         val rows: Map<String, List<Pair<Long, () -> String>>> = db.withTransaction {
             buildMap {
                 if ("exercises" in tables) put("exercises", db.exercises().all().map { it.id to { it.cloudRow().toString() } })
+                if ("progressions" in tables) put("progressions", db.progressions().all().map { it.id to { it.cloudRow().toString() } })
                 if ("workouts" in tables) put("workouts", db.workouts().all().map { it.id to { it.cloudRow().toString() } })
                 if ("sets" in tables) put("sets", db.workouts().allSets().map { it.id to { it.cloudRow().toString() } })
                 if ("templates" in tables) put("templates", db.templates().all().map { it.id to { it.cloudRow().toString() } })

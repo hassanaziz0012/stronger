@@ -15,12 +15,12 @@ function cloudRowKeys(receiver: string): string[] {
 }
 
 const ENTITY: Record<string, string> = {
-  exercises: 'ExerciseEntity', workouts: 'WorkoutEntity', sets: 'SetEntity', templates: 'TemplateEntity',
+  exercises: 'ExerciseEntity', progressions: 'ProgressionEntity', workouts: 'WorkoutEntity', sets: 'SetEntity', templates: 'TemplateEntity',
   measurements: 'MeasurementEntity', health_days: 'HealthDayEntity', health_sessions: 'HealthSessionEntity',
 };
 /** The web interface that describes a table's rows. */
 const WEB_TYPE: Record<string, string> = {
-  exercises: 'Exercise', workouts: 'Workout', sets: 'WorkoutSet', templates: 'Template',
+  exercises: 'Exercise', progressions: 'Progression', workouts: 'Workout', sets: 'WorkoutSet', templates: 'Template',
   measurements: 'Measurement', health_days: 'HealthDay', health_sessions: 'HealthSession',
 };
 

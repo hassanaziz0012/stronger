@@ -15,11 +15,12 @@ interface Env {
 
 /** Columns the phone may write, per table. `id` first. */
 export const TABLES: Record<string, string[]> = {
-  exercises: ['id', 'name', 'body_part', 'equipment', 'tracking', 'notes', 'is_custom', 'is_archived', 'rest_seconds', 'rep_min', 'rep_max', 'increment_kg', 'focus_metrics'],
+  exercises: ['id', 'name', 'body_part', 'equipment', 'tracking', 'notes', 'is_custom', 'is_archived', 'rest_seconds', 'rep_min', 'rep_max', 'increment_kg', 'focus_metrics', 'current_progression_id'],
+  progressions: ['id', 'exercise_id', 'position', 'name', 'notes', 'start_goal', 'advance_goal', 'is_archived'],
   workouts: ['id', 'name', 'notes', 'started_at', 'ended_at', 'template_id', 'heart_rate_min', 'heart_rate_avg', 'heart_rate_max'],
   sets: [
     'id', 'workout_id', 'exercise_id', 'exercise_index', 'set_index', 'type', 'weight_kg', 'reps', 'seconds', 'distance_km',
-    'pr_mask', 'superset_id', 'exercise_note', 'rest_seconds', 'rir', 'pause_reps', 'goal', 'goal_kg',
+    'pr_mask', 'superset_id', 'exercise_note', 'rest_seconds', 'rir', 'pause_reps', 'goal', 'goal_kg', 'progression_id',
   ],
   templates: ['id', 'name', 'notes', 'exercises', 'created_at', 'last_used_at', 'position', 'is_pool', 'pool_draw'],
   measurements: ['id', 'kind', 'taken_at', 'value', 'hc_id'],
@@ -41,6 +42,7 @@ const MAX_ROWS_PER_REQUEST = 10_000;
 /** Columns that are NOT NULL without a default: a row missing one can never be stored. */
 const REQUIRED: Record<string, string[]> = {
   exercises: ['name', 'body_part', 'equipment', 'tracking'],
+  progressions: ['exercise_id', 'position', 'name'],
   workouts: ['name', 'started_at', 'ended_at'],
   sets: ['workout_id', 'exercise_id', 'exercise_index', 'set_index', 'type'],
   templates: ['name', 'created_at'],

@@ -152,6 +152,11 @@ data class SessionExercise(
     val restSeconds: Int? = null,
     val supersetId: Int? = null,
     val sets: List<SessionSet> = emptyList(),
+    /**
+     * The progression step this exercise is done at. Filled from the exercise's current step when a
+     * workout loads it; templates never keep it, so they always follow the step you're on.
+     */
+    val progressionId: Long? = null,
 )
 
 @Serializable

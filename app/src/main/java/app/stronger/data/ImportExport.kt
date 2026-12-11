@@ -4,7 +4,7 @@ import androidx.room.withTransaction
 import kotlinx.serialization.Serializable
 
 /** The newest backup format this app writes and can restore. */
-const val BACKUP_VERSION = 2
+const val BACKUP_VERSION = 3
 
 @Serializable
 data class Backup(
@@ -16,6 +16,8 @@ data class Backup(
     val sets: List<SetEntity>,
     val templates: List<TemplateEntity>,
     val measurements: List<MeasurementEntity> = emptyList(),
+    /** Added in format 3. */
+    val progressions: List<ProgressionEntity> = emptyList(),
 )
 
 class BackupManager(private val repo: Repository) {
@@ -29,6 +31,7 @@ class BackupManager(private val repo: Repository) {
                 sets = db.workouts().allSets(),
                 templates = db.templates().all(),
                 measurements = db.measurements().all(),
+                progressions = db.progressions().all(),
             )
         )
     }
@@ -41,8 +44,9 @@ class BackupManager(private val repo: Repository) {
         val db = repo.database
         val m = db.maintenance()
         db.withTransaction {
-            m.clearSets(); m.clearWorkouts(); m.clearTemplates(); m.clearExercises(); m.clearMeasurements()
+            m.clearSets(); m.clearWorkouts(); m.clearTemplates(); m.clearProgressions(); m.clearExercises(); m.clearMeasurements()
             m.insertExercises(backup.exercises)
+            m.insertProgressions(backup.progressions)
             m.insertWorkouts(backup.workouts)
             m.insertSets(backup.sets)
             m.insertTemplates(backup.templates)

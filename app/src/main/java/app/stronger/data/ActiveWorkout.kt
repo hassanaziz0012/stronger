@@ -43,6 +43,7 @@ class ActiveWorkout(context: Context, private val repo: Repository, private val 
     /** Your usual milliseconds per set for this kind of workout, for estimating when it ends. */
     val pace: StateFlow<Long?> = _pace.asStateFlow()
     private val _exercises = mutableMapOf<Long, ExerciseEntity>()
+    private val _steps = mutableMapOf<Long, ProgressionEntity>()
 
     private val _saveFailed = MutableStateFlow(false)
     /** True while the latest state couldn't be written to disk, so a crash now would lose the workout. */
@@ -65,6 +66,7 @@ class ActiveWorkout(context: Context, private val repo: Repository, private val 
         }
         // Keep exercise details fresh so target changes apply mid-workout.
         scope.launch { repo.exerciseIndex.collect { _exercises.putAll(it) } }
+        scope.launch { repo.progressionIndex.collect { _steps.putAll(it) } }
         scope.launch { repo.settings.settings.collect { unit = it.unit; countdownSeconds = it.setCountdownSeconds; goalGraceSeconds = it.goalGraceSeconds } }
     }
 
@@ -77,17 +79,41 @@ class ActiveWorkout(context: Context, private val repo: Repository, private val 
 
     override fun update(f: (Session) -> Session) {
         var withNewExercise: Session? = null
+        var steppedKeys: Set<Long> = emptySet()
         _session.update { current ->
             withNewExercise = null // the lambda can run more than once
+            steppedKeys = emptySet()
             current?.let { old ->
                 val new = f(old)
                 val known = old.exercises.map { it.exerciseId }.toSet()
-                if (new.exercises.any { it.exerciseId !in known }) withNewExercise = new
+                val oldSteps = old.exercises.associate { it.key to it.progressionId }
+                steppedKeys = new.exercises.filter { it.key in oldSteps && oldSteps[it.key] != it.progressionId }.map { it.key }.toSet()
+                if (new.exercises.any { it.exerciseId !in known } || steppedKeys.isNotEmpty()) withNewExercise = new
                 withPrs(new).withoutStaleTimer()
             }
         }
-        withNewExercise?.let { refreshHistory(it) }
+        withNewExercise?.let { refreshHistory(it, regoal = steppedKeys) }
     }
+
+    /**
+     * Moves an exercise of this workout to progression step [stepId], and makes it the exercise's
+     * current step. Unticked sets are cleared, since the old step's numbers don't apply, and fill
+     * again from this step's history (or its start goal).
+     */
+    fun setStep(exKey: Long, stepId: Long) {
+        val ex = _session.value?.exercises?.firstOrNull { it.key == exKey } ?: return
+        if (ex.progressionId == stepId) return
+        update { s ->
+            s.updateExercise(exKey) { e ->
+                e.copy(progressionId = stepId, sets = e.sets.map { x ->
+                    if (x.done) x else x.copy(weightKg = null, reps = null, seconds = null, distanceKm = null, goal = null, goalKg = null)
+                })
+            }
+        }
+        scope.launch { repo.setCurrentProgression(ex.exerciseId, stepId) }
+    }
+
+    fun step(id: Long?): ProgressionEntity? = id?.let { _steps[it] }
 
     /** Drops the set timer once its set is deleted or its exercise removed. */
     private fun Session.withoutStaleTimer(): Session {
@@ -104,12 +130,16 @@ class ActiveWorkout(context: Context, private val repo: Repository, private val 
         })
     }
 
-    private fun refreshHistory(s: Session, starting: Boolean = false) {
+    /** Loads history for [s]; [regoal] holds exercises (by key) whose step just changed, to capture goals for afresh. */
+    private fun refreshHistory(s: Session, starting: Boolean = false, regoal: Set<Long> = emptySet()) {
         val fromTemplate = starting && s.templateId != null
         scope.launch {
             val ids = s.exercises.map { it.exerciseId }.distinct()
-            ids.forEach { id -> if (id !in _exercises) repo.getExercise(id)?.let { _exercises[id] = it } }
-            val history = repo.history(ids, before = s.startedAt)
+            ids.forEach { id -> repo.getExercise(id)?.let { _exercises[id] = it } }
+            ids.forEach { id -> repo.progressionsFor(id).forEach { _steps[it.id] = it } }
+            val currentStep = { id: Long -> _exercises[id]?.currentProgressionId?.takeIf { _steps[it]?.isArchived == false } }
+            val steps = s.withSteps(currentStep).stepsByExercise()
+            val history = repo.history(ids, before = s.startedAt, steps = steps)
             val (workouts, setCounts) = repo.workoutsWithSetCounts()
             val templateName = s.templateId?.let { repo.template(it)?.name } ?: s.name
             val pace = millisPerSet(workouts.filter { it.startedAt < s.startedAt }, setCounts, s.templateId, templateName)
@@ -120,9 +150,13 @@ class ActiveWorkout(context: Context, private val repo: Repository, private val 
             _pace.value = pace
             _session.update { current ->
                 val targeted = { id: Long -> _exercises[id]?.repTarget(unit) != null && !history.previous[id].isNullOrEmpty() }
+                val tracking = { id: Long -> _exercises[id]?.tracking }
                 if (current == null || current.startedAt != s.startedAt) current
-                else current.let { if (starting) it.withGoals { id -> _exercises[id]?.tracking } else it }
-                    .let { if (fromTemplate) it.clearForTargets(s, targeted) else it }.let(::withPrs)
+                else current.withSteps(currentStep)
+                    .let { if (fromTemplate) it.clearForTargets(s, targeted) else it }
+                    .withStartGoals(::step, tracking) { id -> !history.previous[id].isNullOrEmpty() }
+                    .let { if (starting) it.withGoals(tracking) else it.withGoalsFor(regoal, tracking) }
+                    .let(::withPrs)
             }
         }
     }

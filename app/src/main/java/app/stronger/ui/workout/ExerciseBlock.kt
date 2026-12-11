@@ -167,6 +167,7 @@ import app.stronger.ui.formatSeconds
 import app.stronger.ui.formatWeight
 import app.stronger.ui.toKg
 import kotlin.math.roundToInt
+import androidx.compose.runtime.collectAsState
 
 private fun joinNotes(a: String, b: String) = listOf(a, b).filter { it.isNotBlank() }.joinToString("\n")
 
@@ -288,6 +289,10 @@ fun ExerciseBlock(
     val canTarget = info != null && mode !is EditorMode.History && (tracking == TrackingType.WEIGHT_REPS || tracking == TrackingType.REPS)
     val superset = ex.supersetId != null
     val restSeconds = ex.restSeconds ?: info?.restSeconds ?: settings.defaultRestSeconds
+    val app = LocalContext.current.container
+    val stepScope = rememberCoroutineScope()
+    val allSteps by app.repo.progressions.collectAsState(initial = emptyList())
+    val steps = allSteps.filter { it.exerciseId == ex.exerciseId }
 
     Surface(
         shape = RoundedCornerShape(20.dp),
@@ -323,6 +328,16 @@ fun ExerciseBlock(
                             style = MaterialTheme.typography.titleMediumEmphasized,
                             color = MaterialTheme.colorScheme.primary,
                             maxLines = 2, overflow = TextOverflow.Ellipsis,
+                        )
+                        StepRow(
+                            ex = ex, steps = steps, currentId = info?.currentProgressionId, tracking = tracking, live = live, previous = previous,
+                            onPick = when (mode) {
+                                EditorMode.Live -> ({ id -> app.active.setStep(ex.key, id) })
+                                is EditorMode.History -> ({ id -> store.update { it.updateExercise(ex.key) { e -> e.copy(progressionId = id) } } })
+                                else -> null
+                            },
+                            onMoveUpNextTime = { id -> stepScope.launch { app.repo.setCurrentProgression(ex.exerciseId, id) } },
+                            modifier = Modifier.padding(top = 2.dp),
                         )
                         if (repTarget != null && mode !is EditorMode.History) {
                             Row(

@@ -10,7 +10,8 @@ Object.defineProperty(crypto.subtle, 'timingSafeEqual', {
 
 const exercise = (id: number, extra = {}) => ({
   id, name: `Ex ${id}`, body_part: 'CHEST', equipment: 'BARBELL', tracking: 'WEIGHT_REPS', notes: '', is_custom: 0, is_archived: 0,
-  rest_seconds: null, rep_min: null, rep_max: null, increment_kg: null, focus_metrics: null, ...extra,
+  rest_seconds: null, rep_min: null, rep_max: null, increment_kg: null, focus_metrics: null,
+  current_progression_id: null, ...extra,
 });
 const workout = (id: number, startedAt: number) => ({
   id, name: `W ${id}`, notes: '', started_at: startedAt, ended_at: startedAt + 1000, template_id: null,
@@ -44,6 +45,14 @@ describe('sync', () => {
     expect(count('exercises')).toBe(1);
     await post({ reset: true });
     expect(count('exercises')).toBe(0);
+  });
+
+  it('stores progression steps and the step you are on', async () => {
+    const step = { id: 7, exercise_id: 1, position: 0, name: 'Two hands', notes: '', start_goal: 1, advance_goal: 10, is_archived: 0 };
+    expect((await post({ upserts: { exercises: [exercise(1, { current_progression_id: 7 })], progressions: [step] } })).status).toBe(200);
+    expect(sqlite.prepare('SELECT name, advance_goal FROM progressions').all()).toEqual([{ name: 'Two hands', advance_goal: 10 }]);
+    expect(sqlite.prepare('SELECT current_progression_id FROM exercises').all()).toEqual([{ current_progression_id: 7 }]);
+    expect((await post({ upserts: { progressions: [{ ...step, name: null }] } })).status).toBe(400);
   });
 
   it('returns row counts when asked to verify', async () => {
@@ -113,7 +122,7 @@ describe('reads', () => {
   it('exports every table', async () => {
     await post({ upserts: { exercises: [exercise(1)] } });
     const body = (await (await call('/api/export', 'read')).json()) as { tables: Record<string, unknown[]> };
-    expect(Object.keys(body.tables).sort()).toEqual(['exercises', 'health_days', 'health_sessions', 'measurements', 'sets', 'templates', 'workouts']);
+    expect(Object.keys(body.tables).sort()).toEqual(['exercises', 'health_days', 'health_sessions', 'measurements', 'progressions', 'sets', 'templates', 'workouts']);
     expect(body.tables.exercises).toHaveLength(1);
   });
 });

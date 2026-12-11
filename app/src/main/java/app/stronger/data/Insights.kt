@@ -81,10 +81,13 @@ fun progressByExercise(
     now: Long = System.currentTimeMillis(),
     assisted: Set<Long> = emptySet(),
     bodyKg: Double? = null,
+    currentStep: Map<Long, Long> = emptyMap(),
 ): Map<Long, ProgressStatus> =
-    sets.groupBy { it.exerciseId }.mapNotNull { (exId, exSets) ->
+    sets.groupBy { it.exerciseId }.mapNotNull { (exId, all) ->
         val t = tracking[exId] ?: return@mapNotNull null
         val a = exId in assisted
+        // With a progression, only the step you're on counts: a harder step starting lower isn't a regression.
+        val exSets = currentStep[exId]?.let { step -> all.filter { it.progressionId == step } } ?: all
         val sessions = exSets.groupBy { it.workoutId }.mapNotNull { (wid, s) -> startedAt[wid]?.let { it to sessionScore(s, t, a, bodyKg) } }
         progressStatus(sessions, now)?.let { exId to it }
     }.toMap()

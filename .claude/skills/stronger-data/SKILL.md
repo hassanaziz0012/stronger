@@ -49,10 +49,11 @@ If `exercise` prints "matches N exercises" (exit code 2), rerun it with one exac
 Only when no command above answers it. Run `schema` first (it is authoritative; the column lists below may lag), then query the **views** (they already have local dates, names and units):
 
 - `v_workouts`: one row per workout: `id, date, weekday, start_local, name, duration_min, exercises, working_sets, volume_kg, pr_sets, hr_avg, hr_max, notes`
-- `v_sets`: one row per set with `date, workout, exercise, body_part, tracking, type, weight_kg, reps, straight_reps, seconds, distance_km, rir, e1rm_kg, volume_kg, prs`
+- `v_sets`: one row per set with `date, workout, exercise, step, body_part, tracking, type, weight_kg, reps, straight_reps, seconds, distance_km, rir, e1rm_kg, volume_kg, prs`
 - `v_health`: one row per day: `date, steps, sleep_h, sleep_start, sleep_end, deep_min, light_min, rem_min, awake_min, resting_hr, hr_min, hr_avg, hr_max, hrv_ms, spo2, active_kcal, distance_km, exercise_minutes`
 - `v_measurements`: `date, time_local, kind, value`
 - `v_other_workouts`: workouts recorded by other apps: `date, start_local, duration_min, title, type_label`
+- `v_progressions`: each exercise's progression steps, easiest first: `exercise, step_number, step, is_current, start_goal, advance_goal, is_archived, notes`
 
 ```bash
 python3 .claude/skills/stronger-data/scripts/stronger.py query "SELECT date, exercise, weight_kg, reps FROM v_sets WHERE exercise LIKE '%Squat%' AND type != 'WARMUP' ORDER BY date DESC" --limit 50
@@ -71,6 +72,7 @@ Queries run on a read-only connection; use SELECT or WITH. Dates are `YYYY-MM-DD
 - **volume_kg**: weight × reps for weighted, non-warm-up sets; null for bodyweight, assisted, timed and cardio sets.
 - **prs**: which records the set broke when it was logged (weight, 1RM, volume, reps, duration, distance, least assist).
 - **goal / goal_kg**: what the set aimed for (reps or seconds, at that weight).
+- **step**: the progression step (an easier or harder version of the exercise) the set was done at; null when the exercise has no progression or the set predates it. Compare progress within one step, since a harder step starts lower.
 - **rir**: reps in reserve the user logged, when they did.
 - **Sleep** belongs to the day the user woke up. `sleep_start`/`sleep_end` are local `MM-DD HH:MM`.
 - **Missing today or last night**: data reaches the cloud only when the phone syncs (after changes, on opening the app, and every few hours). If the newest day is yesterday, say "the latest synced night/day is …", not that it didn't happen.

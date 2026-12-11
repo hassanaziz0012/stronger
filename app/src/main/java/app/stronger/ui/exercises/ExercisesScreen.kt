@@ -234,6 +234,26 @@ fun ExercisesScreen(nav: Nav) {
 
 // ---------------- Detail ----------------
 
+/** The step filter's "all steps" choice; step ids start at 1. */
+private const val ALL_STEPS = 0L
+
+/** Chips to see one step's history, records and chart, or all steps together. */
+@Composable
+private fun StepFilterRow(steps: List<app.stronger.data.ProgressionEntity>, selected: Long, currentId: Long?, onPick: (Long) -> Unit) {
+    androidx.compose.foundation.lazy.LazyRow(
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        item { androidx.compose.material3.FilterChip(selected = selected == ALL_STEPS, onClick = { onPick(ALL_STEPS) }, label = { Text("All steps") }) }
+        items(steps, key = { it.id }) { p ->
+            androidx.compose.material3.FilterChip(
+                selected = selected == p.id, onClick = { onPick(p.id) },
+                label = { Text(if (p.id == currentId) "${p.name} (now)" else p.name, maxLines = 1) },
+            )
+        }
+    }
+}
+
 private data class ExerciseSession(val workoutId: Long, val startedAt: Long, val name: String, val sets: List<app.stronger.data.SetEntity>)
 
 private enum class Metric(val label: String) {
@@ -296,9 +316,25 @@ fun ExerciseDetailScreen(id: Long, nav: Nav) {
     var confirmDelete by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val e = exercise ?: return
-    val sessions = remember(rows) {
+    val allSessions = remember(rows) {
         rows.groupBy { it.set.workoutId }.map { (wid, r) -> ExerciseSession(wid, r.first().startedAt, r.first().workoutName, r.map { it.set }) }
     }
+    val allSteps by c.repo.progressions.collectAsStateWithLifecycle(emptyList())
+    val steps = remember(allSteps, id) { allSteps.filter { it.exerciseId == id } }
+    // Steps worth filtering by: those you can pick, and removed ones that still have workouts.
+    val filterSteps = remember(steps, rows) {
+        val used = rows.mapNotNull { it.set.progressionId }.toSet()
+        steps.filter { !it.isArchived || it.id in used }.sortedBy { it.position }
+    }
+    var chosenStep by rememberSaveable(id) { mutableStateOf<Long?>(null) }
+    // Until you pick, history follows the step you're on: comparing across steps would look like a collapse.
+    val stepFilter = chosenStep?.takeIf { it == ALL_STEPS || filterSteps.any { s -> s.id == it } }
+        ?: e.currentProgressionId?.takeIf { cur -> filterSteps.any { it.id == cur } } ?: ALL_STEPS
+    val sessions = remember(allSessions, stepFilter) {
+        if (stepFilter == ALL_STEPS) allSessions
+        else allSessions.mapNotNull { s -> s.copy(sets = s.sets.filter { it.progressionId == stepFilter }).takeIf { it.sets.isNotEmpty() } }
+    }
+    val unlabelled = remember(rows) { rows.filter { it.set.progressionId == null }.map { it.set.workoutId }.distinct().size }
 
     Scaffold(
         topBar = {
@@ -327,9 +363,22 @@ fun ExerciseDetailScreen(id: Long, nav: Nav) {
                     Tab(selected = tab == i, onClick = { tab = i }, text = { Text(t) })
                 }
             }
+            if (filterSteps.isNotEmpty()) {
+                StepFilterRow(filterSteps, stepFilter, currentId = e.currentProgressionId, onPick = { chosenStep = it })
+            }
+            val stepNames = remember(steps) { steps.associate { it.id to it.name } }
             when (tab) {
-                0 -> SummaryTab(e, sessions, settings, bodyKg, onSaveExercise = { scope.launch { c.repo.updateExercise(it) } })
-                1 -> HistoryTab(e, sessions, settings, nav)
+                0 -> SummaryTab(e, sessions, settings, bodyKg, onSaveExercise = { scope.launch { c.repo.updateExercise(it) } }) {
+                    ProgressionsCard(
+                        e, steps, unlabelled,
+                        onPick = { step -> chosenStep = null; scope.launch { c.repo.setCurrentProgression(e.id, step) } },
+                        onAdd = { name, notes, start, advance -> scope.launch { c.repo.addProgression(e.id, name, notes, start, advance) } },
+                        onSave = { scope.launch { c.repo.saveProgressions(it) } },
+                        onRemove = { p -> scope.launch { c.repo.removeProgression(p.id) } },
+                        onLabelHistory = { step -> scope.launch { c.repo.assignHistory(e.id, step) } },
+                    )
+                }
+                1 -> HistoryTab(e, sessions, settings, nav, stepNames.takeIf { stepFilter == ALL_STEPS }.orEmpty())
                 else -> RecordsTab(e, sessions, settings)
             }
         }
@@ -358,7 +407,10 @@ fun ExerciseDetailScreen(id: Long, nav: Nav) {
 }
 
 @Composable
-private fun SummaryTab(e: ExerciseEntity, sessions: List<ExerciseSession>, settings: AppSettings, bodyKg: Double?, onSaveExercise: (ExerciseEntity) -> Unit) {
+private fun SummaryTab(
+    e: ExerciseEntity, sessions: List<ExerciseSession>, settings: AppSettings, bodyKg: Double?, onSaveExercise: (ExerciseEntity) -> Unit,
+    progression: @Composable () -> Unit,
+) {
     val metrics = metricsFor(e, sessions.any { s -> s.sets.any { it.pauseReps.isNotEmpty() } }, bodyKg)
     var targets by remember { mutableStateOf(false) }
     if (targets) TargetsSheet(e, settings.unit, onSave = { targets = false; onSaveExercise(it) }, onDismiss = { targets = false })
@@ -382,6 +434,7 @@ private fun SummaryTab(e: ExerciseEntity, sessions: List<ExerciseSession>, setti
         if (e.notes.isNotBlank()) item {
             Text(e.notes, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
+        item { progression() }
         item {
             val recent = sessions.sortedByDescending { it.startedAt }
             Surface(shape = RoundedCornerShape(28.dp), color = MaterialTheme.colorScheme.surfaceContainerLow, onClick = { focusSheet = true }) {
@@ -553,7 +606,7 @@ private fun ProgressCard(e: ExerciseEntity, sessions: List<ExerciseSession>, set
 }
 
 @Composable
-private fun HistoryTab(e: ExerciseEntity, sessions: List<ExerciseSession>, settings: AppSettings, nav: Nav) {
+private fun HistoryTab(e: ExerciseEntity, sessions: List<ExerciseSession>, settings: AppSettings, nav: Nav, stepNames: Map<Long, String> = emptyMap()) {
     if (sessions.isEmpty()) {
         EmptyState(Icons.Outlined.FitnessCenter, "No history yet", "Every set you log for ${e.name} lands here.")
         return
@@ -567,6 +620,10 @@ private fun HistoryTab(e: ExerciseEntity, sessions: List<ExerciseSession>, setti
                 Column(Modifier.padding(16.dp).fillMaxWidth()) {
                     Text(s.name, style = MaterialTheme.typography.titleMediumEmphasized)
                     Text(s.startedAt.formatDate("EEE, MMM d, yyyy"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    val stepsDone = s.sets.mapNotNull { it.progressionId }.distinct().mapNotNull { stepNames[it] }
+                    if (stepsDone.isNotEmpty()) {
+                        Text(stepsDone.joinToString(", "), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                    }
                     s.sets.first().exerciseNote.takeIf { it.isNotBlank() }?.let { note ->
                         VSpace(8.dp)
                         Row(

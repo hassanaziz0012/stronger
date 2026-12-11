@@ -151,6 +151,7 @@ fun WorkoutHomeScreen(nav: Nav) {
             progressByExercise(
                 sets, workouts.associate { it.id to it.startedAt }, exercises.mapValues { it.value.tracking },
                 assisted = assisted, bodyKg = latestBodyWeightKg(measurements),
+                currentStep = exercises.mapNotNull { (id, ex) -> ex.currentProgressionId?.let { id to it } }.toMap(),
             ).filterValues { it.trend != Trend.PROGRESSING }
         }
     }

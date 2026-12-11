@@ -40,9 +40,33 @@ data class ExerciseEntity(
     val incrementKg: Double? = null,
     /** Comma-separated [FocusMetric] names shown beside the exercise; null uses [defaultFocus], empty shows none. */
     val focusMetrics: String? = null,
+    /** The [ProgressionEntity] you're on; null when the exercise has no progressions. */
+    val currentProgressionId: Long? = null,
 ) {
     val tracking: TrackingType get() = equipment.tracking
 }
+
+/**
+ * One step of an exercise's progression, easiest first (inverted hang: two hands, one hand,
+ * fingertips...). Every step shares the exercise's tracking; goals are in its unit, reps or seconds.
+ * A step with history is archived rather than deleted, so old sets keep their label.
+ */
+@Serializable
+@Entity(tableName = "progressions", indices = [Index("exerciseId")])
+data class ProgressionEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val exerciseId: Long,
+    /** Order within the exercise, 0 = easiest. */
+    val position: Int,
+    val name: String,
+    /** Cues and supporting work. */
+    val notes: String = "",
+    /** Reps (seconds, for timed exercises) blank sets start at when this step has no history yet. */
+    val startGoal: Int? = null,
+    /** Reps or seconds every working set has to reach before moving on to the next step. */
+    val advanceGoal: Int? = null,
+    @ColumnInfo(defaultValue = "0") val isArchived: Boolean = false,
+)
 
 @Serializable
 @Entity(tableName = "workouts", indices = [Index("startedAt")])
@@ -91,6 +115,8 @@ data class SetEntity(
     /** What the set aimed for, in reps or (timed exercises) seconds; see [SessionSet.goal]. */
     val goal: Int? = null,
     val goalKg: Double? = null,
+    /** The [ProgressionEntity] the set was done at; null when the exercise had none. */
+    val progressionId: Long? = null,
 ) {
     /** Reps before the first rest-pause. */
     val straightReps: Int get() = ((reps ?: 0) - pauseReps.sum()).coerceAtLeast(0)
@@ -270,6 +296,43 @@ data class ExerciseLastDone(val exerciseId: Long, val lastAt: Long)
 data class ExerciseVolume(val exerciseId: Long, val volumeKg: Double)
 
 data class ExerciseUsage(val exerciseId: Long, val workouts: Int, val lastAt: Long)
+
+@Dao
+interface ProgressionDao {
+    @Query("SELECT * FROM progressions ORDER BY exerciseId, position")
+    fun observeAll(): Flow<List<ProgressionEntity>>
+
+    @Query("SELECT * FROM progressions")
+    suspend fun all(): List<ProgressionEntity>
+
+    @Query("SELECT * FROM progressions WHERE exerciseId = :exerciseId ORDER BY position")
+    suspend fun forExercise(exerciseId: Long): List<ProgressionEntity>
+
+    @Query("SELECT * FROM progressions WHERE id = :id")
+    suspend fun get(id: Long): ProgressionEntity?
+
+    @Insert suspend fun insert(p: ProgressionEntity): Long
+    @Update suspend fun update(p: List<ProgressionEntity>)
+
+    @Query("DELETE FROM progressions WHERE id = :id")
+    suspend fun delete(id: Long)
+
+    @Query("SELECT COUNT(*) FROM sets WHERE progressionId = :id")
+    suspend fun setCount(id: Long): Int
+
+    @Query("SELECT COUNT(DISTINCT workoutId) FROM sets WHERE exerciseId = :exerciseId AND progressionId IS NULL")
+    suspend fun unassignedWorkouts(exerciseId: Long): Int
+
+    /** Labels the exercise's sets logged before it had progressions with step [progressionId]. */
+    @Query("UPDATE sets SET progressionId = :progressionId WHERE exerciseId = :exerciseId AND progressionId IS NULL")
+    suspend fun assignUnassigned(exerciseId: Long, progressionId: Long)
+
+    @Query("UPDATE sets SET progressionId = NULL WHERE progressionId = :id")
+    suspend fun unassign(id: Long)
+
+    @Query("UPDATE exercises SET currentProgressionId = :progressionId WHERE id = :exerciseId")
+    suspend fun setCurrent(exerciseId: Long, progressionId: Long?)
+}
 
 @Dao
 interface ExerciseDao {
@@ -464,21 +527,23 @@ interface MaintenanceDao {
     @Query("DELETE FROM templates") suspend fun clearTemplates()
     @Query("DELETE FROM exercises") suspend fun clearExercises()
     @Query("DELETE FROM measurements") suspend fun clearMeasurements()
+    @Query("DELETE FROM progressions") suspend fun clearProgressions()
     @Insert suspend fun insertExercises(e: List<ExerciseEntity>)
     @Insert suspend fun insertWorkouts(w: List<WorkoutEntity>)
     @Insert suspend fun insertSets(s: List<SetEntity>)
     @Insert suspend fun insertTemplates(t: List<TemplateEntity>)
     @Insert suspend fun insertMeasurements(m: List<MeasurementEntity>)
+    @Insert suspend fun insertProgressions(p: List<ProgressionEntity>)
 }
 
 @Database(
     entities = [
         ExerciseEntity::class, WorkoutEntity::class, SetEntity::class, TemplateEntity::class, MeasurementEntity::class,
-        HealthDayEntity::class, HealthSessionEntity::class,
+        HealthDayEntity::class, HealthSessionEntity::class, ProgressionEntity::class,
     ],
-    version = 10,
+    version = 11,
     exportSchema = true,
-    autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3), AutoMigration(from = 3, to = 4), AutoMigration(from = 4, to = 5), AutoMigration(from = 5, to = 6), AutoMigration(from = 6, to = 7), AutoMigration(from = 7, to = 8), AutoMigration(from = 8, to = 9), AutoMigration(from = 9, to = 10)],
+    autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3), AutoMigration(from = 3, to = 4), AutoMigration(from = 4, to = 5), AutoMigration(from = 5, to = 6), AutoMigration(from = 6, to = 7), AutoMigration(from = 7, to = 8), AutoMigration(from = 8, to = 9), AutoMigration(from = 9, to = 10), AutoMigration(from = 10, to = 11)],
 )
 @TypeConverters(Converters::class)
 abstract class AppDatabase : RoomDatabase() {
@@ -488,6 +553,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun measurements(): MeasurementDao
     abstract fun maintenance(): MaintenanceDao
     abstract fun health(): HealthDao
+    abstract fun progressions(): ProgressionDao
 
     companion object {
         fun create(context: Context): AppDatabase =

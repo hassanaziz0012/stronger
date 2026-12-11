@@ -17,6 +17,20 @@ export interface Exercise {
   rep_max: number | null;
   increment_kg: number | null;
   focus_metrics: string | null;
+  /** The progression step you're on, or null. */
+  current_progression_id: number | null;
+}
+
+/** One step of an exercise's progression, easiest first by position. */
+export interface Progression {
+  id: number;
+  exercise_id: number;
+  position: number;
+  name: string;
+  notes: string;
+  start_goal: number | null;
+  advance_goal: number | null;
+  is_archived: number;
 }
 
 export interface Workout {
@@ -50,6 +64,8 @@ export interface WorkoutSet {
   pause_reps: string;
   goal: number | null;
   goal_kg: number | null;
+  /** The progression step the set was done at, or null. */
+  progression_id: number | null;
 }
 
 export interface SetWithWorkout extends WorkoutSet {

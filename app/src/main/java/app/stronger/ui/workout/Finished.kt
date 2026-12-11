@@ -1,5 +1,8 @@
 package app.stronger.ui.workout
 
+import app.stronger.data.nextStep
+import app.stronger.data.readyForNextStep
+import app.stronger.data.withStep
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -89,6 +92,7 @@ fun FinishedScreen(workoutId: Long, nav: Nav, trimmedMs: Long = 0) {
     val workout by remember(workoutId) { c.repo.workout(workoutId) }.collectAsStateWithLifecycle(null)
     val sets by remember(workoutId) { c.repo.workoutSets(workoutId) }.collectAsStateWithLifecycle(emptyList())
     val exercises by c.repo.exerciseIndex.collectAsStateWithLifecycle(emptyMap())
+    val allSteps by c.repo.progressions.collectAsStateWithLifecycle(emptyList())
     val settings by c.settings.settings.collectAsStateWithLifecycle(AppSettings())
     val number by produceState(0) { value = c.repo.workoutCount() }
     val scope = rememberCoroutineScope()
@@ -97,6 +101,16 @@ fun FinishedScreen(workoutId: Long, nav: Nav, trimmedMs: Long = 0) {
 
     val records = sets.filter { it.prMask != 0 }.groupBy { it.exerciseId }
     val volume = volumeLiftedKg(sets) { countsVolume(exercises[it]) }
+    // Exercises whose step's goal was met on every working set today, and that are still on that step.
+    val moveUps = sets.groupBy { it.exerciseId }.mapNotNull { (exId, rows) ->
+        val ex = exercises[exId] ?: return@mapNotNull null
+        val stepId = rows.first().progressionId ?: return@mapNotNull null
+        if (ex.currentProgressionId != stepId) return@mapNotNull null
+        val steps = allSteps.filter { it.exerciseId == exId }
+        val step = steps.firstOrNull { it.id == stepId }
+        val next = nextStep(steps, stepId) ?: return@mapNotNull null
+        if (readyForNextStep(rows, step, ex.tracking)) Triple(ex, step!!, next) else null
+    }
 
     Column(
         Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface).verticalScroll(rememberScrollState())
@@ -146,12 +160,36 @@ fun FinishedScreen(workoutId: Long, nav: Nav, trimmedMs: Long = 0) {
                             Icon(Icons.Filled.EmojiEvents, null, tint = MaterialTheme.colorScheme.tertiary)
                             HSpace(12.dp)
                             Column {
-                                Text(exercises[exId]?.name ?: "Exercise", style = MaterialTheme.typography.titleSmallEmphasized)
+                                Text(
+                                    withStep(exercises[exId]?.name ?: "Exercise", rows.first().progressionId?.let { id -> allSteps.firstOrNull { it.id == id } }),
+                                    style = MaterialTheme.typography.titleSmallEmphasized,
+                                )
                                 Text(
                                     Pr.labels(rows.fold(0) { a, s -> a or s.prMask }).joinToString(" · "),
                                     style = MaterialTheme.typography.bodyMedium,
                                 )
                             }
+                        }
+                    }
+                }
+            }
+        }
+        if (moveUps.isNotEmpty()) {
+            VSpace(12.dp)
+            Surface(shape = RoundedCornerShape(28.dp), color = MaterialTheme.colorScheme.secondaryContainer, modifier = Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Ready for the next step", style = MaterialTheme.typography.titleMediumEmphasized)
+                    moveUps.forEach { (ex, step, next) ->
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text(ex.name, style = MaterialTheme.typography.titleSmallEmphasized)
+                                Text("${step.name} done. Next: ${next.name}", style = MaterialTheme.typography.bodyMedium)
+                            }
+                            HSpace(8.dp)
+                            androidx.compose.material3.FilledTonalButton(
+                                onClick = { scope.launch { c.repo.setCurrentProgression(ex.id, next.id) } },
+                                shapes = ButtonDefaults.shapes(),
+                            ) { Text("Move up") }
                         }
                     }
                 }

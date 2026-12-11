@@ -95,6 +95,8 @@ import app.stronger.ui.fromKg
 import app.stronger.ui.rememberNow
 import app.stronger.ui.toLocalDate
 import app.stronger.data.firstDayOfWeek
+import app.stronger.data.ProgressionEntity
+import app.stronger.data.withStep
 import app.stronger.data.weekStart
 import java.time.LocalDate
 import java.time.YearMonth
@@ -138,6 +140,7 @@ fun HistoryScreen(nav: Nav) {
     val c = LocalContext.current.container
     val workouts by c.repo.workouts.collectAsStateWithLifecycle(emptyList())
     val exercises by c.repo.exerciseIndex.collectAsStateWithLifecycle(emptyMap())
+    val stepIndex by c.repo.progressionIndex.collectAsStateWithLifecycle(emptyMap())
     val settings by c.settings.settings.collectAsStateWithLifecycle(AppSettings())
     val today = rememberNow(60_000).toLocalDate()
     var month by rememberSaveable(stateSaver = YearMonthSaver) { mutableStateOf(YearMonth.from(today)) }
@@ -188,7 +191,7 @@ fun HistoryScreen(nav: Nav) {
                     val card by remember(w, exercises) {
                         c.repo.workoutSets(w.id).map { buildCards(listOf(w), it, exercises).first() }.flowOn(Dispatchers.Default)
                     }.collectAsStateWithLifecycle(WorkoutCardData(w, 0.0, 0, emptyList()))
-                    WorkoutCard(card, settings) { nav.workout(w.id) }
+                    WorkoutCard(card, settings, stepIndex) { nav.workout(w.id) }
                 }
             }
         }
@@ -293,7 +296,7 @@ private fun MonthCalendar(
 }
 
 @Composable
-fun WorkoutCard(card: WorkoutCardData, settings: AppSettings, onClick: () -> Unit) {
+fun WorkoutCard(card: WorkoutCardData, settings: AppSettings, steps: Map<Long, ProgressionEntity> = emptyMap(), onClick: () -> Unit) {
     val w = card.workout
     val unit = settings.unit
     Surface(onClick = onClick, shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.surfaceContainerLow) {
@@ -324,7 +327,7 @@ fun WorkoutCard(card: WorkoutCardData, settings: AppSettings, onClick: () -> Uni
             card.lines.take(8).forEach { (e, n, best) ->
                 Row(Modifier.padding(vertical = 1.dp)) {
                     Text(
-                        "$n × ${e?.name ?: "Exercise"}", style = MaterialTheme.typography.bodyMedium,
+                        "$n × ${withStep(e?.name ?: "Exercise", best.progressionId?.let(steps::get))}", style = MaterialTheme.typography.bodyMedium,
                         maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
                     )
                     HSpace(8.dp)
@@ -345,6 +348,7 @@ fun WorkoutDetailScreen(id: Long, nav: Nav) {
     val workout by remember(id) { c.repo.workout(id) }.collectAsStateWithLifecycle(null)
     val sets by remember(id) { c.repo.workoutSets(id) }.collectAsStateWithLifecycle(emptyList())
     val exercises by c.repo.exerciseIndex.collectAsStateWithLifecycle(emptyMap())
+    val stepIndex by c.repo.progressionIndex.collectAsStateWithLifecycle(emptyMap())
     val settings by c.settings.settings.collectAsStateWithLifecycle(AppSettings())
     var menu by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
@@ -360,8 +364,10 @@ fun WorkoutDetailScreen(id: Long, nav: Nav) {
         if (stored == null) value = runCatching { c.health.heartRateDuring(w.startedAt, w.endedAt) }.getOrNull()
     }
     val heart = stored ?: live
-    val lastTime by produceState(emptyMap<Long, List<SetEntity>>(), exerciseIds, w.startedAt) {
-        value = c.repo.previousSets(exerciseIds, before = w.startedAt)
+    val lastTime by produceState(emptyMap<Long, List<SetEntity>>(), exerciseIds, w.startedAt, sets.map { it.progressionId }) {
+        // Last time at the same step, so the focus deltas compare like with like.
+        val steps = sets.groupBy { it.exerciseId }.mapValues { (_, s) -> s.first().progressionId }
+        value = c.repo.previousSets(exerciseIds, before = w.startedAt, steps = steps)
     }
 
     Scaffold(
@@ -455,7 +461,10 @@ fun WorkoutDetailScreen(id: Long, nav: Nav) {
                     shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.surfaceContainerLow,
                 ) {
                     Column(Modifier.padding(16.dp).fillMaxWidth()) {
-                        Text(e?.name ?: "Exercise", style = MaterialTheme.typography.titleMediumEmphasized, color = MaterialTheme.colorScheme.primary)
+                        Text(
+                            withStep(e?.name ?: "Exercise", group.first().progressionId?.let(stepIndex::get)),
+                            style = MaterialTheme.typography.titleMediumEmphasized, color = MaterialTheme.colorScheme.primary,
+                        )
                         group.first().exerciseNote.takeIf { it.isNotBlank() }?.let {
                             Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }

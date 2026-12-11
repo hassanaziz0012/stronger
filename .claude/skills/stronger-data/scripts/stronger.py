@@ -34,10 +34,16 @@ PR_BITS = [(1, "weight"), (2, "1RM"), (4, "volume"), (8, "reps"), (16, "duration
 
 VIEWS = """
 CREATE VIEW v_sets AS
-SELECT s.id AS set_id, s.workout_id, w.date, w.name AS workout, s.exercise_id, e.name AS exercise, e.body_part, e.equipment,
+SELECT s.id AS set_id, s.workout_id, w.date, w.name AS workout, s.exercise_id, e.name AS exercise, p.name AS step, e.body_part, e.equipment,
        e.tracking, s.exercise_index, s.set_index, s.type, s.weight_kg, s.reps, s.straight_reps, s.seconds, s.distance_km, s.rir,
        s.e1rm_kg, s.volume_kg, s.pr_labels AS prs, s.goal, s.goal_kg, s.rest_seconds, s.exercise_note
-FROM sets s JOIN workouts w ON w.id = s.workout_id LEFT JOIN exercises e ON e.id = s.exercise_id;
+FROM sets s JOIN workouts w ON w.id = s.workout_id LEFT JOIN exercises e ON e.id = s.exercise_id
+LEFT JOIN progressions p ON p.id = s.progression_id;
+
+CREATE VIEW v_progressions AS
+SELECT e.name AS exercise, p.position + 1 AS step_number, p.name AS step, p.id = e.current_progression_id AS is_current,
+       p.start_goal, p.advance_goal, p.is_archived, p.notes, p.exercise_id, p.id AS progression_id
+FROM progressions p JOIN exercises e ON e.id = p.exercise_id;
 
 CREATE VIEW v_workouts AS
 SELECT w.id, w.date, w.weekday, w.start_local, w.name, w.duration_min,
@@ -173,6 +179,12 @@ def build(data: dict, path: Path):
         db.execute(f"CREATE TABLE {name} ({', '.join(c + (' INTEGER PRIMARY KEY' if c == 'id' else '') for c in allcols)})")
         db.executemany(f"INSERT INTO {name} VALUES ({', '.join('?' * len(allcols))})",
                        [[r.get(c) for c in allcols] for r in rows])
+    # Exports from before progressions existed: give the views empty columns to join.
+    if "progressions" not in tables:
+        db.execute("CREATE TABLE progressions (id INTEGER PRIMARY KEY, exercise_id, position, name, notes, start_goal, advance_goal, is_archived)")
+    for table, col in (("sets", "progression_id"), ("exercises", "current_progression_id")):
+        if col not in [r[1] for r in db.execute(f"PRAGMA table_info({table})")]:
+            db.execute(f"ALTER TABLE {table} ADD COLUMN {col}")
     db.execute("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT)")
     meta = dict(meta, exported_at=str(data.get("exported_at", int(time.time() * 1000))))
     db.executemany("INSERT INTO meta VALUES (?, ?)", meta.items())

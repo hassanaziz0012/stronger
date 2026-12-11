@@ -22,6 +22,7 @@ class Repository(private val db: AppDatabase, val settings: SettingsStore, priva
     private val workoutDao = db.workouts()
     private val templateDao = db.templates()
     private val measurementDao = db.measurements()
+    private val progressionDao = db.progressions()
 
     // ---- Exercises ----
     val exercises: Flow<List<ExerciseEntity>> = exerciseDao.observeAll()
@@ -56,6 +57,59 @@ class Repository(private val db: AppDatabase, val settings: SettingsStore, priva
         val missing = missingSeeds(have, SeedExercises)
         if (missing.isNotEmpty()) exerciseDao.insertAll(missing)
         settings.setSeedVersion(SEED_VERSION)
+    }
+
+    // ---- Progressions ----
+    /** Every exercise's steps, archived ones included, easiest first. */
+    val progressions: Flow<List<ProgressionEntity>> = progressionDao.observeAll()
+    /** Steps by id, for labelling logged sets. */
+    val progressionIndex: Flow<Map<Long, ProgressionEntity>> = progressions.map { list -> list.associateBy { it.id } }
+    suspend fun progressionsFor(exerciseId: Long) = progressionDao.forExercise(exerciseId)
+    suspend fun getProgression(id: Long) = progressionDao.get(id)
+
+    /** Makes [progressionId] the step you're on for [exerciseId] (null: none). */
+    suspend fun setCurrentProgression(exerciseId: Long, progressionId: Long?) = progressionDao.setCurrent(exerciseId, progressionId)
+
+    /** Adds a step after the existing ones; the first step added becomes the current one. Returns its id. */
+    suspend fun addProgression(exerciseId: Long, name: String, notes: String = "", startGoal: Int? = null, advanceGoal: Int? = null): Long {
+        val existing = progressionDao.forExercise(exerciseId)
+        val id = progressionDao.insert(
+            ProgressionEntity(
+                exerciseId = exerciseId, position = (existing.maxOfOrNull { it.position } ?: -1) + 1, name = name.trim(),
+                notes = notes, startGoal = startGoal, advanceGoal = advanceGoal,
+            )
+        )
+        if (existing.none { !it.isArchived } || exerciseDao.get(exerciseId)?.currentProgressionId == null) progressionDao.setCurrent(exerciseId, id)
+        return id
+    }
+
+    /** Saves edited steps (names, notes, goals, order) as given. */
+    suspend fun saveProgressions(steps: List<ProgressionEntity>) {
+        if (steps.isNotEmpty()) progressionDao.update(steps.mapIndexed { i, p -> p.copy(position = i) })
+    }
+
+    /**
+     * Removes a step: one with logged sets is archived so they keep their label, one without is
+     * deleted. If it was current, the next step (else the one before) becomes current.
+     */
+    suspend fun removeProgression(id: Long) {
+        val p = progressionDao.get(id) ?: return
+        val siblings = progressionDao.forExercise(p.exerciseId).active()
+        if (progressionDao.setCount(id) > 0) progressionDao.update(listOf(p.copy(isArchived = true))) else progressionDao.delete(id)
+        if (exerciseDao.get(p.exerciseId)?.currentProgressionId == id) {
+            val i = siblings.indexOfFirst { it.id == id }
+            val replacement = siblings.getOrNull(i + 1) ?: siblings.getOrNull(i - 1)
+            progressionDao.setCurrent(p.exerciseId, replacement?.id)
+        }
+    }
+
+    /** How many workouts of [exerciseId] were logged without a step. */
+    suspend fun unassignedWorkouts(exerciseId: Long) = progressionDao.unassignedWorkouts(exerciseId)
+
+    /** Labels [exerciseId]'s sets logged without a step as [progressionId], and re-awards its records per step. */
+    suspend fun assignHistory(exerciseId: Long, progressionId: Long) {
+        progressionDao.assignUnassigned(exerciseId, progressionId)
+        refreshRecords(listOf(exerciseId))
     }
 
     // ---- Templates ----
@@ -141,8 +195,9 @@ class Repository(private val db: AppDatabase, val settings: SettingsStore, priva
         val ids = exerciseIds.distinct()
         if (ids.isEmpty()) return
         val info = ids.associateWith { exerciseDao.get(it) }
-        val changed = workoutDao.exerciseSets(ids).groupBy { it.set.exerciseId }
-            .flatMap { (exId, rows) -> recomputePrMasks(rows, info[exId]?.tracking ?: TrackingType.WEIGHT_REPS, info[exId]?.isAssisted == true) }
+        // Records are per progression step: each step's sets only compete with each other.
+        val changed = workoutDao.exerciseSets(ids).groupBy { it.set.exerciseId to it.set.progressionId }
+            .flatMap { (key, rows) -> recomputePrMasks(rows, info[key.first]?.tracking ?: TrackingType.WEIGHT_REPS, info[key.first]?.isAssisted == true) }
         if (changed.isNotEmpty()) workoutDao.updateSets(changed)
     }
 
@@ -153,11 +208,15 @@ class Repository(private val db: AppDatabase, val settings: SettingsStore, priva
     /** What [Repository.history] finds for a set of exercises. */
     class ExerciseHistory(val previous: Map<Long, List<SetEntity>>, val bests: Map<Long, Bests>)
 
-    /** [previousSets] and [bests] from one load of the history. */
-    suspend fun history(exerciseIds: List<Long>, before: Long = Long.MAX_VALUE): ExerciseHistory {
+    /**
+     * [previousSets] and [bests] from one load of the history. An exercise with a step in [steps]
+     * only looks at sets done at that step.
+     */
+    suspend fun history(exerciseIds: List<Long>, before: Long = Long.MAX_VALUE, steps: Map<Long, Long?> = emptyMap()): ExerciseHistory {
         if (exerciseIds.isEmpty()) return ExerciseHistory(emptyMap(), emptyMap())
         val byExercise = workoutDao.exerciseSets(exerciseIds.distinct())
             .filter { it.startedAt < before }
+            .filter { row -> steps[row.set.exerciseId]?.let { it == row.set.progressionId } ?: true }
             .groupBy { it.set.exerciseId }
         return ExerciseHistory(
             previous = byExercise.mapValues { (_, rows) ->
@@ -169,12 +228,12 @@ class Repository(private val db: AppDatabase, val settings: SettingsStore, priva
     }
 
     /** Sets from the most recent workout (started before [before]) that included each exercise. */
-    suspend fun previousSets(exerciseIds: List<Long>, before: Long = Long.MAX_VALUE): Map<Long, List<SetEntity>> =
-        history(exerciseIds, before).previous
+    suspend fun previousSets(exerciseIds: List<Long>, before: Long = Long.MAX_VALUE, steps: Map<Long, Long?> = emptyMap()): Map<Long, List<SetEntity>> =
+        history(exerciseIds, before, steps).previous
 
     /** Best values per exercise across workouts started before [before]; absent = no history. */
-    suspend fun bests(exerciseIds: List<Long>, before: Long = Long.MAX_VALUE): Map<Long, Bests> =
-        history(exerciseIds, before).bests
+    suspend fun bests(exerciseIds: List<Long>, before: Long = Long.MAX_VALUE, steps: Map<Long, Long?> = emptyMap()): Map<Long, Bests> =
+        history(exerciseIds, before, steps).bests
 
     fun sessionFromTemplate(t: TemplateEntity) = Session(
         name = t.name,
@@ -197,6 +256,7 @@ class Repository(private val db: AppDatabase, val settings: SettingsStore, priva
                 restSeconds = first.restSeconds,
                 supersetId = first.supersetId,
                 sets = group.sortedBy { it.setIndex }.map { it.toSessionSet() },
+                progressionId = first.progressionId,
             )
         }
         return Session(name = w.name, notes = w.notes, startedAt = w.startedAt, templateId = w.templateId, exercises = exercises)
@@ -205,13 +265,13 @@ class Repository(private val db: AppDatabase, val settings: SettingsStore, priva
     private suspend fun toSetEntities(session: Session, workoutId: Long): List<SetEntity> {
         val exercises = session.exercises.filter { ex -> ex.sets.any { it.done && !it.isBlank } }
         val exById = exercises.map { it.exerciseId }.distinct().associateWith { exerciseDao.get(it) }
-        val bests = bests(exById.keys.toList(), before = session.startedAt)
+        val bests = bests(exById.keys.toList(), before = session.startedAt, steps = session.stepsByExercise())
         return exercises.flatMapIndexed { exIndex, ex ->
             val info = exById[ex.exerciseId]
             val done = ex.sets.filter { it.done && !it.isBlank }
             val marked = computePrMasks(done, info?.tracking ?: TrackingType.WEIGHT_REPS, bests[ex.exerciseId], info?.isAssisted == true)
             marked.mapIndexed { setIndex, s ->
-                s.toSetEntity(workoutId, ex.exerciseId, exIndex, setIndex, ex.supersetId, ex.note, ex.restSeconds)
+                s.toSetEntity(workoutId, ex.exerciseId, exIndex, setIndex, ex.supersetId, ex.note, ex.restSeconds, ex.progressionId)
             }
         }
     }

@@ -17,6 +17,9 @@
 #                        Settings > Changelog reads them (it shows the part above the changelog-end marker).
 #   --notes-file FILE    release notes from a file.
 #   --draft              create the GitHub release as a draft.
+#   --ci                 with --publish: bump, commit, tag and push only. The tag starts the
+#                        Release workflow (.github/workflows/release.yml), which builds, signs and
+#                        publishes on GitHub. For machines without the signing key, like cloud agents.
 #   --push               push the current branch without releasing.
 #   --no-install         skip the phone.
 #   --no-launch          install without opening the app.
@@ -32,7 +35,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-publish=0 bump=patch version="" notes="" notes_file="" draft=0 push=0
+publish=0 bump=patch version="" notes="" notes_file="" draft=0 push=0 ci=0
 install=1 launch=1 tests=1 need_device=0 dry=0
 # The value after an option, or an error naming the option.
 need() { [ $# -ge 2 ] || { echo "error: $1 needs a value" >&2; exit 2; }; printf '%s' "$2"; }
@@ -44,6 +47,7 @@ while [ $# -gt 0 ]; do
     --notes) notes=$(need "$@"); shift ;;
     --notes-file) notes_file=$(need "$@"); shift ;;
     --draft) draft=1 ;;
+    --ci) ci=1; install=0 ;;
     --push) push=1 ;;
     --no-install) install=0 ;;
     --no-launch) launch=0 ;;
@@ -67,9 +71,10 @@ old_code=$(sed -n 's/^ *versionCode = \([0-9][0-9]*\) *$/\1/p' "$gradle_file")
 new_name=$old_name
 
 # ---- Checks before anything slow ----
+[ $ci = 1 ] && [ $publish = 0 ] && die "--ci needs --publish"
 if [ $publish = 1 ]; then
-  command -v gh >/dev/null || die "gh is not installed"
-  gh auth status >/dev/null 2>&1 || die "gh is not logged in (gh auth login); checked now so a release can't fail after the tag is pushed"
+  [ $ci = 1 ] || command -v gh >/dev/null || die "gh is not installed"
+  [ $ci = 1 ] || gh auth status >/dev/null 2>&1 || die "gh is not logged in (gh auth login); checked now so a release can't fail after the tag is pushed"
   [ -z "$(git status --porcelain)" ] || die "working tree is not clean; commit first"
   if [ -z "$version" ]; then
     IFS=. read -r major minor patch <<<"$old_name"
@@ -90,6 +95,10 @@ if [ $publish = 1 ]; then
 fi
 
 # ---- Build ----
+# With --ci the build runs on GitHub; only the schema check runs here.
+if [ $ci = 1 ]; then
+  scripts/schema-guard.sh || die "Room schema check failed"
+else
 # An entity changed without a Room version bump shows up as a modified existing schema file.
 scripts/schema-guard.sh || die "Room schema check failed"
 export JAVA_HOME=${JAVA_HOME:-/usr/lib/jvm/java-21-openjdk}
@@ -106,6 +115,7 @@ if ! ./gradlew "${tasks[@]}" --no-daemon -Dorg.gradle.jvmargs=-Xmx2g -q >"$log" 
 fi
 rm -f "$log"
 say "built $apk ($(du -h "$apk" | cut -f1))"
+fi
 
 # ---- Phone ----
 device() { adb devices | awk 'NR > 1 && $2 == "device" { print $1; exit }'; }
@@ -173,6 +183,11 @@ $notes
   git tag "v$new_name"
   say "pushing $branch and v$new_name"
   git push -q origin "$branch" "v$new_name" || die "push failed after tagging: fix the remote, then run: git push origin $branch v$new_name && gh release create v$new_name <apk> (the local tag v$new_name and version commit are kept)"
+  if [ $ci = 1 ]; then
+    say "pushed v$new_name: the Release workflow on GitHub builds, signs and publishes stronger-$new_name.apk"
+    say "done: $new_name"
+    exit 0
+  fi
   out=$(mktemp -d)
   cp "$apk" "$out/$asset"
   flags=()

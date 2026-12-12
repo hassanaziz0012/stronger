@@ -1,0 +1,119 @@
+# Builds, signs and publishes a release when a version tag (v1.2.3) is pushed.
+#
+# `scripts/release.sh --publish --ci` bumps the version, commits, tags and pushes; this workflow
+# does the rest, so a machine without the signing key (a cloud agent) can ship a release.
+# When arch runs `scripts/release.sh --publish` itself, it publishes first and this run skips.
+#
+# The APK is signed with the key in these repository secrets (docs/release-signing.md):
+#   STRONGER_KEYSTORE_BASE64   the keystore file, base64
+#   STRONGER_STORE_PASSWORD    keystore password
+#   STRONGER_KEY_ALIAS         key alias
+#   STRONGER_KEY_PASSWORD      key password
+# The run refuses to publish an APK whose certificate differs from the previous release's,
+# because the phone can't install it over its copy without erasing the app's data.
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref_name }}
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      TAG: ${{ github.ref_name }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Skip if already released
+        id: existing
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            echo "::notice::$TAG is already released; nothing to do."
+          fi
+
+      - name: Check the tag matches the app version
+        if: steps.existing.outputs.skip != 'true'
+        run: |
+          name=$(sed -n 's/^ *versionName = "\([^"]*\)" *$/\1/p' app/build.gradle.kts)
+          [ "v$name" = "$TAG" ] || { echo "::error::tag $TAG but versionName is $name"; exit 1; }
+          echo "VERSION=$name" >> "$GITHUB_ENV"
+
+      - uses: actions/setup-java@v4
+        if: steps.existing.outputs.skip != 'true'
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - uses: gradle/actions/setup-gradle@v4
+        if: steps.existing.outputs.skip != 'true'
+
+      - name: Write the signing config
+        if: steps.existing.outputs.skip != 'true'
+        env:
+          KEYSTORE_BASE64: ${{ secrets.STRONGER_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.STRONGER_STORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.STRONGER_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.STRONGER_KEY_PASSWORD }}
+        run: |
+          for v in KEYSTORE_BASE64 STORE_PASSWORD KEY_ALIAS KEY_PASSWORD; do
+            [ -n "${!v}" ] || { echo "::error::secret STRONGER_$v is not set (see docs/release-signing.md)"; exit 1; }
+          done
+          ks="$RUNNER_TEMP/release.keystore"
+          printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$ks"
+          {
+            echo "storeFile=$ks"
+            echo "storePassword=$STORE_PASSWORD"
+            echo "keyAlias=$KEY_ALIAS"
+            echo "keyPassword=$KEY_PASSWORD"
+          } > keystore.properties
+
+      - name: Test and build
+        if: steps.existing.outputs.skip != 'true'
+        run: |
+          scripts/schema-guard.sh
+          ./gradlew testDebugUnitTest assembleRelease --no-daemon -Dorg.gradle.jvmargs=-Xmx3g
+
+      - name: Check the signing certificate
+        if: steps.existing.outputs.skip != 'true'
+        run: |
+          apksigner=$(ls -d "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
+          cert() { "$apksigner" verify --print-certs "$1" | sed -n 's/.*certificate SHA-256 digest: //p' | head -1; }
+          new=$(cert app/build/outputs/apk/release/app-release.apk)
+          [ -n "$new" ] || { echo "::error::could not read the APK's certificate"; exit 1; }
+          echo "Certificate SHA-256: $new"
+          prev=$(gh release list --exclude-drafts --limit 20 --json tagName --jq '.[].tagName' | grep -vx "$TAG" | head -1 || true)
+          if [ -n "$prev" ]; then
+            gh release download "$prev" --pattern '*.apk' --dir "$RUNNER_TEMP/prev"
+            old=$(cert "$(ls "$RUNNER_TEMP"/prev/*.apk | head -1)")
+            [ "$new" = "$old" ] || { echo "::error::signed with a different key than $prev ($old); the phone could not update. Check the secrets."; exit 1; }
+            echo "Same key as $prev."
+          fi
+
+      - name: Publish the GitHub release
+        if: steps.existing.outputs.skip != 'true'
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "::notice::$TAG was released while this run built; not publishing again."
+            exit 0
+          fi
+          asset="stronger-$VERSION.apk"
+          cp app/build/outputs/apk/release/app-release.apk "$RUNNER_TEMP/$asset"
+          # The notes are this version's section of CHANGELOG.md, as release.sh wrote it.
+          notes=$(awk -v v="$VERSION" '$0 ~ "^## "v" " { on = 1; next } on && /^## / { exit } on' CHANGELOG.md | sed '/./,$!d')
+          [ -n "$notes" ] || notes="- Small fixes and improvements."
+          printf '%s\n\n<!-- changelog-end -->\n\nInstall `%s` on a phone running Android 13 or newer. The APK is not from the Play Store, so Android or Play Protect may ask you to confirm the install.\n' "$notes" "$asset" > "$RUNNER_TEMP/notes.md"
+          gh release create "$TAG" "$RUNNER_TEMP/$asset" --title "Stronger $VERSION" --notes-file "$RUNNER_TEMP/notes.md" --verify-tag
+
+      - name: Remove the signing files
+        if: always()
+        run: rm -f keystore.properties "$RUNNER_TEMP/release.keystore"

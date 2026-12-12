@@ -14,7 +14,7 @@ scripts/release.sh --help   # tests, release build, install and launch on the ph
 If `adb devices` shows nothing, ask the user to reconnect. For on-device UI checks, use the `device-tester` agent (Haiku).
 
 ## Notes
-
+- After making any changes, respond with a before/after screenshot of the new feature, bug fix, etc. in the app instead of explaining the change you made.
 - M3 Expressive APIs come from material3 1.5.0-beta01.
 - The live workout is `ActiveWorkout` (mirrored to `files/active_session.json`); templates and history edits use `LocalEditor`. Both implement `SessionStore`, and all edits are pure functions in `SessionOps.kt`.
 - Weights are stored in kg; convert only for display/input.

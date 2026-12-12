@@ -140,6 +140,8 @@ import app.stronger.ui.components.FocusChips
 import app.stronger.ui.components.FocusPickerSheet
 import androidx.compose.material.icons.filled.Insights
 import androidx.compose.material.icons.filled.Shuffle
+import androidx.compose.material.icons.filled.ViewAgenda
+import app.stronger.data.moveToSection
 import app.stronger.data.poolLeft
 import app.stronger.data.swapFromPool
 import app.stronger.data.repTarget
@@ -506,7 +508,7 @@ fun ExerciseBlock(
 }
 
 /** Which of an exercise's sheets or dialogs is open. */
-private enum class ExerciseDialog { REST, TARGETS, FOCUS, PLATES, SUPERSET }
+private enum class ExerciseDialog { REST, TARGETS, FOCUS, PLATES, SUPERSET, SECTION }
 
 /** The overflow menu on an exercise's header. */
 @Composable
@@ -560,6 +562,10 @@ private fun ExerciseMenu(
         if (index < session.exercises.lastIndex) DropdownMenuItem(
             text = { Text("Move down") }, leadingIcon = { Icon(Icons.Filled.ArrowDownward, null) },
             onClick = { onDismiss(); store.update { it.moveExercise(ex.key, 1) } },
+        )
+        if (session.sections.isNotEmpty()) DropdownMenuItem(
+            text = { Text("Move to section…") }, leadingIcon = { Icon(Icons.Filled.ViewAgenda, null) },
+            onClick = { onDismiss(); onDialog(ExerciseDialog.SECTION) },
         )
         DropdownMenuItem(
             text = { Text("Replace exercise") }, leadingIcon = { Icon(Icons.Filled.SwapHoriz, null) },
@@ -638,6 +644,10 @@ private fun ExerciseDialogs(
             val lastWeight = ex.sets.lastOrNull { it.weightKg != null }?.weightKg ?: previous?.lastOrNull()?.weightKg
             PlateCalculatorSheet(lastWeight, settings, onDismiss)
         }
+        ExerciseDialog.SECTION -> MoveToSectionDialog(
+            session, ex.sectionKey, onDismiss = onDismiss,
+            onPick = { key -> onDismiss(); store.update { it.moveToSection(ex.key, key) } },
+        )
         ExerciseDialog.SUPERSET -> {
             val others = session.exercises.filter { it.key != ex.key && (ex.supersetId == null || it.supersetId != ex.supersetId) }
             AlertDialog(

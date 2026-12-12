@@ -8,25 +8,36 @@ fun Session.updateExercise(key: Long, f: (SessionExercise) -> SessionExercise) =
 fun Session.updateSet(exKey: Long, setKey: Long, f: (SessionSet) -> SessionSet) =
     updateExercise(exKey) { ex -> ex.copy(sets = ex.sets.map { if (it.key == setKey) f(it) else it }) }
 
-fun Session.addExercises(ids: List<Long>, setCounts: (Long) -> Int = { 1 }) = copy(
+/** Adds [ids] at the end of section [sectionKey]; by default the last section, so they show at the end. */
+fun Session.addExercises(ids: List<Long>, setCounts: (Long) -> Int = { 1 }, sectionKey: Long? = lastSectionKey) = copy(
     exercises = exercises + ids.map { id ->
         SessionExercise(
             key = Keys.next(),
             exerciseId = id,
             sets = List(setCounts(id).coerceIn(1, 10)) { SessionSet(key = Keys.next()) },
+            sectionKey = sectionKey?.takeIf { k -> sections.any { it.key == k } },
         )
     }
-)
+).withSectionOrder()
 
 fun Session.removeExercise(key: Long): Session {
     val remaining = exercises.filterNot { it.key == key }
     return copy(exercises = remaining.dissolveLonelySupersets())
 }
 
+/**
+ * Moves exercise [key] one place up (negative [delta]) or down. At the edge of its section it moves
+ * into the neighbouring one instead, keeping its place on screen, and leaves its superset.
+ */
 fun Session.moveExercise(key: Long, delta: Int): Session {
     val i = exercises.indexOfFirst { it.key == key }
     val j = i + delta
     if (i < 0 || j !in exercises.indices) return this
+    val neighbour = exercises[j]
+    if (neighbour.sectionKey != exercises[i].sectionKey) {
+        val moved = exercises.mapIndexed { n, ex -> if (n == i) ex.copy(sectionKey = neighbour.sectionKey, sectionName = null, supersetId = null) else ex }
+        return copy(exercises = moved.dissolveLonelySupersets()).withSectionOrder()
+    }
     val list = exercises.toMutableList()
     list.add(j, list.removeAt(i))
     return copy(exercises = list)
@@ -41,8 +52,9 @@ fun Session.superset(a: Long, b: Long): Session {
     val eb = exercises.firstOrNull { it.key == b } ?: return this
     val id = ea.supersetId ?: eb.supersetId ?: ((exercises.mapNotNull { it.supersetId }.maxOrNull() ?: 0) + 1)
     val merged = setOfNotNull(ea.supersetId, eb.supersetId)
+    // Supersets stay within a section: everyone joins a's.
     val linked = exercises.map {
-        if (it.key == a || it.key == b || (it.supersetId != null && it.supersetId in merged)) it.copy(supersetId = id) else it
+        if (it.key == a || it.key == b || (it.supersetId != null && it.supersetId in merged)) it.copy(supersetId = id, sectionKey = ea.sectionKey) else it
     }
     // Keep superset members adjacent: move b's group right after a.
     val members = linked.filter { it.supersetId == id }
@@ -50,16 +62,12 @@ fun Session.superset(a: Long, b: Long): Session {
     val others = linked.filterNot { it.supersetId == id }.toMutableList()
     val insertAt = linked.take(firstIndex).count { it.supersetId != id }
     others.addAll(insertAt, members)
-    return copy(exercises = others)
+    return copy(exercises = others).withSectionOrder()
 }
 
 fun Session.removeFromSuperset(key: Long) =
     copy(exercises = exercises.map { if (it.key == key) it.copy(supersetId = null) else it }.dissolveLonelySupersets())
 
-private fun List<SessionExercise>.dissolveLonelySupersets(): List<SessionExercise> {
-    val counts = mapNotNull { it.supersetId }.groupingBy { it }.eachCount()
-    return map { if (it.supersetId != null && counts[it.supersetId] == 1) it.copy(supersetId = null) else it }
-}
 
 fun Session.addSet(exKey: Long) = updateExercise(exKey) { ex ->
     val last = ex.sets.lastOrNull()
@@ -76,7 +84,7 @@ fun Session.restoreSet(exKey: Long, index: Int, set: SessionSet) = updateExercis
 }
 
 /** A template keeps targets but never completion state. */
-fun Session.asTemplateExercises() = exercises.map { ex ->
+fun Session.asTemplateExercises() = namedSections().exercises.map { ex ->
     ex.copy(progressionId = null, sets = ex.sets.map { it.copy(done = false, prMask = 0, rir = null, doneAt = null, pauseReps = emptyList(), goal = null, goalKg = null) })
 }
 

@@ -113,6 +113,8 @@ data class Session(
     val poolDraw: Int? = null,
     /** Set on a live workout drawn from a pool. */
     val pool: PoolState? = null,
+    /** Named groups of exercises, in order (see [SessionSection]). */
+    val sections: List<SessionSection> = emptyList(),
 )
 
 /**
@@ -157,6 +159,10 @@ data class SessionExercise(
      * workout loads it; templates never keep it, so they always follow the step you're on.
      */
     val progressionId: Long? = null,
+    /** The [SessionSection] this exercise is in, if any. */
+    val sectionKey: Long? = null,
+    /** That section's name, filled in when saved as a template, so the template keeps it (see [sectionsOf]). */
+    val sectionName: String? = null,
 )
 
 @Serializable

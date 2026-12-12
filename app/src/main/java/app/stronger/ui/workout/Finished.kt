@@ -212,7 +212,7 @@ fun FinishedScreen(workoutId: Long, nav: Nav, trimmedMs: Long = 0) {
                     scope.launch {
                         c.repo.sessionFromWorkout(w.id)?.let {
                             if (isPool) c.repo.mergeIntoPool(w.templateId, it)
-                            else c.repo.saveTemplate(w.templateId, it.copy(name = c.repo.template(w.templateId)?.name ?: it.name))
+                            else c.repo.updateTemplateFromWorkout(w.templateId, it)
                         }
                         savedTemplate = true
                     }

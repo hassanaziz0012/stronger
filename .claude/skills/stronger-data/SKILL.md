@@ -79,6 +79,7 @@ python3 .claude/skills/stronger-data/scripts/stronger.py edit --note "log Saturd
 - **Times**: `*_at` columns take `"YYYY-MM-DD HH:MM"` (or a date) in the user's time zone, or epoch milliseconds.
 - **Weights are kg** and distances km, whatever unit the user said: convert lbs (÷ 2.2046) before editing, and say so.
 - An exercise's `tracking` follows its `equipment`; set `equipment` and leave `tracking` out. Record trophies (`pr_mask`) are worked out again on the phone; don't set them.
+- **Templates**: a template's `exercises` column is a JSON list of exercises in order (`exerciseId`, `note`, `restSeconds`, `supersetId`, `sets`). Templates can be split into sections (like Back and Biceps in a Pull template): an exercise in a section has `sectionKey` (any number, the same for every exercise in that section) and `sectionName`. Exercises with no `sectionKey` come first, then each section's exercises together, sections in the order they first appear. Keep a superset's exercises in one section. Pool templates (`is_pool`) don't have sections.
 - A refused edit changes nothing and says why. Fix that and dry-run again.
 - `edits` lists recent edits (`edits --id N` shows one in full). `undo N` puts back what edit N changed (dry run first, then `--apply`); it refuses if a row changed again since, unless `--force`.
 - After `--apply` the local copy is dropped, so the next read downloads the changed data. The phone shows the change after it syncs: tell the user to open the app if they want it there now.

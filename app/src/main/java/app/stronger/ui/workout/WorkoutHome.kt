@@ -1,5 +1,6 @@
 package app.stronger.ui.workout
 
+import app.stronger.data.sectionsOf
 import app.stronger.data.DEFAULT_POOL_DRAW
 import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.filled.Remove
@@ -273,8 +274,9 @@ fun WorkoutHomeScreen(nav: Nav) {
                 val summary = remember(t.exercisesJson, exercises) {
                     c.repo.templateExercises(t).map { it.sets.size to (exercises[it.exerciseId]?.name ?: "Exercise") }
                 }
+                val sectionNames = remember(t.exercisesJson) { if (t.isPool) emptyList() else sectionsOf(c.repo.templateExercises(t)).map { it.name } }
                 TemplateCard(
-                    t, summary,
+                    t, summary, sectionNames,
                     upNext = t.id == upNext,
                     duration = remember(workouts, t.id, t.name) { typicalDuration(workouts, t.id, t.name) },
                     onClick = { preview = t },
@@ -291,7 +293,7 @@ fun WorkoutHomeScreen(nav: Nav) {
 
     preview?.let { t ->
         val previewRows = remember(t.exercisesJson, exercises) {
-            c.repo.templateExercises(t).map { it.sets.size to exercises[it.exerciseId] }
+            c.repo.templateExercises(t).map { Triple(it.sets.size, exercises[it.exerciseId], it.sectionKey?.let { _ -> it.sectionName ?: "Section" }) }
         }
         TemplatePreviewSheet(
             t, previewRows,
@@ -429,6 +431,7 @@ private fun WeekCard(workouts: List<WorkoutEntity>, goal: Int) {
 private fun TemplateCard(
     t: TemplateEntity,
     lines: List<Pair<Int, String>>,
+    sections: List<String>,
     upNext: Boolean,
     duration: Long?,
     onClick: () -> Unit,
@@ -476,6 +479,13 @@ private fun TemplateCard(
                 Text(t.notes, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2)
                 VSpace(4.dp)
             }
+            if (sections.isNotEmpty()) {
+                Text(
+                    sections.joinToString(" · "), style = MaterialTheme.typography.labelLargeEmphasized,
+                    color = MaterialTheme.colorScheme.primary, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
+                VSpace(2.dp)
+            }
             lines.take(6).forEach { (sets, name) ->
                 Text(
                     "$sets × $name", style = MaterialTheme.typography.bodyMedium,
@@ -498,7 +508,8 @@ private fun TemplateCard(
 @Composable
 private fun TemplatePreviewSheet(
     t: TemplateEntity,
-    lines: List<Pair<Int, ExerciseEntity?>>,
+    /** Sets, exercise and section name per exercise, in order. */
+    lines: List<Triple<Int, ExerciseEntity?, String?>>,
     onDismiss: () -> Unit,
     onEdit: () -> Unit,
     onStart: (count: Int) -> Unit,
@@ -519,7 +530,13 @@ private fun TemplatePreviewSheet(
             VSpace(16.dp)
             // Only the list scrolls; the title, pool counter and buttons stay put however many exercises there are.
             Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
-                lines.forEach { (sets, e) ->
+                lines.forEachIndexed { i, (sets, e, section) ->
+                    if (section != null && section != lines.getOrNull(i - 1)?.third) {
+                        Text(
+                            section, style = MaterialTheme.typography.titleSmallEmphasized, color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.padding(top = if (i == 0) 0.dp else 12.dp, bottom = 2.dp),
+                        )
+                    }
                     Row(Modifier.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                         app.stronger.ui.components.ExerciseAvatar(e?.name ?: "?", e?.bodyPart ?: app.stronger.data.BodyPart.OTHER, size = 40.dp)
                         HSpace(12.dp)

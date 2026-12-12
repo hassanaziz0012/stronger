@@ -1,3 +1,4 @@
+import { Fragment } from 'preact';
 import type { Template, TemplateExercise } from '../api';
 import { relativeDay, SET_SHORT } from '../format';
 import { Async, Link, TopBar, useApp, useLoad } from '../ui';
@@ -30,8 +31,16 @@ export function Templates() {
                         const e = exercises.get(x.exerciseId);
                         const warm = (x.sets ?? []).filter((s) => s.type === 'WARMUP').length;
                         const work = (x.sets ?? []).length - warm;
+                        // A section's name heads its first exercise.
+                        const section = x.sectionKey != null && x.sectionKey !== list[i - 1]?.sectionKey ? (x.sectionName || 'Section') : null;
                         return (
-                          <tr key={i}>
+                          <Fragment key={i}>
+                          {section && (
+                            <tr>
+                              <td colSpan={2} class="title-s" style="padding-top:12px;color:var(--md-sys-color-primary)">{section}</td>
+                            </tr>
+                          )}
+                          <tr>
                             <td>
                               {e ? <Link href={`/exercises/${e.id}`}>{e.name}</Link> : 'Unknown exercise'}
                               {x.supersetId != null && <span class="muted"> · superset</span>}
@@ -40,6 +49,7 @@ export function Templates() {
                               {work} {work === 1 ? 'set' : 'sets'}{warm ? ` + ${warm}${SET_SHORT.WARMUP}` : ''}
                             </td>
                           </tr>
+                          </Fragment>
                         );
                       })}
                     </tbody>

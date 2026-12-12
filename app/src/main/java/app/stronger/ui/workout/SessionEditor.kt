@@ -102,6 +102,14 @@ import app.stronger.data.Bests
 import app.stronger.data.Suspect
 import app.stronger.data.SuspectField
 import app.stronger.data.addExercises
+import app.stronger.data.addSection
+import app.stronger.data.canHaveSections
+import app.stronger.data.exercisesIn
+import app.stronger.data.lastSectionKey
+import app.stronger.data.moveSection
+import app.stronger.data.removeSection
+import app.stronger.data.renameSection
+import androidx.compose.material.icons.filled.ViewAgenda
 import app.stronger.data.doneSetCount
 import app.stronger.data.estimatedEnd
 import app.stronger.data.replaceExercise
@@ -127,6 +135,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.text.input.TextFieldValue
+
+/** [naming] value for a section that doesn't exist yet. */
+private const val NEW_SECTION = -1L
 
 sealed interface EditorMode {
     data object Live : EditorMode
@@ -245,6 +256,12 @@ fun SessionEditorScreen(
     val live = mode == EditorMode.Live
     val c = LocalContext.current.container
     var picking by rememberSaveable { mutableStateOf(false) }
+    // The section that picked exercises join; null: the default (the last section).
+    var pickSection by rememberSaveable { mutableStateOf<Long?>(null) }
+    // The section being named: NEW_SECTION for a new one.
+    var naming by rememberSaveable { mutableStateOf<Long?>(null) }
+    var deletingSection by rememberSaveable { mutableStateOf<Long?>(null) }
+    val sectionsEditable = mode is EditorMode.Template && session.canHaveSections
     var replacing by rememberSaveable { mutableStateOf<Long?>(null) }
     var timerSheet by rememberSaveable { mutableStateOf(false) }
     var confirmFinish by rememberSaveable { mutableStateOf(false) }
@@ -321,64 +338,100 @@ fun SessionEditorScreen(
                     )
                 }
                 item(key = "header") { SessionHeader(mode, session, store, if (live) session.estimatedEnd(pace, now) else null) }
-                items(session.exercises, key = { it.key }) { ex ->
-                    val info = exercises[ex.exerciseId]
-                    ExerciseBlock(
-                        ex = ex,
-                        index = session.exercises.indexOf(ex),
-                        session = session,
-                        info = info,
-                        previous = previous[ex.exerciseId],
-                        bests = bests[ex.exerciseId],
-                        effortKey = effortKey,
-                        onEffortKey = { effortKey = it },
-                        settings = settings,
-                        mode = mode,
-                        store = store,
-                        exerciseNames = exercises,
-                        onReplace = { replacing = ex.key },
-                        onOpenExercise = { onOpenExercise(ex.exerciseId) },
-                        onToggleSet = { e, st ->
-                            val set = ex.sets.firstOrNull { it.key == st }
-                            // Live workouts complete sets through ActiveWorkout for hints, records and rest.
-                            if (live) c.active.toggleSet(e, st)
-                            else store.update { it.updateSet(e, st) { x -> x.copy(done = !x.done) } }
-                            // Ask how hard a working set was right after ticking it.
-                            effortKey = when {
-                                set == null || set.done -> effortKey.takeIf { it != st }
-                                live && settings.trackEffort && set.type != SetType.WARMUP && tracksEffort(info) -> st
-                                else -> effortKey
-                            }
-                        },
-                        modifier = Modifier.animateItem(),
-                        onTimeSet = { e, st ->
-                            if (session.setTimer?.setKey == st) c.active.cancelSetTimer() else c.active.startSetTimer(e, st)
-                        },
-                        onAddPause = if (live) c.active::addPause else { e, st, goal -> store.update { it.updateSet(e, st) { x -> x.addPause(goal) } } },
-                        onStickyNote = if (mode is EditorMode.Template || info == null) null else { v ->
-                            // Starts at once and can't be cancelled, so a note saved as the screen closes still lands.
-                            scope.launch(start = CoroutineStart.UNDISPATCHED) {
-                                withContext(NonCancellable) { c.repo.getExercise(info.id)?.let { c.repo.updateExercise(it.copy(notes = v.trim())) } }
-                            }
-                        },
-                        onDeleted = { message, undo ->
-                            scope.launch {
-                                snackbar.currentSnackbarData?.dismiss()
-                                if (snackbar.showSnackbar(message, actionLabel = "Undo", duration = SnackbarDuration.Short) == SnackbarResult.ActionPerformed) undo()
-                            }
-                        },
-                    )
+                val rows = sectionRows(session, showEmpty = sectionsEditable)
+                items(rows, key = { it.key }) { row ->
+                    when (row) {
+                        is SectionRow.Header -> SectionHeader(
+                            row.section, session, live = live, editable = sectionsEditable,
+                            modifier = Modifier.animateItem(),
+                            onAction = { action ->
+                                when (action) {
+                                    SectionAction.ADD_EXERCISES -> { pickSection = row.section.key; picking = true }
+                                    SectionAction.RENAME -> naming = row.section.key
+                                    SectionAction.MOVE_UP -> store.update { it.moveSection(row.section.key, -1) }
+                                    SectionAction.MOVE_DOWN -> store.update { it.moveSection(row.section.key, 1) }
+                                    SectionAction.DELETE ->
+                                        if (session.exercisesIn(row.section.key).isEmpty()) store.update { it.removeSection(row.section.key, withExercises = false) }
+                                        else deletingSection = row.section.key
+                                }
+                            },
+                        )
+                        is SectionRow.Empty -> EmptySectionHint(
+                            onAdd = { pickSection = row.section.key; picking = true },
+                            modifier = Modifier.animateItem(),
+                        )
+                        is SectionRow.Exercise -> {
+                            val ex = row.ex
+                            val info = exercises[ex.exerciseId]
+                            ExerciseBlock(
+                                ex = ex,
+                                index = session.exercises.indexOf(ex),
+                                session = session,
+                                info = info,
+                                previous = previous[ex.exerciseId],
+                                bests = bests[ex.exerciseId],
+                                effortKey = effortKey,
+                                onEffortKey = { effortKey = it },
+                                settings = settings,
+                                mode = mode,
+                                store = store,
+                                exerciseNames = exercises,
+                                onReplace = { replacing = ex.key },
+                                onOpenExercise = { onOpenExercise(ex.exerciseId) },
+                                onToggleSet = { e, st ->
+                                    val set = ex.sets.firstOrNull { it.key == st }
+                                    // Live workouts complete sets through ActiveWorkout for hints, records and rest.
+                                    if (live) c.active.toggleSet(e, st)
+                                    else store.update { it.updateSet(e, st) { x -> x.copy(done = !x.done) } }
+                                    // Ask how hard a working set was right after ticking it.
+                                    effortKey = when {
+                                        set == null || set.done -> effortKey.takeIf { it != st }
+                                        live && settings.trackEffort && set.type != SetType.WARMUP && tracksEffort(info) -> st
+                                        else -> effortKey
+                                    }
+                                },
+                                modifier = Modifier.animateItem(),
+                                onTimeSet = { e, st ->
+                                    if (session.setTimer?.setKey == st) c.active.cancelSetTimer() else c.active.startSetTimer(e, st)
+                                },
+                                onAddPause = if (live) c.active::addPause else { e, st, goal -> store.update { it.updateSet(e, st) { x -> x.addPause(goal) } } },
+                                onStickyNote = if (mode is EditorMode.Template || info == null) null else { v ->
+                                    // Starts at once and can't be cancelled, so a note saved as the screen closes still lands.
+                                    scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                                        withContext(NonCancellable) { c.repo.getExercise(info.id)?.let { c.repo.updateExercise(it.copy(notes = v.trim())) } }
+                                    }
+                                },
+                                onDeleted = { message, undo ->
+                                    scope.launch {
+                                        snackbar.currentSnackbarData?.dismiss()
+                                        if (snackbar.showSnackbar(message, actionLabel = "Undo", duration = SnackbarDuration.Short) == SnackbarResult.ActionPerformed) undo()
+                                    }
+                                },
+                            )
+                        }
+                    }
                 }
                 item(key = "footer") {
                     Column(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                         FilledTonalButton(
-                            onClick = { picking = true },
+                            onClick = { pickSection = null; picking = true },
                             modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
                             contentPadding = ButtonDefaults.MediumContentPadding,
                             shapes = ButtonDefaults.shapes(),
                         ) {
                             Icon(Icons.Filled.Add, null)
                             Text("  Add exercises", style = MaterialTheme.typography.titleMedium)
+                        }
+                        if (sectionsEditable) {
+                            VSpace(8.dp)
+                            OutlinedButton(
+                                onClick = { naming = NEW_SECTION },
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+                                shapes = ButtonDefaults.shapes(),
+                            ) {
+                                Icon(Icons.Filled.ViewAgenda, null)
+                                Text("  Add section", style = MaterialTheme.typography.titleSmall)
+                            }
                         }
                         if (live) {
                             VSpace(8.dp)
@@ -428,7 +481,28 @@ fun SessionEditorScreen(
     if (picking) {
         ExercisePickerDialog(multi = true, title = "Add exercises", onDismiss = { picking = false }) { ids ->
             picking = false
-            store.update { s -> s.addExercises(ids) { id -> if (live) previous[id]?.size ?: 1 else 3 } }
+            val target = pickSection
+            store.update { s -> s.addExercises(ids, { id -> if (live) previous[id]?.size ?: 1 else 3 }, sectionKey = target ?: s.lastSectionKey) }
+        }
+    }
+    naming?.let { key ->
+        val existing = session.sections.firstOrNull { it.key == key }
+        SectionNameSheet(
+            initial = existing,
+            onDismiss = { naming = null },
+            onSave = { name ->
+                naming = null
+                store.update { if (existing == null) it.addSection(name) else it.renameSection(key, name) }
+            },
+        )
+    }
+    deletingSection?.let { key ->
+        session.sections.firstOrNull { it.key == key }?.let { section ->
+            DeleteSectionDialog(
+                section, session.exercisesIn(key).size,
+                onDismiss = { deletingSection = null },
+                onDelete = { withExercises -> deletingSection = null; store.update { it.removeSection(key, withExercises) } },
+            )
         }
     }
     replacing?.let { key ->

@@ -5,13 +5,16 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.FitnessCenter
-import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
@@ -30,7 +33,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import app.stronger.container
 import app.stronger.data.ChangelogEntry
@@ -39,40 +41,40 @@ import app.stronger.data.changelog
 import java.time.format.DateTimeFormatter
 import kotlinx.coroutines.CancellationException
 
-/** "About Stronger": what the app is, its version, and a link to the landing page. */
+/** "About Stronger": what the app is, its version, and a link to the landing page. Slides up like the app's other sheets. */
 @Composable
-internal fun AboutDialog(version: String, onDismiss: () -> Unit) {
+internal fun AboutSheet(version: String, onDismiss: () -> Unit) {
     val uri = LocalUriHandler.current
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        icon = { Icon(Icons.Outlined.FitnessCenter, null) },
-        title = { Text("Stronger") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text(
-                    "Version $version",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.fillMaxWidth(),
-                    textAlign = TextAlign.Center,
-                )
-                Text(
-                    "A workout tracker for Android in the spirit of Strong. Log live workouts with rest timers, " +
-                        "templates and pools, track records and progressions, and sync with Health Connect and your own cloud.",
-                    style = MaterialTheme.typography.bodyMedium,
-                )
-                Text(
-                    "Free and open source. New versions arrive through Check for updates.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        Column(
+            Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 24.dp).padding(bottom = 24.dp).navigationBarsPadding(),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Icon(Icons.Outlined.FitnessCenter, null, Modifier.size(40.dp), tint = MaterialTheme.colorScheme.primary)
+            Text("Stronger", style = MaterialTheme.typography.headlineSmallEmphasized)
+            Text(
+                "Version $version",
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
+                "A workout tracker for Android in the spirit of Strong. Log live workouts with rest timers, " +
+                    "templates and pools, track records and progressions, and sync with Health Connect and your own cloud.",
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Text(
+                "Free and open source. New versions arrive through Check for updates.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Button(onClick = { runCatching { uri.openUri(ReleaseSource.LANDING_PAGE) } }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) {
+                Text("Visit stronger.hassandev.me")
             }
-        },
-        confirmButton = {
-            TextButton(onClick = { runCatching { uri.openUri(ReleaseSource.LANDING_PAGE) } }) { Text("Visit stronger.hassandev.me") }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Close") } },
-    )
+        }
+    }
 }
 
 /** "Changelog": each release's notes from GitHub, newest first. Shows the saved copy while it refreshes. */

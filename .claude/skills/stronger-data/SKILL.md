@@ -1,6 +1,6 @@
 ---
 name: stronger-data
-description: Read the user's own workout and health data from the Stronger app's cloud copy (workouts, sets, exercise progress, PRs, body weight and measurements, steps, sleep, heart rate, HRV, SpO2, calories, other apps' workouts). Use whenever the user asks about their training, progress, records, body weight, sleep, steps, heart rate or health trends, or wants advice based on them.
+description: Read the user's own workout and health data from the Stronger app's cloud copy (workouts, sets, exercise progress, PRs, body weight and measurements, steps, sleep, heart rate, HRV, SpO2, calories, other apps' workouts), and add, change or delete their workouts, sets, exercises, progressions, templates and measurements. Use whenever the user asks about their training, progress, records, body weight, sleep, steps, heart rate or health trends, wants advice based on them, or asks to log, fix or remove workout data.
 allowed-tools: Bash(python3 .claude/skills/stronger-data/scripts/stronger.py:*)
 ---
 
@@ -12,7 +12,7 @@ All data comes from one script. Run it from the repo root (`/home/hassan/Desktop
 python3 .claude/skills/stronger-data/scripts/stronger.py <command> [options]
 ```
 
-It downloads the cloud copy into a local read-only SQLite file when the copy is older than 15 minutes, so just run commands; never fetch by hand and never call the cloud API or `wrangler` yourself (`cloud/.secrets` is denied in settings). Every command prints a compact plain-text table.
+It downloads the cloud copy into a local read-only SQLite file when the copy is older than 15 minutes, so just run commands; never fetch by hand and never call the cloud API, `curl` or `wrangler` yourself (`cloud/.secrets` is denied in settings). Every command prints a compact plain-text table.
 
 ## Step 1: always start with `status`
 
@@ -60,6 +60,28 @@ python3 .claude/skills/stronger-data/scripts/stronger.py query "SELECT date, exe
 ```
 
 Queries run on a read-only connection; use SELECT or WITH. Dates are `YYYY-MM-DD` text in the user's time zone, so compare with strings: `WHERE date >= '2026-11-01'`.
+
+## Changing data
+
+`edit` adds, changes and deletes rows in the cloud copy; the phone picks the change up on its next sync (opening the app syncs). Whichever side changed a row last wins, so an edit made here beats an older change on the phone and gives way to a newer one.
+
+```bash
+python3 .claude/skills/stronger-data/scripts/stronger.py edit --note "log Saturday's run" --json '{"upserts": {...}, "deletes": {...}}'
+```
+
+- **Always dry-run first** (the default, without `--apply`). It prints every row that would change, old value → new value. Show the user that, and run it again with `--apply` only after they confirm, unless they spelled out the exact change themselves. Give every edit a `--note`.
+- **Tables and columns** are the raw tables (`schema` lists them), not the views: `exercises`, `progressions`, `workouts`, `sets`, `templates`, `measurements`. Health tables (`health_days`, `health_sessions`) can't be edited; they come from the band and Health Connect. Measurements that came from Health Connect (`hc_id` set) can't be edited either: tell the user to change them in the app they came from.
+- **Change a row**: give its `id` and only the columns that change: `{"upserts": {"sets": [{"id": 812, "weight_kg": 62.5}]}}`.
+- **Add a row**: leave out `id`. New rows get negative ids. To add a workout with its sets in one edit, give the workout a `"_ref"` and point the sets' `workout_id` at `"@<ref>"`:
+  `{"upserts": {"workouts": [{"_ref": "w", "name": "Legs", "started_at": "2026-12-12 18:30", "ended_at": "2026-12-12 19:25"}], "sets": [{"workout_id": "@w", "exercise_id": 14, "exercise_index": 0, "set_index": 0, "type": "NORMAL", "weight_kg": 80, "reps": 5}]}}`
+  `exercise_index` is the exercise's position in the workout, `set_index` the set's position within it, both from 0. Look up exercise ids with `exercises` or `query`.
+- **Delete**: `{"deletes": {"sets": [812, 813]}}`. Deleting a workout deletes its sets. An exercise or progression that sets still use can't be deleted: archive it instead (`"is_archived": true`).
+- **Times**: `*_at` columns take `"YYYY-MM-DD HH:MM"` (or a date) in the user's time zone, or epoch milliseconds.
+- **Weights are kg** and distances km, whatever unit the user said: convert lbs (÷ 2.2046) before editing, and say so.
+- An exercise's `tracking` follows its `equipment`; set `equipment` and leave `tracking` out. Record trophies (`pr_mask`) are worked out again on the phone; don't set them.
+- A refused edit changes nothing and says why. Fix that and dry-run again.
+- `edits` lists recent edits (`edits --id N` shows one in full). `undo N` puts back what edit N changed (dry run first, then `--apply`); it refuses if a row changed again since, unless `--force`.
+- After `--apply` the local copy is dropped, so the next read downloads the changed data. The phone shows the change after it syncs: tell the user to open the app if they want it there now.
 
 ## What the data means
 

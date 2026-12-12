@@ -30,6 +30,8 @@ class MainActivity : ComponentActivity() {
         // A workout restored after process death needs its service back.
         if (container.active.isActive) WorkoutService.start(this)
         container.health.onForeground()
+        // Brings in changes made in the cloud while the app was closed.
+        container.cloud.syncOnOpen()
     }
 
     override fun onNewIntent(intent: Intent) {

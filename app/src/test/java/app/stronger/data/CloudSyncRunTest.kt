@@ -5,6 +5,7 @@ import java.io.IOException
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -44,7 +45,8 @@ private class FakeServer : CloudTransport {
             (list as JsonArray).forEach { held.getOrPut(table) { mutableSetOf() } += it.jsonObject["id"]!!.jsonPrimitive.content.toLong(); rows++ }
         }
         json["deletes"]?.jsonObject?.forEach { (table, ids) ->
-            (ids as JsonArray).forEach { held[table]?.remove(it.jsonPrimitive.content.toLong()); rows++ }
+            // Editable tables send {id, _t}; health tables bare ids.
+            (ids as JsonArray).forEach { held[table]?.remove(((it as? JsonObject)?.get("id") ?: it).jsonPrimitive.content.toLong()); rows++ }
         }
         requests += Req(reset, verify, rows)
         if (!verify) return "{}"

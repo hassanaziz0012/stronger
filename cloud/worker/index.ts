@@ -3,34 +3,24 @@
  * anything else holding a token read it back through the GET /api/* routes. Everything else is
  * the web app's static files.
  *
- * Two secrets: SYNC_TOKEN can write and read, READ_TOKEN can only read.
+ * Three secrets: SYNC_TOKEN can sync and read, EDIT_TOKEN can change data through /api/edit (see
+ * edit.ts) and read, READ_TOKEN can only read. Sync is two-way: the phone pulls cloud edits from
+ * /api/changes before it pushes, and for each row the newest change wins.
  */
+
+import { changes, edit, edits, undo } from './edit';
+import { BUMP_REV, CURRENT_REV, REQUIRED, TABLES, columnsOf, isEditable, json, upsertSql, type Row } from './shared';
+
+export { TABLES };
 
 interface Env {
   DB: D1Database;
   ASSETS: Fetcher;
   SYNC_TOKEN: string;
   READ_TOKEN: string;
+  /** Can read and change data through /api/edit, but can't sync. Optional: without it, only SYNC_TOKEN edits. */
+  EDIT_TOKEN?: string;
 }
-
-/** Columns the phone may write, per table. `id` first. */
-export const TABLES: Record<string, string[]> = {
-  exercises: ['id', 'name', 'body_part', 'equipment', 'tracking', 'notes', 'is_custom', 'is_archived', 'rest_seconds', 'rep_min', 'rep_max', 'increment_kg', 'focus_metrics', 'current_progression_id'],
-  progressions: ['id', 'exercise_id', 'position', 'name', 'notes', 'start_goal', 'advance_goal', 'is_archived'],
-  workouts: ['id', 'name', 'notes', 'started_at', 'ended_at', 'template_id', 'heart_rate_min', 'heart_rate_avg', 'heart_rate_max'],
-  sets: [
-    'id', 'workout_id', 'exercise_id', 'exercise_index', 'set_index', 'type', 'weight_kg', 'reps', 'seconds', 'distance_km',
-    'pr_mask', 'superset_id', 'exercise_note', 'rest_seconds', 'rir', 'pause_reps', 'goal', 'goal_kg', 'progression_id',
-  ],
-  templates: ['id', 'name', 'notes', 'exercises', 'created_at', 'last_used_at', 'position', 'is_pool', 'pool_draw'],
-  measurements: ['id', 'kind', 'taken_at', 'value', 'hc_id'],
-  health_days: [
-    'id', 'date', 'steps', 'resting_heart_rate', 'sleep_minutes', 'sleep_start', 'sleep_end', 'exercise_minutes',
-    'heart_rate_min', 'heart_rate_avg', 'heart_rate_max', 'spo2', 'hrv_ms', 'active_kcal', 'distance_m',
-    'sleep_deep_minutes', 'sleep_light_minutes', 'sleep_rem_minutes', 'sleep_awake_minutes', 'sleep_stages', 'source',
-  ],
-  health_sessions: ['id', 'hc_id', 'title', 'exercise_type', 'type_label', 'started_at', 'ended_at', 'source'],
-};
 
 /** Rows per statement at most; statements are also capped by size (below). */
 const ROWS_PER_STATEMENT = 400;
@@ -38,40 +28,6 @@ const ROWS_PER_STATEMENT = 400;
 const MAX_BYTES_PER_STATEMENT = 800_000;
 /** Guards against a runaway client; the phone sends far less per request. */
 const MAX_ROWS_PER_REQUEST = 10_000;
-
-/** Columns that are NOT NULL without a default: a row missing one can never be stored. */
-const REQUIRED: Record<string, string[]> = {
-  exercises: ['name', 'body_part', 'equipment', 'tracking'],
-  progressions: ['exercise_id', 'position', 'name'],
-  workouts: ['name', 'started_at', 'ended_at'],
-  sets: ['workout_id', 'exercise_id', 'exercise_index', 'set_index', 'type'],
-  templates: ['name', 'created_at'],
-  measurements: ['kind', 'taken_at', 'value'],
-  health_days: ['date'],
-  health_sessions: ['hc_id', 'title', 'exercise_type', 'type_label', 'started_at', 'ended_at', 'source'],
-};
-
-type Row = Record<string, unknown> & { id: number };
-
-interface SyncRequest {
-  /** Empty every table first: the phone is re-sending everything. */
-  reset?: boolean;
-  upserts?: Record<string, Row[]>;
-  deletes?: Record<string, number[]>;
-  meta?: Record<string, string>;
-  /** Return row counts so the phone can tell whether this copy matches its own. */
-  verify?: boolean;
-}
-
-function upsertSql(table: string, cols: string[]): string {
-  const values = cols.map((c) => `json_extract(value, '$.${c}')`).join(', ');
-  const updates = cols.filter((c) => c !== 'id').map((c) => `${c} = excluded.${c}`).join(', ');
-  // "WHERE true" stops SQLite reading ON CONFLICT as part of a join.
-  return `INSERT INTO ${table} (${cols.join(', ')}) SELECT ${values} FROM json_each(?1) WHERE true ON CONFLICT(id) DO UPDATE SET ${updates}`;
-}
-
-/** Own tables only: a plain-object lookup would also accept "constructor", "toString"... */
-const columnsOf = (table: string): string[] | undefined => (Object.hasOwn(TABLES, table) ? TABLES[table] : undefined);
 
 /** The first problem with a row, or null. A missing key would otherwise upsert NULL over the stored value. */
 function rowProblem(table: string, cols: string[], row: Row): string | null {
@@ -115,19 +71,81 @@ async function counts(db: D1Database): Promise<Record<string, number>> {
   return Object.fromEntries(names.map((t, i) => [t, (results[i].results[0] as { n: number }).n]));
 }
 
+/** A deleted row: a bare id (older apps) or the id and when the phone deleted it. */
+type DeleteItem = number | { id: number; _t?: number };
+
+interface SyncRequest {
+  /** Empty every table first: the phone is re-sending everything. */
+  reset?: boolean;
+  /**
+   * Rows by table. On editable tables a row may carry `_t`, when the phone last changed it (epoch
+   * ms); it's stored only if no newer change (from /api/edit, say) is already here.
+   */
+  upserts?: Record<string, Row[]>;
+  deletes?: Record<string, DeleteItem[]>;
+  meta?: Record<string, string>;
+  /** Return row counts so the phone can tell whether this copy matches its own. */
+  verify?: boolean;
+  /** The last rev the phone pulled from /api/changes. A reset is refused while newer cloud changes wait. */
+  through_rev?: number;
+}
+
+/**
+ * Keeps a phone row only if it is at least as new as the version stored for that id. A row with
+ * no `_t` (an app from before two-way sync) counts as made now. ?2 is now.
+ */
+const newerThanStored = (table: string) =>
+  `COALESCE(json_extract(value, '$._t'), ?2) >= COALESCE((SELECT updated_at FROM row_versions WHERE tbl = '${table}' AND row_id = json_extract(value, '$.id')), 0)`;
+
+/** Records the phone's change in row_versions, for the same rows [newerThanStored] lets through. */
+const phoneVersionSql = (table: string, deleted: 0 | 1) =>
+  `INSERT INTO row_versions (tbl, row_id, updated_at, deleted, origin, rev)
+   SELECT '${table}', json_extract(value, '$.id'), COALESCE(json_extract(value, '$._t'), ?2), ${deleted}, 'phone', ${CURRENT_REV}
+   FROM json_each(?1) WHERE ${newerThanStored(table)}
+   ON CONFLICT(tbl, row_id) DO UPDATE SET updated_at = excluded.updated_at, deleted = excluded.deleted, origin = 'phone', rev = excluded.rev`;
+
+const staleCountSql = (table: string) => `SELECT COUNT(*) AS n FROM json_each(?1) WHERE NOT (${newerThanStored(table)})`;
+
 async function sync(env: Env, body: SyncRequest): Promise<Response> {
   const db = env.DB;
-  const statements: D1PreparedStatement[] = [];
+  const now = Date.now();
+  const statements: D1PreparedStatement[] = [db.prepare(BUMP_REV)];
+  /** Indexes in [statements] of the counts of phone changes that lost to a newer stored change. */
+  const staleAt: number[] = [];
   let rows = 0;
 
-  if (body.reset) for (const t of Object.keys(TABLES)) statements.push(db.prepare(`DELETE FROM ${t}`));
+  if (body.reset) {
+    // A reset would wipe cloud changes the phone hasn't pulled; make it pull first.
+    const through = Number.isInteger(body.through_rev) ? (body.through_rev as number) : 0;
+    const waiting = await db
+      .prepare(`SELECT COUNT(*) AS n FROM row_versions WHERE origin = 'cloud' AND rev > ?1`)
+      .bind(through)
+      .first<{ n: number }>();
+    if (waiting && waiting.n > 0) return json({ error: 'the cloud has changes this phone has not pulled yet', code: 'unpulled' }, 409);
+    // Versions stay: they still say which side changed each row last.
+    for (const t of Object.keys(TABLES)) statements.push(db.prepare(`DELETE FROM ${t}`));
+  }
 
-  for (const [table, ids] of Object.entries(body.deletes ?? {})) {
+  for (const [table, list] of Object.entries(body.deletes ?? {})) {
     if (!columnsOf(table)) return json({ error: `unknown table ${table}` }, 400);
-    if (!Array.isArray(ids) || ids.some((id) => !Number.isInteger(id))) return json({ error: `bad ids for ${table}` }, 400);
-    rows += ids.length;
-    for (const part of chunks(ids, ROWS_PER_STATEMENT * 5)) {
-      statements.push(db.prepare(`DELETE FROM ${table} WHERE id IN (SELECT value FROM json_each(?1))`).bind(JSON.stringify(part)));
+    if (!Array.isArray(list)) return json({ error: `bad ids for ${table}` }, 400);
+    const items = list.map((x) => (typeof x === 'number' ? { id: x } : x));
+    if (items.some((x) => !x || typeof x !== 'object' || !Number.isInteger(x.id) || (x._t != null && !Number.isFinite(x._t)))) {
+      return json({ error: `bad ids for ${table}` }, 400);
+    }
+    rows += items.length;
+    for (const part of chunks(items, ROWS_PER_STATEMENT * 5)) {
+      const arg = JSON.stringify(part);
+      if (isEditable(table)) {
+        staleAt.push(statements.length);
+        statements.push(db.prepare(staleCountSql(table)).bind(arg, now));
+        statements.push(
+          db.prepare(`DELETE FROM ${table} WHERE id IN (SELECT json_extract(value, '$.id') FROM json_each(?1) WHERE ${newerThanStored(table)})`).bind(arg, now),
+        );
+        statements.push(db.prepare(phoneVersionSql(table, 1)).bind(arg, now));
+      } else {
+        statements.push(db.prepare(`DELETE FROM ${table} WHERE id IN (SELECT json_extract(value, '$.id') FROM json_each(?1))`).bind(arg));
+      }
     }
   }
 
@@ -136,26 +154,41 @@ async function sync(env: Env, body: SyncRequest): Promise<Response> {
     if (!cols) return json({ error: `unknown table ${table}` }, 400);
     if (!Array.isArray(list)) return json({ error: `bad rows for ${table}` }, 400);
     for (const row of list) {
-      const problem = rowProblem(table, cols, row);
+      const problem = rowProblem(table, cols, row) ?? (row._t != null && !Number.isFinite(row._t) ? 'bad _t' : null);
       if (problem) return json({ error: `bad row in ${table}: ${problem}` }, 400);
     }
     rows += list.length;
-    const sql = upsertSql(table, cols);
-    for (const part of chunksBySize(list)) statements.push(db.prepare(sql).bind(part));
+    if (isEditable(table)) {
+      const sql = upsertSql(table, cols, newerThanStored(table));
+      for (const part of chunksBySize(list)) {
+        staleAt.push(statements.length);
+        statements.push(db.prepare(staleCountSql(table)).bind(part, now));
+        // The row first: the version write below changes what newerThanStored sees.
+        statements.push(db.prepare(sql).bind(part, now));
+        statements.push(db.prepare(phoneVersionSql(table, 0)).bind(part, now));
+      }
+    } else {
+      const sql = upsertSql(table, cols);
+      for (const part of chunksBySize(list)) statements.push(db.prepare(sql).bind(part));
+    }
   }
 
   if (rows > MAX_ROWS_PER_REQUEST) return json({ error: `too many rows (${rows}); send at most ${MAX_ROWS_PER_REQUEST} per request` }, 413);
 
-  const meta = { ...(body.meta ?? {}), last_sync_at: String(Date.now()) };
+  const meta: Record<string, string> = { ...(body.meta ?? {}), last_sync_at: String(now) };
+  delete meta.rev;
   statements.push(
     db
       .prepare(`INSERT INTO meta (key, value) SELECT key, value FROM json_each(?1) WHERE true ON CONFLICT(key) DO UPDATE SET value = excluded.value`)
       .bind(JSON.stringify(meta)),
   );
+  statements.push(db.prepare(`SELECT ${CURRENT_REV} AS rev`));
 
   // One batch is one transaction: a request lands whole or not at all.
-  await db.batch(statements);
-  return json({ ok: true, rows, counts: body.verify ? await counts(db) : undefined });
+  const results = await db.batch(statements);
+  const skipped = staleAt.reduce((sum, i) => sum + (results[i].results[0] as { n: number }).n, 0);
+  const rev = (results[results.length - 1].results[0] as { rev: number }).rev;
+  return json({ ok: true, rows, skipped, rev, counts: body.verify ? await counts(db) : undefined });
 }
 
 // ---------------- Reads ----------------
@@ -298,13 +331,6 @@ async function read(env: Env, path: string, params: URLSearchParams): Promise<Re
 
 // ---------------- Plumbing ----------------
 
-function json(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' },
-  });
-}
-
 async function sameSecret(a: string, b: string | undefined): Promise<boolean> {
   if (!b) return false;
   const enc = new TextEncoder();
@@ -312,11 +338,12 @@ async function sameSecret(a: string, b: string | undefined): Promise<boolean> {
   return crypto.subtle.timingSafeEqual(ha, hb);
 }
 
-/** "write" for the sync token, "read" for the read token, null otherwise. */
-async function scopeOf(request: Request, env: Env): Promise<'write' | 'read' | null> {
+/** "write" for the sync token, "edit" for the edit token, "read" for the read token, null otherwise. */
+async function scopeOf(request: Request, env: Env): Promise<'write' | 'edit' | 'read' | null> {
   const token = request.headers.get('authorization')?.match(/^Bearer\s+(.+)$/i)?.[1]?.trim();
   if (!token) return null;
   if (await sameSecret(token, env.SYNC_TOKEN)) return 'write';
+  if (await sameSecret(token, env.EDIT_TOKEN)) return 'edit';
   if (await sameSecret(token, env.READ_TOKEN)) return 'read';
   return null;
 }
@@ -331,19 +358,24 @@ export default {
 
     try {
       if (url.pathname === '/api/ping') return json({ ok: true, scope });
-      if (url.pathname === '/api/sync') {
+      if (url.pathname === '/api/sync' || url.pathname === '/api/edit' || url.pathname === '/api/undo') {
         if (request.method !== 'POST') return json({ error: 'POST only' }, 405);
-        if (scope !== 'write') return json({ error: 'this token is read-only' }, 403);
-        let body: SyncRequest;
+        const sync_ = url.pathname === '/api/sync';
+        if (scope === 'read' || (sync_ && scope !== 'write')) return json({ error: sync_ ? 'only the sync token can sync' : 'this token is read-only' }, 403);
+        let body: unknown;
         try {
-          body = await request.json<SyncRequest>();
+          body = await request.json();
         } catch {
           return json({ error: 'body is not valid JSON' }, 400);
         }
         if (!body || typeof body !== 'object' || Array.isArray(body)) return json({ error: 'body must be an object' }, 400);
-        return await sync(env, body);
+        if (sync_) return await sync(env, body as SyncRequest);
+        if (url.pathname === '/api/edit') return await edit(env.DB, body as Parameters<typeof edit>[1]);
+        return await undo(env.DB, body as Parameters<typeof undo>[1]);
       }
       if (request.method !== 'GET') return json({ error: 'GET only' }, 405);
+      if (url.pathname === '/api/changes') return await changes(env.DB, url.searchParams);
+      if (url.pathname === '/api/edits') return await edits(env.DB, url.searchParams);
       return await read(env, url.pathname, url.searchParams);
     } catch (e) {
       const message = e instanceof Error ? e.message : String(e);

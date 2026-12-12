@@ -19,6 +19,8 @@ import androidx.room.Transaction
 import androidx.room.TypeConverter
 import androidx.room.TypeConverters
 import androidx.room.Update
+import androidx.room.Upsert
+import androidx.sqlite.db.SupportSQLiteDatabase
 import kotlinx.coroutines.flow.Flow
 import kotlinx.serialization.Serializable
 
@@ -536,14 +538,87 @@ interface MaintenanceDao {
     @Insert suspend fun insertProgressions(p: List<ProgressionEntity>)
 }
 
+/**
+ * When each row of a cloud-synced table last changed here, kept by SQLite triggers ([StampTriggers])
+ * so no entity needs a timestamp of its own. Two-way sync compares these with the cloud's change
+ * times: for each row the newer change wins. A deleted row keeps its stamp, for sending the delete.
+ */
+@Entity(tableName = "sync_stamps", primaryKeys = ["tableName", "rowId"])
+data class SyncStampEntity(val tableName: String, val rowId: Long, val changedAt: Long)
+
+/** Writes for applying cloud changes. Upserts update in place: REPLACE would delete a workout's sets through the cascade. */
+@Dao
+interface SyncDao {
+    @Query("SELECT * FROM sync_stamps WHERE tableName = :table AND rowId IN (:ids)")
+    suspend fun stamps(table: String, ids: List<Long>): List<SyncStampEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun setStamps(s: List<SyncStampEntity>)
+
+    /** Forgets stamps of rows deleted before [before]; their deletes reached the cloud long ago. */
+    @Query(
+        """DELETE FROM sync_stamps WHERE changedAt < :before AND rowId NOT IN (
+             SELECT id FROM exercises WHERE tableName = 'exercises' UNION ALL SELECT id FROM progressions WHERE tableName = 'progressions'
+             UNION ALL SELECT id FROM workouts WHERE tableName = 'workouts' UNION ALL SELECT id FROM sets WHERE tableName = 'sets'
+             UNION ALL SELECT id FROM templates WHERE tableName = 'templates' UNION ALL SELECT id FROM measurements WHERE tableName = 'measurements')"""
+    )
+    suspend fun pruneStamps(before: Long)
+
+    @Upsert suspend fun upsertExercises(e: List<ExerciseEntity>)
+    @Upsert suspend fun upsertProgressions(p: List<ProgressionEntity>)
+    @Upsert suspend fun upsertWorkouts(w: List<WorkoutEntity>)
+    @Upsert suspend fun upsertSets(s: List<SetEntity>)
+    @Upsert suspend fun upsertTemplates(t: List<TemplateEntity>)
+    @Upsert suspend fun upsertMeasurements(m: List<MeasurementEntity>)
+
+    @Query("DELETE FROM exercises WHERE id IN (:ids)") suspend fun deleteExercises(ids: List<Long>)
+    @Query("DELETE FROM progressions WHERE id IN (:ids)") suspend fun deleteProgressions(ids: List<Long>)
+    @Query("DELETE FROM workouts WHERE id IN (:ids)") suspend fun deleteWorkouts(ids: List<Long>)
+    @Query("DELETE FROM sets WHERE id IN (:ids)") suspend fun deleteSets(ids: List<Long>)
+    @Query("DELETE FROM templates WHERE id IN (:ids)") suspend fun deleteTemplates(ids: List<Long>)
+    @Query("DELETE FROM measurements WHERE id IN (:ids)") suspend fun deleteMeasurements(ids: List<Long>)
+
+    @Query("SELECT id FROM workouts WHERE id IN (:ids)") suspend fun workoutIds(ids: List<Long>): List<Long>
+    @Query("SELECT * FROM sets WHERE id IN (:ids)") suspend fun sets(ids: List<Long>): List<SetEntity>
+    @Query("SELECT * FROM measurements WHERE id IN (:ids)") suspend fun measurements(ids: List<Long>): List<MeasurementEntity>
+}
+
+/**
+ * Keeps [SyncStampEntity] up to date: after any insert, update or delete in a synced table, the
+ * row's stamp becomes now. Created when the database opens, so every write path is covered,
+ * Room's and raw SQL alike, cascades included.
+ */
+object StampTriggers : RoomDatabase.Callback() {
+    val tables = listOf("exercises", "progressions", "workouts", "sets", "templates", "measurements")
+
+    /** Now in epoch milliseconds, in SQLite. */
+    const val NOW = "CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)"
+
+    /**
+     * Made again on every open, so a change here reaches existing installs. The body deletes then
+     * inserts: a trigger's own INSERT OR REPLACE would take the outer statement's conflict rule
+     * (ABORT for Room's @Insert and @Update) and fail on a row that already has a stamp.
+     */
+    override fun onOpen(db: SupportSQLiteDatabase) {
+        for (t in tables) for ((event, row) in listOf("INSERT" to "NEW", "UPDATE" to "NEW", "DELETE" to "OLD")) {
+            val name = "stamp_${t}_${event.lowercase()}"
+            db.execSQL("DROP TRIGGER IF EXISTS $name")
+            db.execSQL(
+                "CREATE TRIGGER $name AFTER $event ON $t BEGIN " +
+                    "DELETE FROM sync_stamps WHERE tableName = '$t' AND rowId = $row.id; " +
+                    "INSERT INTO sync_stamps (tableName, rowId, changedAt) VALUES ('$t', $row.id, $NOW); END",
+            )
+        }
+    }
+}
+
 @Database(
     entities = [
         ExerciseEntity::class, WorkoutEntity::class, SetEntity::class, TemplateEntity::class, MeasurementEntity::class,
-        HealthDayEntity::class, HealthSessionEntity::class, ProgressionEntity::class,
+        HealthDayEntity::class, HealthSessionEntity::class, ProgressionEntity::class, SyncStampEntity::class,
     ],
-    version = 11,
+    version = 12,
     exportSchema = true,
-    autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3), AutoMigration(from = 3, to = 4), AutoMigration(from = 4, to = 5), AutoMigration(from = 5, to = 6), AutoMigration(from = 6, to = 7), AutoMigration(from = 7, to = 8), AutoMigration(from = 8, to = 9), AutoMigration(from = 9, to = 10), AutoMigration(from = 10, to = 11)],
+    autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3), AutoMigration(from = 3, to = 4), AutoMigration(from = 4, to = 5), AutoMigration(from = 5, to = 6), AutoMigration(from = 6, to = 7), AutoMigration(from = 7, to = 8), AutoMigration(from = 8, to = 9), AutoMigration(from = 9, to = 10), AutoMigration(from = 10, to = 11), AutoMigration(from = 11, to = 12)],
 )
 @TypeConverters(Converters::class)
 abstract class AppDatabase : RoomDatabase() {
@@ -554,9 +629,10 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun maintenance(): MaintenanceDao
     abstract fun health(): HealthDao
     abstract fun progressions(): ProgressionDao
+    abstract fun sync(): SyncDao
 
     companion object {
         fun create(context: Context): AppDatabase =
-            Room.databaseBuilder(context, AppDatabase::class.java, "stronger.db").build()
+            Room.databaseBuilder(context, AppDatabase::class.java, "stronger.db").addCallback(StampTriggers).build()
     }
 }

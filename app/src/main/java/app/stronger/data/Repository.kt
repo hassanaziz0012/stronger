@@ -323,6 +323,18 @@ class Repository(private val db: AppDatabase, val settings: SettingsStore, priva
         refreshRecords(before + session.exercises.map { it.exerciseId })
     }
 
+    /**
+     * Follow-up for changes that came from the cloud, as the app does after its own edits: record
+     * trophies are worked out again, and Health Connect gets the workouts and measurements.
+     */
+    suspend fun afterCloudChanges(a: CloudApplied) {
+        refreshRecords(a.exerciseIds)
+        a.workoutsSaved.forEach { health.workoutSaved(it) }
+        a.workoutsDeleted.forEach { health.workoutDeleted(it) }
+        a.measurementsSaved.forEach { health.measurementSaved(it) }
+        a.measurementsDeleted.forEach { health.measurementDeleted(it) }
+    }
+
     // ---- Body measurements ----
     val measurements: Flow<List<MeasurementEntity>> = measurementDao.observeAll()
 

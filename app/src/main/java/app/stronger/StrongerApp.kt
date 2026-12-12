@@ -40,7 +40,7 @@ class AppContainer(private val app: Application) {
     val health = HealthSync(app, db, settings, scope)
     val repo = Repository(db, settings, health, scope)
     val active = ActiveWorkout(app, repo, scope)
-    val cloud = CloudSync(app, db, settings)
+    val cloud = CloudSync(app, db, settings, onPulled = { repo.afterCloudChanges(it) })
     val toaster = Toaster()
 
     init {
@@ -58,10 +58,17 @@ class AppContainer(private val app: Application) {
 
 private fun SyncResult.toast() = when (this) {
     is SyncResult.Done -> Toast(
-        if (sent == 0) "Cloud sync done · already up to date" else "Cloud sync done · $sent ${if (sent == 1) "change" else "changes"} sent",
+        when {
+            sent == 0 && received == 0 -> "Cloud sync done · already up to date"
+            received == 0 -> "Cloud sync done · ${changes(sent)} sent"
+            sent == 0 -> "Cloud sync done · ${changes(received)} from the cloud"
+            else -> "Cloud sync done · ${changes(sent)} sent, ${changes(received)} from the cloud"
+        },
         Icons.Filled.CloudDone, key = "cloud-sync",
     )
     is SyncResult.Failed -> Toast("Cloud sync failed: ${message ?: "unknown error"}", Icons.Filled.CloudOff, ToastTone.Error, key = "cloud-sync", durationMs = 4_000)
 }
+
+private fun changes(n: Int) = "$n ${if (n == 1) "change" else "changes"}"
 
 val Context.container: AppContainer get() = (applicationContext as StrongerApp).container

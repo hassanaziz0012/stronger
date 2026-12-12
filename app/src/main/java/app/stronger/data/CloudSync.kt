@@ -48,6 +48,12 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.int
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.doubleOrNull
+import kotlinx.serialization.json.longOrNull
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
@@ -171,25 +177,215 @@ fun SyncPlan.batches(maxRows: Int = 2000, maxBytes: Int = 1_500_000): List<SyncB
     return out
 }
 
-fun syncBody(batch: SyncBatch?, meta: Map<String, String>, reset: Boolean, verify: Boolean): String = buildString {
-    append("{\"reset\":").append(reset).append(",\"verify\":").append(verify)
+/** Tables both the phone and the cloud may change: their rows carry change times, and the newest change wins. */
+val EditableTables = StampTriggers.tables
+
+/**
+ * The request body for one batch. Rows of [EditableTables] carry `_t`, when they last changed here
+ * ([stamps], else [now]), and deletes go as {id, _t}, so the server keeps whichever change is newer.
+ * [throughRev] is the last cloud change pulled, so the server can refuse a reset that would lose newer ones.
+ */
+fun syncBody(
+    batch: SyncBatch?,
+    meta: Map<String, String>,
+    reset: Boolean,
+    verify: Boolean,
+    stamps: Map<String, Map<Long, Long>> = emptyMap(),
+    throughRev: Long = 0,
+    now: Long = System.currentTimeMillis(),
+): String = buildString {
+    append("{\"reset\":").append(reset).append(",\"verify\":").append(verify).append(",\"through_rev\":").append(throughRev)
     append(",\"meta\":").append(JsonObject(meta.mapValues { JsonPrimitive(it.value) }))
     if (batch != null) {
         append(",\"upserts\":{")
         batch.upserts.entries.forEachIndexed { i, (table, rows) ->
             if (i > 0) append(',')
             append('"').append(table).append("\":[")
-            rows.forEachIndexed { j, (_, json) -> if (j > 0) append(','); append(json) }
+            val timed = table in EditableTables
+            rows.forEachIndexed { j, (id, json) ->
+                if (j > 0) append(',')
+                // Rows are objects encoded by cloudRow(): add the time before the closing brace.
+                if (timed) append(json, 0, json.length - 1).append(",\"_t\":").append(stamps[table]?.get(id) ?: now).append('}') else append(json)
+            }
             append(']')
         }
         append("},\"deletes\":{")
         batch.deletes.entries.forEachIndexed { i, (table, ids) ->
             if (i > 0) append(',')
-            append('"').append(table).append("\":").append(ids.joinToString(",", "[", "]"))
+            append('"').append(table).append("\":")
+            if (table in EditableTables) append(ids.joinToString(",", "[", "]") { "{\"id\":$it,\"_t\":${stamps[table]?.get(it) ?: now}}" })
+            else append(ids.joinToString(",", "[", "]"))
         }
         append('}')
     }
     append('}')
+}
+
+// ---------------- Cloud changes coming down ----------------
+
+private fun JsonObject.long(k: String) = (this[k] as? JsonPrimitive)?.longOrNull
+private fun JsonObject.int(k: String) = (this[k] as? JsonPrimitive)?.intOrNull
+private fun JsonObject.double(k: String) = (this[k] as? JsonPrimitive)?.doubleOrNull
+private fun JsonObject.text(k: String) = (this[k] as? JsonPrimitive)?.takeIf { it !is JsonNull }?.contentOrNull
+private fun JsonObject.bool(k: String) = int(k) == 1 || (this[k] as? JsonPrimitive)?.booleanOrNull == true
+
+/** A JSON list of whole numbers, sent as an array or as its text. */
+private fun JsonObject.ints(k: String): List<Int> {
+    val v = this[k] ?: return emptyList()
+    val array = (v as? JsonArray) ?: (v as? JsonPrimitive)?.contentOrNull?.let { runCatching { Json.parseToJsonElement(it) as? JsonArray }.getOrNull() }
+    return array?.mapNotNull { (it as? JsonPrimitive)?.intOrNull }.orEmpty()
+}
+
+/** Rows as the Worker stores them, back into entities. Throws on a row the phone can't hold (a missing column, an unknown enum). */
+fun exerciseFromCloud(r: JsonObject) = ExerciseEntity(
+    id = r.long("id")!!, name = r.text("name")!!, bodyPart = BodyPart.valueOf(r.text("body_part")!!),
+    equipment = Equipment.valueOf(r.text("equipment")!!), notes = r.text("notes") ?: "", isCustom = r.bool("is_custom"),
+    isArchived = r.bool("is_archived"), restSeconds = r.int("rest_seconds"), repMin = r.int("rep_min"), repMax = r.int("rep_max"),
+    incrementKg = r.double("increment_kg"), focusMetrics = r.text("focus_metrics"), currentProgressionId = r.long("current_progression_id"),
+)
+
+fun progressionFromCloud(r: JsonObject) = ProgressionEntity(
+    id = r.long("id")!!, exerciseId = r.long("exercise_id")!!, position = r.int("position")!!, name = r.text("name")!!,
+    notes = r.text("notes") ?: "", startGoal = r.int("start_goal"), advanceGoal = r.int("advance_goal"), isArchived = r.bool("is_archived"),
+)
+
+fun workoutFromCloud(r: JsonObject) = WorkoutEntity(
+    id = r.long("id")!!, name = r.text("name")!!, notes = r.text("notes") ?: "", startedAt = r.long("started_at")!!,
+    endedAt = r.long("ended_at")!!, templateId = r.long("template_id"), heartRateMin = r.long("heart_rate_min"),
+    heartRateAvg = r.long("heart_rate_avg"), heartRateMax = r.long("heart_rate_max"),
+)
+
+fun setFromCloud(r: JsonObject) = SetEntity(
+    id = r.long("id")!!, workoutId = r.long("workout_id")!!, exerciseId = r.long("exercise_id")!!, exerciseIndex = r.int("exercise_index")!!,
+    setIndex = r.int("set_index")!!, type = SetType.valueOf(r.text("type") ?: "NORMAL"), weightKg = r.double("weight_kg"), reps = r.int("reps"),
+    seconds = r.int("seconds"), distanceKm = r.double("distance_km"), prMask = r.int("pr_mask") ?: 0, supersetId = r.int("superset_id"),
+    exerciseNote = r.text("exercise_note") ?: "", restSeconds = r.int("rest_seconds"), rir = r.int("rir"), pauseReps = r.ints("pause_reps"),
+    goal = r.int("goal"), goalKg = r.double("goal_kg"), progressionId = r.long("progression_id"),
+)
+
+fun templateFromCloud(r: JsonObject) = TemplateEntity(
+    id = r.long("id")!!, name = r.text("name")!!, notes = r.text("notes") ?: "", exercisesJson = r.text("exercises") ?: "[]",
+    createdAt = r.long("created_at")!!, lastUsedAt = r.long("last_used_at"), position = r.int("position") ?: 0,
+    isPool = r.bool("is_pool"), poolDraw = r.int("pool_draw"),
+)
+
+fun measurementFromCloud(r: JsonObject) = MeasurementEntity(
+    id = r.long("id")!!, kind = MeasureKind.valueOf(r.text("kind")!!), takenAt = r.long("taken_at")!!, value = r.double("value")!!,
+    hcId = r.text("hc_id"),
+)
+
+/** What applying cloud changes did, for the follow-up work the app does after its own edits. */
+data class CloudApplied(
+    /** Rows written or deleted. */
+    val rows: Int = 0,
+    val tables: Set<String> = emptySet(),
+    /** Exercises whose record trophies may have changed. */
+    val exerciseIds: Set<Long> = emptySet(),
+    /** Workouts added or changed (their sets included), and deleted, for Health Connect. */
+    val workoutsSaved: Set<Long> = emptySet(),
+    val workoutsDeleted: Set<Long> = emptySet(),
+    val measurementsSaved: List<MeasurementEntity> = emptyList(),
+    val measurementsDeleted: List<MeasurementEntity> = emptyList(),
+)
+
+/**
+ * Applies cloud changes ({table: [{id, t, deleted, row}]}) in one transaction: a change goes in
+ * only if it's newer than this row's last change here, and the row's stamp becomes the cloud's
+ * time, so the row goes back up unchanged and the server sees it's the same change.
+ */
+suspend fun applyCloudChanges(db: AppDatabase, changes: JsonObject): CloudApplied = db.withTransaction {
+    val dao = db.sync()
+    class Incoming(val id: Long, val t: Long, val row: JsonObject?)
+    val byTable = EditableTables.associateWith { t ->
+        (changes[t] as? JsonArray).orEmpty().mapNotNull { e ->
+            val o = e as? JsonObject ?: return@mapNotNull null
+            val id = o.long("id") ?: return@mapNotNull null
+            val time = o.long("t") ?: return@mapNotNull null
+            Incoming(id, time, if ((o["deleted"] as? JsonPrimitive)?.booleanOrNull == true) null else o["row"] as? JsonObject)
+        }
+    }
+    // Only what's newer than the phone's own last change of the row.
+    val newer = byTable.mapValues { (table, list) ->
+        val local = list.map { it.id }.chunked(500).flatMap { dao.stamps(table, it) }.associate { it.rowId to it.changedAt }
+        list.filter { (local[it.id] ?: Long.MIN_VALUE) < it.t }
+    }
+    var rows = 0
+    val tables = mutableSetOf<String>()
+    val exerciseIds = mutableSetOf<Long>()
+    val workoutsSaved = mutableSetOf<Long>()
+    val workoutsDeleted = mutableSetOf<Long>()
+    val measurementsSaved = mutableListOf<MeasurementEntity>()
+    val measurementsDeleted = mutableListOf<MeasurementEntity>()
+    val stamps = mutableListOf<SyncStampEntity>()
+    fun done(table: String, c: Incoming) { rows++; tables += table; stamps += SyncStampEntity(table, c.id, c.t) }
+
+    // Adds and changes, parents first.
+    for (table in EditableTables) {
+        val list = newer.getValue(table).filter { it.row != null }
+        if (list.isEmpty()) continue
+        val decoded = list.mapNotNull { c -> runCatching { c to c.row!! }.getOrNull() }
+        when (table) {
+            "exercises" -> decoded.mapNotNull { (c, r) -> runCatching { exerciseFromCloud(r) }.getOrNull()?.let { c to it } }.let { ok ->
+                dao.upsertExercises(ok.map { it.second }); ok.forEach { (c, e) -> done(table, c); exerciseIds += e.id }
+            }
+            "progressions" -> decoded.mapNotNull { (c, r) -> runCatching { progressionFromCloud(r) }.getOrNull()?.let { c to it } }.let { ok ->
+                dao.upsertProgressions(ok.map { it.second }); ok.forEach { (c, p) -> done(table, c); exerciseIds += p.exerciseId }
+            }
+            "workouts" -> decoded.mapNotNull { (c, r) -> runCatching { workoutFromCloud(r) }.getOrNull()?.let { c to it } }.let { ok ->
+                dao.upsertWorkouts(ok.map { it.second }); ok.forEach { (c, w) -> done(table, c); workoutsSaved += w.id }
+            }
+            "sets" -> {
+                val ok = decoded.mapNotNull { (c, r) -> runCatching { setFromCloud(r) }.getOrNull()?.let { c to it } }
+                // A set needs its workout here (a foreign key); one whose workout is gone waits for the cloud to catch up.
+                val workouts = ok.map { it.second.workoutId }.distinct().chunked(500).flatMap { dao.workoutIds(it) }.toSet()
+                val fits = ok.filter { it.second.workoutId in workouts }
+                val old = fits.map { it.first.id }.chunked(500).flatMap { dao.sets(it) }
+                dao.upsertSets(fits.map { it.second })
+                fits.forEach { (c, s) -> done(table, c); exerciseIds += s.exerciseId; workoutsSaved += s.workoutId }
+                old.forEach { exerciseIds += it.exerciseId; workoutsSaved += it.workoutId }
+            }
+            "templates" -> decoded.mapNotNull { (c, r) -> runCatching { templateFromCloud(r) }.getOrNull()?.let { c to it } }.let { ok ->
+                dao.upsertTemplates(ok.map { it.second }); ok.forEach { (c, _) -> done(table, c) }
+            }
+            "measurements" -> decoded.mapNotNull { (c, r) -> runCatching { measurementFromCloud(r) }.getOrNull()?.let { c to it } }.let { ok ->
+                dao.upsertMeasurements(ok.map { it.second }); ok.forEach { (c, m) -> done(table, c); measurementsSaved += m }
+            }
+        }
+    }
+
+    // Deletes, children first.
+    for (table in EditableTables.reversed()) {
+        val list = newer.getValue(table).filter { it.row == null }
+        if (list.isEmpty()) continue
+        val ids = list.map { it.id }
+        ids.chunked(500).forEach { part ->
+            when (table) {
+                "exercises" -> { dao.deleteExercises(part); exerciseIds -= part.toSet() }
+                "progressions" -> dao.deleteProgressions(part)
+                "workouts" -> {
+                    // Deleting a workout takes its sets (the cascade); their exercises' records change.
+                    db.workouts().let { w -> part.forEach { id -> w.sets(id).forEach { s -> exerciseIds += s.exerciseId } } }
+                    val existing = dao.workoutIds(part)
+                    dao.deleteWorkouts(part)
+                    workoutsDeleted += existing
+                    workoutsSaved -= existing.toSet()
+                }
+                "sets" -> {
+                    dao.sets(part).forEach { exerciseIds += it.exerciseId; workoutsSaved += it.workoutId }
+                    dao.deleteSets(part)
+                }
+                "templates" -> dao.deleteTemplates(part)
+                "measurements" -> {
+                    measurementsDeleted += dao.measurements(part)
+                    dao.deleteMeasurements(part)
+                }
+            }
+        }
+        list.forEach { done(table, it) }
+    }
+    // Last, so the triggers' stamps (now) give way to the cloud's times.
+    if (stamps.isNotEmpty()) dao.setStamps(stamps)
+    CloudApplied(rows, tables, exerciseIds, workoutsSaved - workoutsDeleted, workoutsDeleted, measurementsSaved, measurementsDeleted)
 }
 
 // ---------------- The syncing service ----------------
@@ -210,12 +406,13 @@ data class CloudStatus(
 
 /** How one sync ended, for the toast that reports it. */
 sealed interface SyncResult {
-    /** [sent] rows went up; 0 means the cloud already matched. */
-    data class Done(val sent: Int) : SyncResult
+    /** [sent] rows went up and [received] cloud changes came down; both 0 means the two already matched. */
+    data class Done(val sent: Int, val received: Int = 0) : SyncResult
     data class Failed(val message: String?) : SyncResult
 }
 
-class CloudException(message: String, val retry: Boolean) : Exception(message)
+/** [code] is the HTTP status, or 0 when there was none. */
+class CloudException(message: String, val retry: Boolean, val code: Int = 0) : Exception(message)
 
 /** How requests reach the server; a fake stands in for it in tests. Returns the response body or throws [CloudException]/[IOException]. */
 fun interface CloudTransport {
@@ -223,9 +420,12 @@ fun interface CloudTransport {
 }
 
 /**
- * Keeps a copy of the database in the Stronger cloud (a Cloudflare Worker over D1). The phone
- * stays the source of truth: each sync diffs rows against a manifest of what the cloud last
- * acknowledged (re-reading only the tables written since the last sync, except on verify) and sends only what changed, so a sync after one workout is a few dozen rows.
+ * Keeps a copy of the database in the Stronger cloud (a Cloudflare Worker over D1), both ways.
+ * Each sync first pulls changes made in the cloud (by Claude, through /api/edit) and applies
+ * those newer than the phone's own change of the row ([applyCloudChanges]), then diffs rows
+ * against a manifest of what the cloud last acknowledged (re-reading only the tables written since
+ * the last sync, except on verify) and sends only what changed, so a sync after one workout is a
+ * few dozen rows. Each row sent carries its change time, and the server keeps the newer change.
  *
  * Syncs run as WorkManager jobs a few seconds after any change, and every few hours as a check
  * that also repairs the copy if it ever drifts (a wiped database re-uploads in full).
@@ -237,6 +437,8 @@ class CloudSync(
     private val db: AppDatabase,
     private val settings: SettingsStore,
     private val transport: CloudTransport = CloudTransport(::httpRequest),
+    /** Runs after cloud changes were applied: records, Health Connect. */
+    private val onPulled: suspend (CloudApplied) -> Unit = {},
 ) {
     private val prefs = context.getSharedPreferences("cloud_sync", Context.MODE_PRIVATE)
     private val manifestFile = File(context.filesDir, "cloud_manifest.json")
@@ -287,6 +489,12 @@ class CloudSync(
 
     fun requestSync(verify: Boolean = false) = enqueue(verify, append = false)
 
+    /** On opening the app: a sync to pick up cloud changes, unless one ran in the last minute. */
+    fun syncOnOpen() {
+        val last = status.value.lastSyncAt ?: 0
+        if (config.configured && System.currentTimeMillis() - last > 60_000) requestSync()
+    }
+
     private fun enqueue(verify: Boolean, append: Boolean) {
         if (running && !append) changedWhileRunning = true
         val request = OneTimeWorkRequestBuilder<CloudSyncWorker>()
@@ -329,7 +537,7 @@ class CloudSync(
         val c = CloudConfig(normalize(url), token.trim())
         synchronized(manifestLock) {
             generation++
-            prefs.edit().putString(K_URL, c.url).putString(K_TOKEN, c.token).remove(K_ERROR).remove(K_ROWS).apply()
+            prefs.edit().putString(K_URL, c.url).putString(K_TOKEN, c.token).remove(K_ERROR).remove(K_ROWS).remove(K_PULLED).apply()
             manifestFile.delete()
         }
         _status.update { it.copy(config = c, error = null, rows = null) }
@@ -354,6 +562,8 @@ class CloudSync(
         synchronized(manifestLock) {
             generation++
             manifestFile.delete()
+            // Pull every cloud change again first, so the re-send can't undo one.
+            prefs.edit().remove(K_PULLED).apply()
         }
         requestSync()
     }
@@ -368,12 +578,14 @@ class CloudSync(
         changedWhileRunning = false
         try {
             val sent = withContext(Dispatchers.IO) { syncLocked(c, verify, gen) }
-            if (changedWhileRunning) { changedWhileRunning = false; enqueue(false, append = true) }
+            val received = lastReceived
+            if (lastApplied.rows > 0) runCatching { onPulled(lastApplied) }
+            if (changedWhileRunning || pullAgain) { changedWhileRunning = false; pullAgain = false; enqueue(false, append = true) }
             if (gen != generation) return sent
             val now = System.currentTimeMillis()
             prefs.edit().putLong(K_LAST, now).remove(K_ERROR).apply()
             _status.update { it.copy(lastSyncAt = now, error = null) }
-            _results.tryEmit(SyncResult.Done(sent))
+            _results.tryEmit(SyncResult.Done(sent, received))
             sent
         } catch (e: CancellationException) {
             throw e
@@ -429,17 +641,73 @@ class CloudSync(
         return if (full) CloudTables.toSet() else taken
     }
 
+    /** Cloud changes the last [syncLocked] applied, and what applying them touched. */
+    internal var lastReceived = 0
+        private set
+    private var lastApplied = CloudApplied()
+
+    /** The server kept a newer cloud change over something this sync sent: pull again soon. */
+    @Volatile private var pullAgain = false
+
+    /** Pulls, then pushes. Returns the rows sent; [lastReceived] has the cloud changes applied. */
     internal suspend fun syncLocked(c: CloudConfig, verify: Boolean, gen: Int): Int {
+        lastReceived = 0
+        lastApplied = CloudApplied()
+        pull(c, gen)
         val manifest = readManifest()
         val tables = takeTables(full = verify || manifest == null)
         try {
-            return syncTables(c, verify, gen, tables, manifest)
+            if (verify) db.sync().pruneStamps(System.currentTimeMillis() - 30L * 86_400_000)
+            return try {
+                syncTables(c, verify, gen, tables, manifest)
+            } catch (e: CloudException) {
+                // The server refuses a reset while cloud changes wait that weren't pulled (made since
+                // the pull above): pull them, then send again.
+                if (e.code != 409) throw e
+                pull(c, gen)
+                syncTables(c, verify, gen, CloudTables.toSet(), null)
+            }
         } catch (e: Throwable) {
             // Whatever wasn't finished must be looked at again next time.
             synchronized(dirty) { dirty += tables }
             throw e
         }
     }
+
+    /**
+     * Applies cloud changes made since the last pull. A server from before two-way sync has no
+     * /api/changes; that's not an error. Rows it changed are marked for sending back, so the
+     * manifest catches up with what the cloud holds.
+     */
+    private suspend fun pull(c: CloudConfig, gen: Int) {
+        val since = prefs.getLong(K_PULLED, 0)
+        val body = try {
+            transport.send(c.url, c.token, "GET", "/api/changes?since=$since", null)
+        } catch (e: CloudException) {
+            if (e.code == 404) return else throw e
+        }
+        val json = runCatching { Json.parseToJsonElement(body).jsonObject }.getOrNull() ?: return
+        val rev = json.long("rev") ?: return
+        val changes = json["changes"] as? JsonObject ?: return
+        val applied = applyCloudChanges(db, changes)
+        synchronized(manifestLock) {
+            if (gen != generation) return
+            prefs.edit().putLong(K_PULLED, rev).apply()
+        }
+        if (applied.rows > 0) {
+            synchronized(dirty) { dirty += applied.tables }
+            lastReceived += applied.rows
+            lastApplied = lastApplied.plus(applied)
+        }
+    }
+
+    private fun CloudApplied.plus(o: CloudApplied) = CloudApplied(
+        rows + o.rows, tables + o.tables, exerciseIds + o.exerciseIds, workoutsSaved + o.workoutsSaved - o.workoutsDeleted,
+        workoutsDeleted + o.workoutsDeleted, measurementsSaved + o.measurementsSaved, measurementsDeleted + o.measurementsDeleted,
+    )
+
+    /** The last cloud change applied here; sent with each push. */
+    private val pulledRev get() = prefs.getLong(K_PULLED, 0)
 
     private suspend fun syncTables(c: CloudConfig, verify: Boolean, gen: Int, tables: Set<String>, first: Manifest?): Int {
         var manifest = first
@@ -465,7 +733,7 @@ class CloudSync(
      * interrupted sync resumes where it stopped. No manifest means the server's contents are unknown:
      * the first request empties it and everything is sent.
      */
-    private fun sendPass(c: CloudConfig, snapshot: Snapshot, tables: Set<String>, meta: Map<String, String>, manifest: Manifest?, verify: Boolean, gen: Int): Pass {
+    private suspend fun sendPass(c: CloudConfig, snapshot: Snapshot, tables: Set<String>, meta: Map<String, String>, manifest: Manifest?, verify: Boolean, gen: Int): Pass {
         val reset = manifest == null
         val acked = manifest.orEmpty().mapValues { it.value.toMutableMap() }.toMutableMap()
         val batches = planSync(snapshot, acked, tables).batches()
@@ -477,18 +745,28 @@ class CloudSync(
         var counts: Map<String, Int>? = null
         for ((i, batch) in requests.withIndex()) {
             val last = i == requests.lastIndex
-            val body = syncBody(batch, meta, reset = reset && i == 0, verify = last && (verify || reset))
+            val body = syncBody(batch, meta, reset = reset && i == 0, verify = last && (verify || reset), stamps = stampsFor(batch), throughRev = pulledRev)
             val response = transport.send(c.url, c.token, "POST", "/api/sync", body)
+            val answer = runCatching { Json.parseToJsonElement(response).jsonObject }.getOrNull()
+            if ((answer?.long("skipped") ?: 0) > 0) pullAgain = true
             if (batch != null) {
                 for ((table, ids) in batch.deletes) ids.forEach { acked[table]?.remove(it) }
                 for ((table, rows) in batch.upserts) rows.forEach { (id, json) -> acked.getOrPut(table) { mutableMapOf() }[id] = rowHash(json) }
                 sent += batch.upserts.values.sumOf { it.size } + batch.deletes.values.sumOf { it.size }
             }
             if (!writeManifest(acked, gen)) return Pass(sent, null)
-            if (last) counts = Json.parseToJsonElement(response).jsonObject["counts"]
+            if (last) counts = answer?.get("counts")
                 ?.let { it as? JsonObject }?.mapValues { (_, v) -> v.jsonPrimitive.int }
         }
         return Pass(sent, counts)
+    }
+
+    /** When each row in [batch] last changed here. */
+    private suspend fun stampsFor(batch: SyncBatch?): Map<String, Map<Long, Long>> {
+        if (batch == null) return emptyMap()
+        val ids = (batch.upserts.mapValues { (_, rows) -> rows.map { it.first } }.entries + batch.deletes.entries)
+            .filter { it.key in EditableTables }.groupBy({ it.key }, { it.value }).mapValues { it.value.flatten() }
+        return ids.mapValues { (table, list) -> list.chunked(500).flatMap { db.sync().stamps(table, it) }.associate { it.rowId to it.changedAt } }
     }
 
     private fun recordRowCount(rows: Int, gen: Int) {
@@ -551,6 +829,8 @@ class CloudSync(
         private const val K_LAST = "last_sync_at"
         private const val K_ERROR = "error"
         private const val K_ROWS = "rows"
+        /** The server's rev as of the last cloud changes applied here. */
+        private const val K_PULLED = "pulled_rev"
         private const val WORK_NOW = "cloud-sync"
         private const val WORK_PERIODIC = "cloud-sync-periodic"
 
@@ -583,11 +863,13 @@ private fun httpRequest(base: String, token: String, method: String, path: Strin
         if (code in 200..299) return text
         val error = runCatching { Json.parseToJsonElement(text).jsonObject["error"]?.jsonPrimitive?.content }.getOrNull()
         throw when (code) {
-            401 -> CloudException("The server didn't accept the token", retry = false)
-            403 -> CloudException("That token can only read. The phone needs the sync token.", retry = false)
-            404 -> CloudException("No Stronger server at that address", retry = false)
-            429 -> CloudException("The database hit today's free limit; it resets at midnight UTC", retry = true)
-            else -> CloudException("Server error ($code)${error?.let { ": $it" } ?: ""}", retry = code >= 500)
+            401 -> CloudException("The server didn't accept the token", retry = false, code)
+            403 -> CloudException("That token can't sync. The phone needs the sync token.", retry = false, code)
+            404 -> CloudException("No Stronger server at that address", retry = false, code)
+            // Cloud changes arrived between this sync's pull and its push; the next try pulls them.
+            409 -> CloudException("The cloud has new changes; syncing again", retry = true, code)
+            429 -> CloudException("The database hit today's free limit; it resets at midnight UTC", retry = true, code)
+            else -> CloudException("Server error ($code)${error?.let { ": $it" } ?: ""}", retry = code >= 500, code)
         }
     } finally {
         conn.disconnect()

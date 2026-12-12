@@ -2,6 +2,10 @@
 
 What changed in each release. `scripts/release.sh --publish` adds a section here and puts the same notes in the GitHub release, which the app's Settings > Changelog shows.
 
+## 1.0.5 (2026-12-12)
+
+- Settings: About, changelog, update check and version label (#4)
+
 ## 1.0.4 (2026-12-12)
 
 - Two-way cloud sync, so Claude can edit workout data (#3)

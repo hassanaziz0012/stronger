@@ -55,6 +55,11 @@ A workout tracker for Android in the spirit of Strong, built with Jetpack Compos
 - kg or lbs (stored internally as kg), default rest, weekly goal, bar weight and available plates.
 - Cloud sync: mirror everything to your own Stronger server (a Cloudflare Worker over D1) and browse it in a Material 3 web app (including a Health page for steps, sleep, resting heart rate and other apps' workouts). It syncs by itself a few seconds after any change, on opening the app and every few hours, sending only the rows that changed. Workouts, sets, exercises, progressions, templates and measurements sync both ways: changes made in the cloud (by Claude, through the stronger-data skill) come down to the phone, and the newest change of a row wins; see `cloud/`.
 
+**About and updates** (Settings → About)
+- About Stronger, with a link to stronger.hassandev.me, and the app's version at the bottom of Settings.
+- Changelog: each version's notes from this repo's GitHub releases (saved for offline viewing). `scripts/release.sh --publish` writes them to `CHANGELOG.md` and the release.
+- Check for updates: if a newer GitHub release exists, its APK downloads in the background (progress in the row and a notification, so you can keep using the app), is checked to be Stronger, newer and signed with the same key, then handed to Android, which asks you to confirm the install. APKs are only taken from this repo's releases over https.
+
 ## Build
 
 Requires JDK 21 and the Android SDK (compileSdk 37). The phone needs Android 13+.

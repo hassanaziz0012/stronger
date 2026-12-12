@@ -2,8 +2,9 @@
 # Builds the release APK, installs it on the phone and, with --publish, ships a GitHub release.
 #
 #   scripts/release.sh                      test, build, install on the phone, launch
-#   scripts/release.sh --publish            the same, then bump the patch version, commit it, tag,
-#                                           push and create the GitHub release with the APK
+#   scripts/release.sh --publish            the same, then bump the patch version, add the release
+#                                           notes to CHANGELOG.md, commit both, tag, push and create
+#                                           the GitHub release with the APK
 #   scripts/release.sh --publish --bump minor --notes "Ready-to-progress badges."
 #
 # Options
@@ -12,6 +13,8 @@
 #   --bump KIND          patch (default), minor or major. Only with --publish.
 #   --version X.Y.Z      set the version instead of bumping. Only with --publish.
 #   --notes TEXT         release notes. Default: commit subjects since the last tag.
+#                        They go into CHANGELOG.md and the GitHub release, where the app's
+#                        Settings > Changelog reads them (it shows the part above the changelog-end marker).
 #   --notes-file FILE    release notes from a file.
 #   --draft              create the GitHub release as a draft.
 #   --push               push the current branch without releasing.
@@ -82,7 +85,7 @@ if [ $publish = 1 ]; then
   new_name=$version
   sed -i "s/^\( *\)versionName = \"$old_name\" *$/\1versionName = \"$new_name\"/; s/^\( *\)versionCode = $old_code *$/\1versionCode = $((old_code + 1))/" "$gradle_file"
   # Until the bump is committed, any failure puts the old version back.
-  trap 'git checkout -q -- "$gradle_file"' EXIT
+  trap 'git checkout -q -- "$gradle_file" CHANGELOG.md' EXIT
   say "version $old_name ($old_code) -> $new_name ($((old_code + 1)))"
 fi
 
@@ -143,10 +146,14 @@ if [ $publish = 1 ]; then
   if [ -n "$notes_file" ]; then
     notes=$(cat "$notes_file")
   elif [ -z "$notes" ]; then
-    notes=$(git log --no-merges --pretty='- %s' ${last_tag:+"$last_tag"..HEAD})
+    notes=$(git log --no-merges --pretty='- %s' ${last_tag:+"$last_tag"..HEAD} | grep -v '^- Release [0-9]' || true)
   fi
+  [ -n "$notes" ] || notes="- Small fixes and improvements."
   asset="stronger-$new_name.apk"
+  # The app's changelog shows what's above the marker; the install note below it is for GitHub visitors.
   body="$notes
+
+<!-- changelog-end -->
 
 Install \`$asset\` on a phone running Android 13 or newer. The APK is not from the Play Store, so Android or Play Protect may ask you to confirm the install."
   if [ $dry = 1 ]; then
@@ -154,7 +161,14 @@ Install \`$asset\` on a phone running Android 13 or newer. The APK is not from t
     printf '%s\n' "$body"
     exit 0
   fi
-  git commit -q -m "Release $new_name" -- "$gradle_file"
+  # Newest first, under the file's intro (everything before the first "## " heading).
+  section="## $new_name ($(date +%Y-%m-%d))
+
+$notes
+"
+  section="$section" awk '!done && /^## / { print ENVIRON["section"]; done = 1 } { print } END { if (!done) print "\n" ENVIRON["section"] }' CHANGELOG.md >CHANGELOG.md.tmp
+  mv CHANGELOG.md.tmp CHANGELOG.md
+  git commit -q -m "Release $new_name" -- "$gradle_file" CHANGELOG.md
   trap - EXIT
   git tag "v$new_name"
   say "pushing $branch and v$new_name"

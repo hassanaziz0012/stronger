@@ -131,6 +131,9 @@ export interface TemplateExercise {
   restSeconds?: number;
   supersetId?: number;
   sets?: TemplateSet[];
+  /** The section the exercise is in (the phone's SessionSection key), and its name. */
+  sectionKey?: number;
+  sectionName?: string;
 }
 
 export interface Template {

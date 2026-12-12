@@ -175,6 +175,13 @@ class Repository(private val db: AppDatabase, val settings: SettingsStore, priva
         templateDao.insert(t.copy(id = 0, name = "${t.name} (copy)", createdAt = System.currentTimeMillis(), lastUsedAt = null))
     }
 
+    /** Saves [session], rebuilt from a finished workout, as template [id], keeping the template's sections. */
+    suspend fun updateTemplateFromWorkout(id: Long, session: Session): Long {
+        val t = templateDao.get(id)
+        val withSections = t?.let { session.copy(name = it.name).withSectionsFrom(templateExercises(it)) } ?: session
+        return saveTemplate(id, withSections)
+    }
+
     suspend fun deleteTemplate(id: Long) = templateDao.delete(id)
     suspend fun markTemplateUsed(id: Long) = templateDao.markUsed(id, System.currentTimeMillis())
 
@@ -251,7 +258,7 @@ class Repository(private val db: AppDatabase, val settings: SettingsStore, priva
         exercises = templateExercises(t).freshCopy(),
         isPool = t.isPool,
         poolDraw = t.poolDraw,
-    )
+    ).let { if (t.isPool) it else it.withTemplateSections() }
 
     suspend fun sessionFromWorkout(id: Long): Session? {
         val w = workoutDao.get(id) ?: return null

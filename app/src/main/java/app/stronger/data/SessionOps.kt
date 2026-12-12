@@ -608,3 +608,47 @@ fun Session.realEnd(now: Long, restSeconds: (SessionExercise) -> Int): Long {
     if (now - at <= FORGOTTEN_AFTER_MS) return now
     return (at + restSeconds(ex).coerceIn(0, 300) * 1000L).coerceAtMost(now).coerceAtLeast(startedAt)
 }
+
+// ---- Naming a workout by what was trained ----
+
+/** The names an empty workout starts with (see `defaultWorkoutName`), which [namedByTraining] replaces. */
+val DefaultWorkoutNames = listOf("Morning Workout", "Afternoon Workout", "Evening Workout", "Night Workout", "Workout")
+
+private val UpperBody = setOf(BodyPart.CHEST, BodyPart.BACK, BodyPart.SHOULDERS, BodyPart.ARMS)
+
+/**
+ * A name for a workout from the body parts of its working sets, one entry per set: the parts with
+ * at least a fifth of the sets, most sets first, as "Back & Arms" or "Chest, Shoulders & Arms".
+ * All four upper-body parts make "Upper Body", and four or more parts in all make "Full Body".
+ * Cardio and Other only name a workout that's all cardio or other. Null with no sets.
+ */
+fun trainedName(setParts: List<BodyPart>): String? {
+    if (setParts.isEmpty()) return null
+    val lifting = setParts.filter { it != BodyPart.CARDIO && it != BodyPart.OTHER }
+    if (lifting.isEmpty()) return if (BodyPart.CARDIO in setParts) "Cardio" else null
+    val counts = lifting.groupingBy { it }.eachCount()
+    val main = counts.filter { it.value * 5 >= lifting.size }.entries
+        .sortedWith(compareByDescending<Map.Entry<BodyPart, Int>> { it.value }.thenBy { it.key.ordinal })
+        .map { it.key }
+    return when {
+        main == listOf(BodyPart.FULL_BODY) -> "Full Body"
+        main.size >= 4 && main.toSet() == UpperBody -> "Upper Body"
+        main.size >= 4 -> "Full Body"
+        main.size == 1 -> main.single().label
+        else -> main.dropLast(1).joinToString(", ") { it.label } + " & " + main.last().label
+    }
+}
+
+/**
+ * A finished empty workout (not from a template) still called by its default name gets named by
+ * what you trained instead, like "Back & Arms". Warm-ups and unticked sets don't count.
+ */
+fun Session.namedByTraining(bodyPart: (exerciseId: Long) -> BodyPart?): Session {
+    if (templateId != null) return this
+    if (DefaultWorkoutNames.none { it.equals(name.trim(), ignoreCase = true) } && name.isNotBlank()) return this
+    val parts = exercises.flatMap { ex ->
+        val part = bodyPart(ex.exerciseId) ?: return@flatMap emptyList()
+        ex.sets.filter { it.done && !it.isBlank && it.type != SetType.WARMUP }.map { part }
+    }
+    return trainedName(parts)?.let { copy(name = it) } ?: this
+}

@@ -237,9 +237,15 @@ data class MonthRecap(
     val gains: List<Pair<Long, Double>>,
     /** Change in smoothed body weight over the month, in kg. */
     val bodyWeightChange: Double?,
+    /** When you lift best, by sleep and time of day (see [liftTimingLines]); empty until there's enough history. */
+    val timing: List<String> = emptyList(),
 )
 
-/** A summary of [month], or null if you didn't train in it. [assisted] holds assisted exercise ids. */
+/**
+ * A summary of [month], or null if you didn't train in it. [assisted] holds assisted exercise ids.
+ * [sleepByDay] (minutes asleep by the epoch day you woke up) feeds [MonthRecap.timing], which looks
+ * at the 120 days up to the month's end.
+ */
 fun monthRecap(
     month: YearMonth,
     workouts: List<WorkoutEntity>,
@@ -248,6 +254,7 @@ fun monthRecap(
     bodyWeights: List<Pair<Long, Double>>,
     zone: ZoneId,
     assisted: Set<Long> = emptySet(),
+    sleepByDay: Map<Long, Int> = emptyMap(),
 ): MonthRecap? {
     fun startOf(m: YearMonth) = m.atDay(1).atStartOfDay(zone).toInstant().toEpochMilli()
     val from = startOf(month)
@@ -284,9 +291,154 @@ fun monthRecap(
         records = monthSets.count { it.prMask != 0 },
         gains = gains,
         bodyWeightChange = if (weightStart != null && weightEnd != null && trend.any { it.first in from until to }) weightEnd - weightStart else null,
+        timing = liftTimingLines(sessionStrengths(workouts, sets, tracking, sleepByDay, zone, now = to - 1, assisted = assisted, bodyKg = bodyKg)),
     )
 }
 
 /** Your most recently logged body weight in kg, for scoring assisted lifts (see [movedKg]). */
 fun latestBodyWeightKg(measurements: List<MeasurementEntity>): Double? =
     measurements.filter { it.kind == MeasureKind.WEIGHT }.maxByOrNull { it.takenAt }?.value
+
+// ---- Muscle balance ----
+
+/** The body parts the balance watch keeps track of. */
+val BalanceParts = listOf(BodyPart.CHEST, BodyPart.BACK, BodyPart.SHOULDERS, BodyPart.ARMS, BodyPart.LEGS, BodyPart.CORE)
+
+/** A body part's working sets over the last few weeks, and when it was last trained. */
+data class PartLoad(val part: BodyPart, val sets: Int, val lastTrained: Long?)
+
+/** A body part gone [days] days without while you kept training the rest. */
+data class SkippedPart(val part: BodyPart, val days: Int, val lastTrained: Long)
+
+/**
+ * Working sets (warm-ups left out) per [BalanceParts] entry over the last [weeks] weeks, and when
+ * each was last trained in any of [sets].
+ */
+fun muscleBalance(
+    sets: List<SetEntity>,
+    startedAt: Map<Long, Long>,
+    bodyParts: Map<Long, BodyPart>,
+    now: Long = System.currentTimeMillis(),
+    weeks: Int = 4,
+): List<PartLoad> {
+    val from = now - weeks * 7 * DAY
+    val working = sets.filter { it.type != SetType.WARMUP }.mapNotNull { s ->
+        val part = bodyParts[s.exerciseId] ?: return@mapNotNull null
+        val at = startedAt[s.workoutId] ?: return@mapNotNull null
+        part to at
+    }
+    return BalanceParts.map { p ->
+        val mine = working.filter { it.first == p }
+        PartLoad(p, mine.count { it.second >= from }, mine.maxOfOrNull { it.second })
+    }
+}
+
+/**
+ * The body part you've skipped lately, if any: one you trained in the last 8 weeks but not for at
+ * least [minDays] days, while you did at least [minWorkouts] workouts of other things since (so a
+ * week off isn't "skipping legs"). The longest gap wins; null when nothing stands out.
+ */
+fun skippedBodyPart(
+    sets: List<SetEntity>,
+    startedAt: Map<Long, Long>,
+    bodyParts: Map<Long, BodyPart>,
+    zone: ZoneId,
+    now: Long = System.currentTimeMillis(),
+    minDays: Int = 9,
+    minWorkouts: Int = 3,
+): SkippedPart? {
+    val today = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
+    val trainedWorkouts = sets.filter { it.type != SetType.WARMUP }.mapNotNull { startedAt[it.workoutId] }.toSet()
+    return muscleBalance(sets, startedAt, bodyParts, now, weeks = 8)
+        .mapNotNull { load ->
+            val last = load.lastTrained ?: return@mapNotNull null
+            if (last < now - 56 * DAY) return@mapNotNull null
+            val days = ChronoUnit.DAYS.between(Instant.ofEpochMilli(last).atZone(zone).toLocalDate(), today).toInt()
+            val since = trainedWorkouts.count { it > last }
+            if (days >= minDays && since >= minWorkouts) SkippedPart(load.part, days, last) else null
+        }
+        .maxByOrNull { it.days }
+}
+
+// ---- When you lift best ----
+
+/** When in the day a workout started, by the hour. */
+enum class DayTime(val label: String, val hours: IntRange) {
+    MORNING("morning", 5..11),
+    AFTERNOON("afternoon", 12..16),
+    EVENING("evening", 17..21),
+    NIGHT("night", -1..-1);
+
+    companion object {
+        fun of(hour: Int) = entries.firstOrNull { hour in it.hours } ?: NIGHT
+    }
+}
+
+/** A workout's strength against your usual, and what came before it. */
+data class SessionStrength(val workoutId: Long, val startedAt: Long, val ratio: Double, val sleepMinutes: Int?, val dayTime: DayTime)
+
+/**
+ * How strong each workout in the [days] before [now] was, as the average of its exercises' scores
+ * (see [sessionScore]) over their median in that window. Only exercises done 3 or more times count,
+ * so one-offs don't skew it. [sleepByDay] is minutes asleep keyed by the epoch day you woke up, so
+ * a workout's own day holds the night before it.
+ */
+fun sessionStrengths(
+    workouts: List<WorkoutEntity>,
+    sets: List<SetEntity>,
+    tracking: Map<Long, TrackingType>,
+    sleepByDay: Map<Long, Int>,
+    zone: ZoneId,
+    now: Long = System.currentTimeMillis(),
+    days: Int = 120,
+    assisted: Set<Long> = emptySet(),
+    bodyKg: Double? = null,
+): List<SessionStrength> {
+    val inWindow = workouts.filter { it.startedAt in (now - days * DAY)..now }.associateBy { it.id }
+    val scores = sets.filter { it.workoutId in inWindow }.groupBy { it.exerciseId }.mapNotNull { (exId, exSets) ->
+        val t = tracking[exId]?.takeIf { it != TrackingType.DISTANCE_DURATION } ?: return@mapNotNull null
+        val byWorkout = exSets.groupBy { it.workoutId }.mapValues { (_, s) -> sessionScore(s, t, exId in assisted, bodyKg) }.filterValues { it > 0 }
+        if (byWorkout.size < 3) return@mapNotNull null
+        val median = byWorkout.values.sorted().let { v -> if (v.size % 2 == 1) v[v.size / 2] else (v[v.size / 2 - 1] + v[v.size / 2]) / 2 }
+        byWorkout.mapValues { it.value / median }
+    }
+    val perWorkout = mutableMapOf<Long, MutableList<Double>>()
+    scores.forEach { m -> m.forEach { (wid, r) -> perWorkout.getOrPut(wid) { mutableListOf() } += r } }
+    return perWorkout.map { (wid, ratios) ->
+        val w = inWindow.getValue(wid)
+        val at = Instant.ofEpochMilli(w.startedAt).atZone(zone)
+        SessionStrength(wid, w.startedAt, ratios.average(), sleepByDay[at.toLocalDate().toEpochDay()]?.takeIf { it > 0 }, DayTime.of(at.hour))
+    }.sortedBy { it.startedAt }
+}
+
+/** Sleep that counts as a full night for [liftTimingLines]. */
+const val GOOD_SLEEP_MINUTES = 7 * 60
+
+/**
+ * Up to two lines on when you lift best, for the monthly recap: after a full night's sleep (7h+)
+ * or a short one, and at which time of day. A comparison needs [minEach] sessions on each side,
+ * at least [minSpanDays] days of history, and a gap of 3% or more; until then there's nothing to say.
+ */
+fun liftTimingLines(strengths: List<SessionStrength>, minEach: Int = 6, minSpanDays: Int = 60): List<String> {
+    if (strengths.size < 2 * minEach) return emptyList()
+    if (strengths.last().startedAt - strengths.first().startedAt < minSpanDays * DAY) return emptyList()
+    fun pct(a: List<SessionStrength>, b: List<SessionStrength>) = (a.map { it.ratio }.average() / b.map { it.ratio }.average() - 1) * 100
+    val lines = mutableListOf<String>()
+
+    val slept = strengths.filter { it.sleepMinutes != null }
+    val (rested, short) = slept.partition { it.sleepMinutes!! >= GOOD_SLEEP_MINUTES }
+    if (rested.size >= minEach && short.size >= minEach) {
+        val gap = pct(rested, short)
+        if (gap >= 3) lines += "Your best sessions follow 7h+ sleep: about ${kotlin.math.round(gap).toInt()}% stronger than after shorter nights."
+        else if (gap <= -3) lines += "Oddly, you've lifted about ${kotlin.math.round(-gap).toInt()}% stronger after nights under 7h than after longer ones."
+    }
+
+    val byTime = strengths.groupBy { it.dayTime }.filterValues { it.size >= minEach }
+    if (byTime.size >= 2) {
+        val best = byTime.maxBy { (_, s) -> s.map { it.ratio }.average() }
+        val rest = strengths.filter { it.dayTime != best.key }
+        val gap = pct(best.value, rest)
+        if (gap >= 3) lines += "You lift strongest in the ${best.key.label}: about ${kotlin.math.round(gap).toInt()}% above your other sessions."
+    }
+    return lines
+}

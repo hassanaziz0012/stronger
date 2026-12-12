@@ -9,7 +9,9 @@ A workout tracker for Android in the spirit of Strong, built with Jetpack Compos
 - Weekly goal ring, a 7-day strip and a week streak.
 - One reminder, half an hour before you usually train, only on days when skipping would break your weekly goal or week streak.
 - "Up next": the template your rotation says comes next is listed first, and the info button beside "Templates" explains how that's worked out. Template cards show how long each usually takes.
-- A recap of last month (workouts, time, volume, records, biggest est. 1RM gains, body-weight change) for the first week of each month.
+- A recap of last month (workouts, time, volume, records, biggest est. 1RM gains, body-weight change) for the first week of each month. Once there are a few months of history it adds when you lift best: after 7h+ sleep or shorter nights, and at which time of day (each workout's strength against each exercise's usual, only when the gap is 3% or more).
+- Muscle balance watch: when a body part you train has gone 9+ days without while you did 3+ other workouts, a card says so ("No legs in 11 days") with working sets per body part over the last 4 weeks. Pools draw an exercise for that body part first until you train it.
+- An empty workout you didn't rename is saved by what you trained ("Back & Arms", "Upper Body", "Full Body") instead of "Evening Workout".
 - Pools: a template that holds a big list of exercises and draws a few each time (you pick how many, the default is saved per pool). The draw goes round body parts and favours exercises you haven't done lately from that pool, in random order. During the workout: reshuffle before your first set, swap any exercise for another from the pool, or draw another. Finishing offers to update the pool with today's sets.
 - Templates: create, edit, duplicate, delete, preview before starting. Save any past workout as a template, or update a template with today's sets when you finish.
 
@@ -34,6 +36,7 @@ A workout tracker for Android in the spirit of Strong, built with Jetpack Compos
 
 **Exercises**
 - 155 built-in exercises, named like Strong's ("Bench Press (Barbell)"), plus your own custom ones.
+- New exercises fill in their body part and category from the name, offline and by fixed rules: the category from obvious words (Cable, Dumbbell, Smith…), the body part from exercises sharing a word ("Cable Fly" → Chest). Correcting a guess teaches it the new word for next time.
 - Search, body-part filters, sort by name, frequency or recency, A–Z headers.
 - Exercise page: progress chart (est. 1RM, max weight, volume; reps or time for other categories), full history, records and a rep-records table.
 - Plateau detection: each exercise shows whether it's progressing, stalled (no new best in 3+ sessions) or going backwards, with what to try, plus the rep targets and next session's sets. When several lifts stall at once, the Workout tab suggests a deload week.

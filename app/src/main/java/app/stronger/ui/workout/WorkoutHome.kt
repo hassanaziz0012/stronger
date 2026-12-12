@@ -18,6 +18,8 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -36,6 +38,7 @@ import androidx.compose.material.icons.filled.LocalFireDepartment
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.outlined.BatteryChargingFull
+import androidx.compose.material.icons.outlined.Balance
 import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.ViewAgenda
@@ -89,6 +92,11 @@ import app.stronger.data.Trend
 import app.stronger.data.MeasureKind
 import app.stronger.data.MonthRecap
 import app.stronger.data.deloadSuggested
+import app.stronger.data.PartLoad
+import app.stronger.data.SkippedPart
+import app.stronger.data.muscleBalance
+import app.stronger.data.skippedBodyPart
+import app.stronger.data.DefaultWorkoutNames
 import app.stronger.data.monthRecap
 import app.stronger.data.nextTemplate
 import app.stronger.data.progressByExercise
@@ -120,12 +128,15 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-fun defaultWorkoutName(): String = when (LocalTime.now().hour) {
-    in 5..11 -> "Morning Workout"
-    in 12..16 -> "Afternoon Workout"
-    in 17..21 -> "Evening Workout"
-    else -> "Night Workout"
-}
+/** One of [DefaultWorkoutNames] by the time of day; finishing renames it by what you trained. */
+fun defaultWorkoutName(): String = DefaultWorkoutNames[
+    when (LocalTime.now().hour) {
+        in 5..11 -> 0
+        in 12..16 -> 1
+        in 17..21 -> 2
+        else -> 3
+    }
+]
 
 @Composable
 fun WorkoutHomeScreen(nav: Nav) {
@@ -160,15 +171,29 @@ fun WorkoutHomeScreen(nav: Nav) {
     val ordered = remember(templates, upNext) { templates.sortedByDescending { it.id == upNext } }
     // Last month's recap shows for the first week of the new one.
     val recapMonth = YearMonth.from(today).minusMonths(1)
-    val recapState = produceState<MonthRecap?>(null, workouts, sets, exercises, measurements, today) {
+    // Sleep before each workout, for the recap's "when you lift best" lines.
+    val sleepDays by remember(today) {
+        val end = recapMonth.plusMonths(1).atDay(1).toEpochDay()
+        c.db.health().observeDays(end - 125, end)
+    }.collectAsStateWithLifecycle(emptyList())
+    val recapState = produceState<MonthRecap?>(null, workouts, sets, exercises, measurements, today, sleepDays) {
         value = if (today.dayOfMonth > 7) null
         else withContext(Dispatchers.Default) {
             monthRecap(
                 recapMonth, workouts, sets, exercises.mapValues { it.value.tracking },
                 measurements.filter { it.kind == MeasureKind.WEIGHT }.map { it.takenAt to it.value }, ZoneId.systemDefault(), assisted,
+                sleepByDay = sleepDays.mapNotNull { d -> d.sleepMinutes?.let { d.id to it } }.toMap(),
             )
         }
     }
+    val balance by produceState<Pair<SkippedPart, List<PartLoad>>?>(null, sets, workouts, exercises, today) {
+        value = withContext(Dispatchers.Default) {
+            val startedAt = workouts.associate { it.id to it.startedAt }
+            val parts = exercises.mapValues { it.value.bodyPart }
+            skippedBodyPart(sets, startedAt, parts, ZoneId.systemDefault())?.let { it to muscleBalance(sets, startedAt, parts) }
+        }
+    }
+    val skipped = balance?.takeIf { (part, _) -> settings.balanceDismissed != "${part.part.name}@${part.lastTrained}" }
     val recap = recapState.value?.takeIf { settings.recapDismissed != recapMonth.toString() }
     var preview by remember { mutableStateOf<TemplateEntity?>(null) }
     var orderInfo by remember { mutableStateOf(false) }
@@ -211,6 +236,13 @@ fun WorkoutHomeScreen(nav: Nav) {
                         RecapCard(
                             recap, settings.unit, exercises,
                             onDismiss = { scope.launch { c.settings.update { s -> s.copy(recapDismissed = recap.month.toString()) } } },
+                        )
+                    }
+                    skipped?.let { (part, loads) ->
+                        VSpace(12.dp)
+                        BalanceCard(
+                            part, loads,
+                            onDismiss = { scope.launch { c.settings.update { s -> s.copy(balanceDismissed = "${part.part.name}@${part.lastTrained}") } } },
                         )
                     }
                     if (deload) {
@@ -520,6 +552,51 @@ private fun TemplatePreviewSheet(
     }
 }
 
+/** A body part skipped lately, with working sets per body part over the last 4 weeks. */
+@Composable
+private fun BalanceCard(skipped: SkippedPart, loads: List<PartLoad>, onDismiss: () -> Unit) {
+    Card(
+        shape = RoundedCornerShape(28.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            contentColor = MaterialTheme.colorScheme.onSurface,
+        ),
+    ) {
+        Column(Modifier.padding(start = 20.dp, end = 8.dp, top = 8.dp, bottom = 20.dp).fillMaxWidth()) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Outlined.Balance, null)
+                HSpace(8.dp)
+                Text(
+                    "No ${skipped.part.label.lowercase()} in ${skipped.days} days",
+                    style = MaterialTheme.typography.titleMediumEmphasized, modifier = Modifier.weight(1f),
+                )
+                IconButton(onClick = onDismiss) { Icon(Icons.Filled.Close, "Dismiss") }
+            }
+            Text(
+                "Until you train it again, pools draw from ${skipped.part.label} first.",
+                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(end = 12.dp),
+            )
+            VSpace(12.dp)
+            Text("Working sets, last 4 weeks", style = MaterialTheme.typography.labelLarge)
+            VSpace(4.dp)
+            val most = loads.maxOf { it.sets }.coerceAtLeast(1)
+            loads.forEach { load ->
+                Row(Modifier.padding(end = 12.dp, top = 2.dp, bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(load.part.label, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.width(84.dp))
+                    Box(Modifier.weight(1f).height(10.dp).clip(RoundedCornerShape(5.dp)).background(MaterialTheme.colorScheme.surfaceContainerHighest)) {
+                        Box(
+                            Modifier.fillMaxWidth(load.sets / most.toFloat()).fillMaxHeight().clip(RoundedCornerShape(5.dp))
+                                .background(if (load.part == skipped.part) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary),
+                        )
+                    }
+                    Text(load.sets.toString(), style = MaterialTheme.typography.labelMedium, modifier = Modifier.width(32.dp).padding(start = 8.dp))
+                }
+            }
+        }
+    }
+}
+
 /** Several lifts stuck at once usually means fatigue, not the program. */
 @Composable
 private fun DeloadCard(stuck: List<ExerciseEntity>, onOpen: (ExerciseEntity) -> Unit, onDismiss: () -> Unit) {
@@ -592,6 +669,8 @@ private fun RecapCard(recap: MonthRecap, unit: WeightUnit, exercises: Map<Long, 
                     style = MaterialTheme.typography.bodyMedium,
                 )
             }
+            if (recap.timing.isNotEmpty()) VSpace(8.dp)
+            recap.timing.forEach { line -> Text(line, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(end = 12.dp)) }
         }
     }
 }

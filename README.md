@@ -53,7 +53,7 @@ A workout tracker for Android in the spirit of Strong, built with Jetpack Compos
 **Data**
 - Back up everything (including measurements) to a JSON file and restore it on any phone.
 - kg or lbs (stored internally as kg), default rest, weekly goal, bar weight and available plates.
-- Cloud sync: mirror everything to your own Stronger server (a Cloudflare Worker over D1) and browse it in a Material 3 web app (including a Health page for steps, sleep, resting heart rate and other apps' workouts). It syncs by itself a few seconds after any change and checks in every few hours, sending only the rows that changed; see `cloud/`.
+- Cloud sync: mirror everything to your own Stronger server (a Cloudflare Worker over D1) and browse it in a Material 3 web app (including a Health page for steps, sleep, resting heart rate and other apps' workouts). It syncs by itself a few seconds after any change, on opening the app and every few hours, sending only the rows that changed. Workouts, sets, exercises, progressions, templates and measurements sync both ways: changes made in the cloud (by Claude, through the stronger-data skill) come down to the phone, and the newest change of a row wins; see `cloud/`.
 
 ## Build
 
@@ -85,11 +85,12 @@ app/src/main/java/app/stronger/
 ```
 cloud/
   migrations/  D1 schema: a mirror of the Room tables in snake_case, plus meta (unit, weekly goal, wallpaper colour, timezone)
-  worker/      POST /api/sync (phone writes), GET /api/* (reads; /api/export is every table at once), bearer-token auth
+  worker/      POST /api/sync (phone writes), POST /api/edit and /api/undo (cloud edits), GET /api/changes (cloud edits the phone
+               hasn't pulled), GET /api/* (reads; /api/export is every table at once), bearer-token auth
   web/         Preact + Vite web app, Material 3 with the phone's wallpaper colour
 ```
 
-Two secrets: `SYNC_TOKEN` (the phone; reads and writes) and `READ_TOKEN` (the web app and anything else; read-only).
+Three secrets: `SYNC_TOKEN` (the phone; reads and writes), `EDIT_TOKEN` (the stronger-data skill; reads, plus `/api/edit` and `/api/undo`, never `/api/sync`) and `READ_TOKEN` (the web app and anything else; read-only). Keep all three in `cloud/.secrets`.
 
 ```bash
 cd cloud
@@ -97,10 +98,13 @@ npm install
 npm run deploy                                    # build, apply migrations, deploy
 npx wrangler secret put SYNC_TOKEN                # once, and again to rotate
 npx wrangler secret put READ_TOKEN
+npx wrangler secret put EDIT_TOKEN
 npm run dev                                       # web app locally against the deployed API
 ```
 
 On the phone: Settings → Cloud sync, enter the server address and the sync token. The phone keeps a manifest of what the server holds (`files/cloud_manifest.json`) and diffs against it, so a sync after a workout is a few dozen rows. If the server's row counts ever disagree with the phone, it re-uploads everything.
+
+Two-way sync: every editable row has a change time, on the phone (`sync_stamps`, kept by SQLite triggers) and on the server (`row_versions`). A sync first pulls cloud edits newer than the phone's own change of each row (`/api/changes`, from a saved cursor), then pushes; the server keeps a pushed row only if it's at least as new as the copy it holds. Cloud edits are logged in `edit_log` and can be undone. Health Connect tables stay one-way (phone to cloud). A reset upload is refused (409) while cloud edits wait that the phone hasn't pulled, so an old app can't wipe them.
 
 ## Fonts
 

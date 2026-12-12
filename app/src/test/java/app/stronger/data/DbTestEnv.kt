@@ -13,7 +13,7 @@ import kotlinx.coroutines.cancel
 class DbTestEnv {
     val context: Context = ApplicationProvider.getApplicationContext()
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-    val db: AppDatabase = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).allowMainThreadQueries().build()
+    val db: AppDatabase = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).addCallback(StampTriggers).allowMainThreadQueries().build()
     val settings = SettingsStore(context)
     val repo = Repository(db, settings, HealthSync(context, db, settings, scope), scope)
 

@@ -1,0 +1,253 @@
+import { beforeEach, describe, expect, it } from 'vitest';
+import { KINDS } from '../worker/edit';
+import worker from '../worker/index';
+import { EDITABLE, TABLES } from '../worker/shared';
+import { testDb } from './d1';
+
+// Workers' crypto has timingSafeEqual; Node's doesn't.
+Object.defineProperty(crypto.subtle, 'timingSafeEqual', {
+  value: (a: ArrayBuffer, b: ArrayBuffer) => Buffer.from(a).equals(Buffer.from(b)),
+  configurable: true,
+});
+
+const exercise = (id: number, extra = {}) => ({
+  id, name: `Ex ${id}`, body_part: 'CHEST', equipment: 'BARBELL', tracking: 'WEIGHT_REPS', notes: '', is_custom: 0, is_archived: 0,
+  rest_seconds: null, rep_min: null, rep_max: null, increment_kg: null, focus_metrics: null, current_progression_id: null, ...extra,
+});
+const workout = (id: number, startedAt: number, extra = {}) => ({
+  id, name: `W ${id}`, notes: '', started_at: startedAt, ended_at: startedAt + 1000, template_id: null,
+  heart_rate_min: null, heart_rate_avg: null, heart_rate_max: null, ...extra,
+});
+const set = (id: number, workoutId: number, extra = {}) => ({
+  id, workout_id: workoutId, exercise_id: 1, exercise_index: 0, set_index: id, type: 'NORMAL', weight_kg: 50, reps: 5, seconds: null,
+  distance_km: null, pr_mask: 0, superset_id: null, exercise_note: '', rest_seconds: null, rir: null, pause_reps: '[]', goal: null,
+  goal_kg: null, progression_id: null, ...extra,
+});
+const measurement = (id: number, extra = {}) => ({ id, kind: 'WEIGHT', taken_at: 1000, value: 80, hc_id: null, ...extra });
+
+let sqlite: ReturnType<typeof testDb>['sqlite'];
+let env: { DB: D1Database; ASSETS: Fetcher; SYNC_TOKEN: string; READ_TOKEN: string; EDIT_TOKEN: string };
+
+beforeEach(() => {
+  const t = testDb();
+  sqlite = t.sqlite;
+  env = { DB: t.db, ASSETS: {} as Fetcher, SYNC_TOKEN: 'write', READ_TOKEN: 'read', EDIT_TOKEN: 'edit' };
+});
+
+const call = (path: string, token: string, init: RequestInit = {}) =>
+  worker.fetch(new Request(`https://x.test${path}`, { ...init, headers: { authorization: `Bearer ${token}` } }), env);
+const postTo = async (path: string, body: unknown, token: string) => {
+  const res = await call(path, token, { method: 'POST', body: JSON.stringify(body) });
+  return { status: res.status, body: (await res.json()) as any };
+};
+const sync = (body: unknown) => postTo('/api/sync', body, 'write');
+const edit = (body: unknown, token = 'edit') => postTo('/api/edit', body, token);
+const pull = async (since = 0) => (await (await call(`/api/changes?since=${since}`, 'write')).json()) as any;
+const rows = (sql: string) => sqlite.prepare(sql).all();
+const one = (sql: string) => sqlite.prepare(sql).get() as any;
+
+describe('the edit API', () => {
+  beforeEach(async () => {
+    await sync({ upserts: { exercises: [exercise(1), exercise(2)], workouts: [workout(1, 1000)], sets: [set(1, 1), set(2, 1)], measurements: [measurement(1)] } });
+  });
+
+  it('knows the kind of every editable column', () => {
+    for (const t of EDITABLE) expect(Object.keys(KINDS[t]).sort()).toEqual([...TABLES[t]].sort());
+  });
+
+  it('adds a workout with its sets under new negative ids, filling defaults', async () => {
+    const res = await edit({
+      note: 'logged from chat',
+      upserts: {
+        workouts: [{ _ref: 'w', name: 'Push', started_at: 5000, ended_at: 9000 }],
+        sets: [
+          { workout_id: '@w', exercise_id: 1, exercise_index: 0, set_index: 0, weight_kg: 60, reps: 8 },
+          { workout_id: '@w', exercise_id: 1, exercise_index: 0, set_index: 1, weight_kg: 60, reps: 7, type: 'FAILURE' },
+        ],
+      },
+    });
+    expect(res.status).toBe(200);
+    expect(res.body.edit_id).toBe(1);
+    expect(rows('SELECT id, name, notes FROM workouts WHERE id < 0')).toEqual([{ id: -1, name: 'Push', notes: '' }]);
+    expect(rows('SELECT id, workout_id, type, pause_reps, pr_mask FROM sets WHERE id < 0 ORDER BY id DESC')).toEqual([
+      { id: -1, workout_id: -1, type: 'NORMAL', pause_reps: '[]', pr_mask: 0 },
+      { id: -2, workout_id: -1, type: 'FAILURE', pause_reps: '[]', pr_mask: 0 },
+    ]);
+    // The next new row goes lower still, even after these are deleted.
+    await edit({ deletes: { workouts: [-1] } });
+    await edit({ upserts: { workouts: [{ name: 'Pull', started_at: 1, ended_at: 2 }] } });
+    expect(rows('SELECT id FROM workouts WHERE id < 0')).toEqual([{ id: -2 }]);
+  });
+
+  it('changes only the fields given', async () => {
+    const res = await edit({ upserts: { sets: [{ id: 1, weight_kg: 62.5 }] } });
+    expect(res.status).toBe(200);
+    expect(res.body.changes).toEqual([{ table: 'sets', id: 1, action: 'change', before: set(1, 1), after: set(1, 1, { weight_kg: 62.5 }) }]);
+    expect(one('SELECT weight_kg, reps FROM sets WHERE id = 1')).toEqual({ weight_kg: 62.5, reps: 5 });
+  });
+
+  it('stores nothing on a dry run', async () => {
+    const res = await edit({ dry_run: true, upserts: { sets: [{ id: 1, reps: 9 }] } });
+    expect(res.body).toMatchObject({ dry_run: true, changes: [{ action: 'change', id: 1 }] });
+    expect(one('SELECT reps FROM sets WHERE id = 1').reps).toBe(5);
+    expect(one('SELECT COUNT(*) AS n FROM edit_log').n).toBe(0);
+  });
+
+  it('sets tracking from equipment', async () => {
+    await edit({ upserts: { exercises: [{ name: 'Plank', body_part: 'CORE', equipment: 'DURATION' }, { id: 2, equipment: 'CARDIO' }] } });
+    expect(rows('SELECT id, tracking, is_custom FROM exercises WHERE id IN (-1, 2) ORDER BY id')).toEqual([
+      { id: -1, tracking: 'DURATION', is_custom: 1 },
+      { id: 2, tracking: 'DISTANCE_DURATION', is_custom: 0 },
+    ]);
+    const res = await edit({ upserts: { exercises: [{ id: 2, tracking: 'REPS' }] } });
+    expect(res.status).toBe(400);
+    expect(res.body.error).toContain('tracking follows equipment');
+  });
+
+  it('deletes a workout with its sets', async () => {
+    const res = await edit({ deletes: { workouts: [1] } });
+    expect(res.body.changes.map((c: any) => `${c.table} ${c.id}`)).toEqual(['sets 1', 'sets 2', 'workouts 1']);
+    expect(one('SELECT COUNT(*) AS n FROM sets').n).toBe(0);
+    expect(rows(`SELECT tbl, row_id, deleted FROM row_versions WHERE origin = 'cloud' ORDER BY tbl, row_id`)).toEqual([
+      { tbl: 'sets', row_id: 1, deleted: 1 },
+      { tbl: 'sets', row_id: 2, deleted: 1 },
+      { tbl: 'workouts', row_id: 1, deleted: 1 },
+    ]);
+    expect(one(`SELECT deleted, origin FROM row_versions WHERE tbl = 'workouts' AND row_id = 1`)).toEqual({ deleted: 1, origin: 'cloud' });
+  });
+
+  it('refuses what would break the data, saying why', async () => {
+    const refused = async (body: unknown, words: string) => {
+      const res = await edit(body);
+      expect(res.status).toBe(400);
+      expect(res.body.error).toContain(words);
+    };
+    await refused({ upserts: { health_days: [{ id: 1 }] } }, 'Health Connect');
+    await refused({ upserts: { nope: [{}] } }, 'unknown table');
+    await refused({ upserts: { sets: [{ id: 1, colour: 'red' }] } }, 'no column colour');
+    await refused({ upserts: { sets: [{ id: 1, type: 'HEAVY' }] } }, 'one of NORMAL');
+    await refused({ upserts: { sets: [{ id: 1, reps: 2.5 }] } }, 'whole number');
+    await refused({ upserts: { sets: [{ id: 99, reps: 2 }] } }, 'no row 99');
+    await refused({ upserts: { sets: [{ id: 1, exercise_id: 42 }] } }, 'exercises 42');
+    await refused({ upserts: { sets: [{ workout_id: '@nope', exercise_id: 1, exercise_index: 0, set_index: 0 }] } }, '@nope');
+    await refused({ upserts: { workouts: [{ name: 'X', started_at: 5 }] } }, 'needs ended_at');
+    await refused({ upserts: { workouts: [{ id: 1, ended_at: 1 }] } }, 'ends before');
+    await refused({ deletes: { exercises: [1] } }, 'archive it');
+    await refused({ upserts: { measurements: [{ kind: 'WEIGHT', taken_at: 1, value: 80, hc_id: 'x' }] } }, 'Health Connect');
+    await refused({ upserts: { templates: [{ name: 'T', exercises: '{bad' }] } }, 'JSON array');
+    expect(one('SELECT COUNT(*) AS n FROM edit_log').n).toBe(0);
+  });
+
+  it("leaves measurements from other apps to those apps", async () => {
+    await sync({ upserts: { measurements: [measurement(2, { hc_id: 'hc-1' })] } });
+    expect((await edit({ upserts: { measurements: [{ id: 2, value: 70 }] } })).body.error).toContain('Health Connect');
+    expect((await edit({ deletes: { measurements: [2] } })).body.error).toContain('Health Connect');
+    expect((await edit({ upserts: { measurements: [{ id: 1, value: 79.5 }] } })).status).toBe(200);
+  });
+
+  it('lets an unused exercise go, and only the right tokens edit', async () => {
+    expect((await edit({ deletes: { exercises: [2] } })).status).toBe(200);
+    expect((await edit({ deletes: { measurements: [1] } }, 'write')).status).toBe(200);
+    expect((await edit({}, 'read')).status).toBe(403);
+    expect((await postTo('/api/sync', {}, 'edit')).status).toBe(403);
+    expect((await call('/api/export', 'edit')).status).toBe(200);
+  });
+
+  it('undoes an edit, unless a row changed again since', async () => {
+    const first = await edit({ upserts: { sets: [{ id: 1, reps: 9 }], workouts: [{ name: 'New', started_at: 1, ended_at: 2 }] }, deletes: { measurements: [1] } });
+    const undone = await postTo('/api/undo', { edit_id: first.body.edit_id }, 'edit');
+    expect(undone.status).toBe(200);
+    expect(one('SELECT reps FROM sets WHERE id = 1').reps).toBe(5);
+    expect(one('SELECT COUNT(*) AS n FROM workouts WHERE id < 0').n).toBe(0);
+    expect(rows('SELECT * FROM measurements')).toEqual([measurement(1)]);
+    expect((await postTo('/api/undo', { edit_id: first.body.edit_id }, 'edit')).status).toBe(409);
+
+    const second = await edit({ upserts: { sets: [{ id: 2, reps: 3 }] } });
+    // The phone changes the same set afterwards.
+    await sync({ upserts: { sets: [{ ...set(2, 1), reps: 4, _t: Date.now() + 60_000 }] } });
+    const blocked = await postTo('/api/undo', { edit_id: second.body.edit_id }, 'edit');
+    expect(blocked.status).toBe(409);
+    expect(blocked.body.changed).toEqual(['sets 2']);
+    expect((await postTo('/api/undo', { edit_id: second.body.edit_id, force: true }, 'edit')).status).toBe(200);
+    expect(one('SELECT reps FROM sets WHERE id = 2').reps).toBe(5);
+
+    const list = (await (await call('/api/edits', 'read')).json()) as any;
+    expect(list.edits.map((e: any) => [e.id, e.undo_of, e.undone_by])).toEqual([[4, 3, null], [3, null, 4], [2, 1, null], [1, null, 2]]);
+  });
+});
+
+describe('two-way sync', () => {
+  beforeEach(async () => {
+    await sync({ upserts: { exercises: [exercise(1)], workouts: [workout(1, 1000)], sets: [set(1, 1)] } });
+  });
+
+  it('hands cloud edits to the phone, and nothing the phone sent itself', async () => {
+    const start = (await pull()).rev;
+    expect((await pull()).changes).toEqual({});
+    await edit({ upserts: { sets: [{ id: 1, reps: 6 }], workouts: [{ _ref: 'w', name: 'Legs', started_at: 1, ended_at: 2 }] }, deletes: {} });
+    await edit({ deletes: { workouts: [-1] } });
+    const got = await pull(start);
+    expect(got.rev).toBe(start + 2);
+    expect(got.changes.sets).toEqual([{ id: 1, t: expect.any(Number), deleted: false, row: set(1, 1, { reps: 6 }) }]);
+    expect(got.changes.workouts).toEqual([{ id: -1, t: expect.any(Number), deleted: true, row: null }]);
+    expect((await pull(got.rev)).changes).toEqual({});
+  });
+
+  it('keeps the newest change of a row, whichever side made it', async () => {
+    await edit({ upserts: { sets: [{ id: 1, reps: 6 }] } });
+    const t = (await pull()).changes.sets[0].t;
+
+    // An older phone change loses, and the phone hears so.
+    let res = await sync({ upserts: { sets: [{ ...set(1, 1), reps: 2, _t: t - 1 }] } });
+    expect(res.body.skipped).toBe(1);
+    expect(one('SELECT reps FROM sets WHERE id = 1').reps).toBe(6);
+    res = await sync({ deletes: { sets: [{ id: 1, _t: t - 1 }] } });
+    expect(res.body.skipped).toBe(1);
+    expect(one('SELECT COUNT(*) AS n FROM sets').n).toBe(1);
+
+    // The phone sending the pulled row back (same time) is fine, and then it's the phone's again.
+    res = await sync({ upserts: { sets: [{ ...set(1, 1), reps: 6, _t: t }] } });
+    expect(res.body.skipped).toBe(0);
+    expect(one(`SELECT origin FROM row_versions WHERE tbl = 'sets' AND row_id = 1`).origin).toBe('phone');
+
+    // A newer phone change wins, as does one from an app without times.
+    await sync({ upserts: { sets: [{ ...set(1, 1), reps: 7, _t: t + 5 }] } });
+    expect(one('SELECT reps FROM sets WHERE id = 1').reps).toBe(7);
+    await edit({ upserts: { sets: [{ id: 1, reps: 8 }] } });
+    await sync({ upserts: { sets: [{ ...set(1, 1), reps: 9 }] } });
+    expect(one('SELECT reps FROM sets WHERE id = 1').reps).toBe(9);
+  });
+
+  it("won't let a deleted row come back with an older change", async () => {
+    await edit({ deletes: { workouts: [1] } });
+    const t = (await pull()).changes.workouts[0].t;
+    const res = await sync({ upserts: { workouts: [{ ...workout(1, 1000), _t: t - 10 }], sets: [{ ...set(1, 1), _t: t - 10 }] } });
+    expect(res.body.skipped).toBe(2);
+    expect(one('SELECT COUNT(*) AS n FROM workouts').n).toBe(0);
+  });
+
+  it('refuses a reset that would wipe cloud edits the phone has not pulled', async () => {
+    await edit({ upserts: { sets: [{ id: 1, reps: 6 }] } });
+    const res = await sync({ reset: true, through_rev: 0 });
+    expect(res.status).toBe(409);
+    expect(res.body.code).toBe('unpulled');
+    expect(one('SELECT COUNT(*) AS n FROM sets').n).toBe(1);
+    const { rev } = await pull();
+    expect((await sync({ reset: true, through_rev: rev })).status).toBe(200);
+    expect(one('SELECT COUNT(*) AS n FROM sets').n).toBe(0);
+  });
+
+  it('still syncs health data one way, with no versions', async () => {
+    const day = { id: 20000, date: '2024-10-04', steps: 100 };
+    const full = Object.fromEntries(TABLES.health_days.map((c) => [c, null]));
+    expect((await sync({ upserts: { health_days: [{ ...full, ...day }] } })).status).toBe(200);
+    expect(one(`SELECT COUNT(*) AS n FROM row_versions WHERE tbl = 'health_days'`).n).toBe(0);
+    expect((await sync({ deletes: { health_days: [20000] } })).status).toBe(200);
+  });
+
+  it('keeps the rev to itself', async () => {
+    const before = (await pull()).rev;
+    await sync({ meta: { rev: '999', unit: 'kg' } });
+    expect((await pull()).rev).toBe(before + 1);
+  });
+});

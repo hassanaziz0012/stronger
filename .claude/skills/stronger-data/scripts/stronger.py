@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """
-Read the Stronger app's cloud data (workouts, sets, body measurements, Health Connect days).
+Read and change the Stronger app's cloud data (workouts, sets, body measurements, Health Connect days).
 
-Every command first refreshes a local SQLite copy from the cloud's /api/export when it is older
-than 15 minutes (pass --refresh to force, --offline to skip), then answers from that copy.
-Python standard library only. Run with --help, or `<command> --help`.
+Every read command first refreshes a local SQLite copy from the cloud's /api/export when it is
+older than 15 minutes (pass --refresh to force, --offline to skip), then answers from that copy.
+`edit`, `undo` and `edits` change the cloud copy through /api/edit; the phone picks the changes up
+on its next sync. Python standard library only. Run with --help, or `<command> --help`.
 """
 
 from __future__ import annotations
@@ -84,28 +85,33 @@ def die(msg: str, code: int = 1):
 
 # ---------------- Fetch ----------------
 
-def secrets() -> dict[str, str]:
+def secrets(token: str = "READ_TOKEN") -> dict[str, str]:
     if not SECRETS.exists():
-        die(f"{SECRETS} not found (it holds URL and READ_TOKEN)")
+        die(f"{SECRETS} not found (it holds URL, READ_TOKEN and EDIT_TOKEN)")
     out = {}
     for line in SECRETS.read_text().splitlines():
         if "=" in line and not line.lstrip().startswith("#"):
             k, v = line.split("=", 1)
             out[k.strip()] = v.strip().strip("'\"")
-    # Only the read-only token: SYNC_TOKEN can write to the cloud copy, so it is never used here.
-    if not out.get("URL") or not out.get("READ_TOKEN"):
-        die(f"{SECRETS} needs URL and READ_TOKEN")
+    # READ_TOKEN for reading, EDIT_TOKEN for edits. SYNC_TOKEN (the phone's) is never used here.
+    if not out.get("URL") or not out.get(token):
+        hint = " (see the Cloud section of the README)" if token == "EDIT_TOKEN" else ""
+        die(f"{SECRETS} needs URL and {token}{hint}")
     return out
 
 
-def download() -> dict:
-    s = secrets()
+def base_url(s: dict[str, str]) -> str:
     url = s["URL"].rstrip("/")
     if "://" not in url:
         url = "https://" + url
     if not url.startswith("https://"):
         die("the cloud URL must be https:// (the token is sent with every request)")
-    req = urllib.request.Request(f"{url}/api/export", headers={
+    return url
+
+
+def download() -> dict:
+    s = secrets()
+    req = urllib.request.Request(f"{base_url(s)}/api/export", headers={
         "Authorization": f"Bearer {s['READ_TOKEN']}", "User-Agent": "stronger-data-skill"})
     try:
         with urllib.request.urlopen(req, timeout=60) as r:
@@ -624,6 +630,149 @@ def cmd_body(args):
         body_rows(db)
 
 
+# ---------------- Changing data ----------------
+
+def api(method: str, path: str, body: dict | None = None) -> dict:
+    """One call to the edit API with EDIT_TOKEN. Exits with the server's reason when it refuses."""
+    s = secrets("EDIT_TOKEN")
+    data = None if body is None else json.dumps(body).encode()
+    req = urllib.request.Request(f"{base_url(s)}{path}", data=data, method=method, headers={
+        "Authorization": f"Bearer {s['EDIT_TOKEN']}", "User-Agent": "stronger-data-skill", "Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=60) as r:
+            return json.load(r)
+    except urllib.error.HTTPError as e:
+        text = e.read()[:2000].decode(errors="replace")
+        try:
+            reason = json.loads(text).get("error", text)
+        except json.JSONDecodeError:
+            reason = text
+        if e.code == 404 and "not found" in reason:
+            reason += " (is the Worker deployed with two-way sync? cd cloud && npm run deploy)"
+        die(f"HTTP {e.code}: {reason}", 3)
+    except (urllib.error.URLError, TimeoutError) as e:
+        die(f"could not reach the cloud: {getattr(e, 'reason', e)}")
+
+
+TIME_TEXT = re.compile(r"^\d{4}-\d{2}-\d{2}([ T]\d{2}:\d{2}(:\d{2})?)?$")
+
+
+def to_ms(value, tz: ZoneInfo):
+    """'YYYY-MM-DD HH:MM' (or just a date, meaning midnight) in the user's time zone, to epoch ms."""
+    if isinstance(value, str) and TIME_TEXT.match(value):
+        return int(datetime.fromisoformat(value.replace("T", " ")).replace(tzinfo=tz).timestamp() * 1000)
+    return value
+
+
+def times_to_ms(edit: dict, tz: ZoneInfo) -> dict:
+    for rows in (edit.get("upserts") or {}).values():
+        for row in rows if isinstance(rows, list) else []:
+            for k in list(row) if isinstance(row, dict) else []:
+                if k.endswith("_at"):
+                    row[k] = to_ms(row[k], tz)
+    return edit
+
+
+def user_tz() -> ZoneInfo:
+    try:
+        db = ensure(argparse.Namespace(offline=CACHE.exists()))
+        return ZoneInfo(meta(db).get("timezone") or "UTC")
+    except SystemExit:
+        return ZoneInfo("UTC")
+
+
+def show_value(k: str, v, tz: ZoneInfo) -> str:
+    if k.endswith("_at") and isinstance(v, int):
+        return local(v, tz).strftime("%Y-%m-%d %H:%M")
+    return json.dumps(v, ensure_ascii=False) if isinstance(v, str) else fmt(v) if v is not None else "null"
+
+
+def print_changes(changes: list, tz: ZoneInfo):
+    if not changes:
+        print("nothing to change (the rows already hold these values)")
+        return
+    for c in changes:
+        where = f"{c['table']} {c['id']}"
+        if c["action"] == "add":
+            fields = ", ".join(f"{k}={show_value(k, v, tz)}" for k, v in c["after"].items() if k != "id" and v not in (None, "", "[]"))
+            print(f"+ add {where}: {fields}")
+        elif c["action"] == "delete":
+            name = c["before"].get("name") or c["before"].get("kind") or ""
+            print(f"- delete {where}{f' ({name})' if name else ''}")
+        else:
+            diff = ", ".join(f"{k}: {show_value(k, c['before'].get(k), tz)} -> {show_value(k, v, tz)}"
+                             for k, v in c["after"].items() if c["before"].get(k) != v)
+            print(f"~ change {where}: {diff}")
+
+
+def read_edit(args) -> dict:
+    if args.json:
+        text = args.json
+    elif args.file == "-":
+        text = sys.stdin.read()
+    elif args.file:
+        text = Path(args.file).read_text()
+    else:
+        die("give the edit with --json '{...}' or --file path (- for stdin)")
+    try:
+        edit = json.loads(text)
+    except json.JSONDecodeError as e:
+        die(f"the edit isn't valid JSON: {e}")
+    if not isinstance(edit, dict):
+        die("the edit must be a JSON object with upserts and/or deletes")
+    return edit
+
+
+def forget_copy():
+    """The local copy is out of date after an edit; the next read downloads a fresh one."""
+    try:
+        CACHE.unlink()
+    except FileNotFoundError:
+        pass
+
+
+def cmd_edit(args):
+    tz = user_tz()
+    edit = times_to_ms(read_edit(args), tz)
+    if args.note:
+        edit["note"] = args.note
+    edit["dry_run"] = not args.apply
+    res = api("POST", "/api/edit", edit)
+    print_changes(res.get("changes", []), tz)
+    if not args.apply:
+        print("\n(dry run: nothing changed. Run again with --apply to make these changes.)")
+        return
+    forget_copy()
+    if res.get("edit_id"):
+        print(f"\nSaved as edit {res['edit_id']}. The phone applies it on its next sync (opening the app syncs). Undo with: undo {res['edit_id']} --apply")
+
+
+def cmd_undo(args):
+    tz = user_tz()
+    res = api("POST", "/api/undo", {"edit_id": args.edit_id, "force": args.force, "dry_run": not args.apply})
+    print_changes(res.get("changes", []), tz)
+    if not args.apply:
+        print(f"\n(dry run: nothing changed. Run again with --apply to undo edit {args.edit_id}.)")
+        return
+    forget_copy()
+    print(f"\nEdit {args.edit_id} undone (saved as edit {res.get('edit_id')}).")
+
+
+def cmd_edits(args):
+    tz = user_tz()
+    if args.id is not None:
+        e = api("GET", f"/api/edits?id={args.id}")["edit"]
+        print(f"edit {e['id']} at {local(e['at'], tz):%Y-%m-%d %H:%M}: {e['note'] or '(no note)'}")
+        if e.get("undone_by"):
+            print(f"undone by edit {e['undone_by']}")
+        print_changes(e["changes"], tz)
+        return
+    rows = api("GET", f"/api/edits?limit={args.limit}")["edits"]
+    table([{"id": r["id"], "when": local(r["at"], tz).strftime("%Y-%m-%d %H:%M"), "rows": r["rows"], "note": r["note"],
+            "undo_of": r["undo_of"], "undone_by": r["undone_by"]} for r in rows],
+          ["id", "when", "rows", "note", "undo_of", "undone_by"])
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--refresh", action="store_true", help="download a fresh copy first")
@@ -666,6 +815,23 @@ def main():
     sp = add("query", cmd_query, "Run a read-only SQL query on the local copy (SQLite).")
     sp.add_argument("sql")
     sp.add_argument("--limit", type=int, default=200)
+
+    sp = sub.add_parser("edit", help="Add, change or delete rows in the cloud copy (dry run unless --apply).",
+                        description="Add, change or delete rows in the cloud copy. Prints what would change; --apply makes the change.")
+    sp.set_defaults(fn=cmd_edit)
+    sp.add_argument("--json", help="the edit as JSON: {\"upserts\": {table: [rows]}, \"deletes\": {table: [ids]}}")
+    sp.add_argument("--file", help="read the edit from a file, or - for stdin")
+    sp.add_argument("--note", help="what the edit is for, kept in the edit log")
+    sp.add_argument("--apply", action="store_true", help="make the change (otherwise a dry run)")
+    sp = sub.add_parser("undo", help="Put back what an edit changed (dry run unless --apply).", description="Put back what an edit changed.")
+    sp.set_defaults(fn=cmd_undo)
+    sp.add_argument("edit_id", type=int)
+    sp.add_argument("--apply", action="store_true", help="undo it (otherwise a dry run)")
+    sp.add_argument("--force", action="store_true", help="undo even rows that changed again since")
+    sp = sub.add_parser("edits", help="Recent edits, newest first; --id N shows one in full.", description="Recent edits made through edit/undo.")
+    sp.set_defaults(fn=cmd_edits)
+    sp.add_argument("--id", type=int)
+    sp.add_argument("--limit", type=int, default=20)
 
     args = p.parse_args()
     args.fn(args)

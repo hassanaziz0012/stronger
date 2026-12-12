@@ -109,7 +109,7 @@ private class SettingsUi {
     var busy by mutableStateOf<String?>(null)
     var message by mutableStateOf<Pair<String, String>?>(null)
     var pendingRestore by mutableStateOf<Uri?>(null)
-    var aboutDialog by mutableStateOf(false)
+    var aboutSheet by mutableStateOf(false)
     var changelogSheet by mutableStateOf(false)
 }
 
@@ -165,7 +165,7 @@ fun SettingsScreen(nav: Nav) {
                 onRestore = { restoreBackup.launch(arrayOf("application/json", "application/octet-stream", "*/*")) },
             )
             aboutSettings(
-                updateState, onAbout = { ui.aboutDialog = true }, onChangelog = { ui.changelogSheet = true },
+                updateState, onAbout = { ui.aboutSheet = true }, onChangelog = { ui.changelogSheet = true },
                 onCheck = { c.updater.checkAndUpdate() },
             )
             item(key = "version") {
@@ -456,7 +456,7 @@ private fun SettingsDialogs(settings: AppSettings, update: Update, ui: SettingsU
             dismissButton = { TextButton(onClick = { ui.pendingRestore = null }) { Text("Cancel") } },
         )
     }
-    if (ui.aboutDialog) AboutDialog(c.updater.currentVersion) { ui.aboutDialog = false }
+    if (ui.aboutSheet) AboutSheet(c.updater.currentVersion) { ui.aboutSheet = false }
     if (ui.changelogSheet) ChangelogSheet(c.updater.currentVersion) { ui.changelogSheet = false }
     ui.busy?.let { text ->
         AlertDialog(

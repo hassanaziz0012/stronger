@@ -22,6 +22,9 @@ import androidx.compose.material.icons.filled.Calculate
 import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.outlined.Backup
+import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.SystemUpdate
 import androidx.compose.material.icons.outlined.CloudSync
 import androidx.compose.material.icons.outlined.FitnessCenter
 import androidx.compose.material.icons.outlined.HourglassTop
@@ -42,6 +45,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
+import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -64,6 +68,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.health.connect.client.HealthConnectClient
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -84,6 +89,7 @@ import app.stronger.ui.plural
 import app.stronger.ui.rememberNow
 import app.stronger.ui.toKg
 import app.stronger.ui.workout.RestPickerSheet
+import app.stronger.update.UpdateState
 import java.time.LocalDate
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -103,6 +109,8 @@ private class SettingsUi {
     var busy by mutableStateOf<String?>(null)
     var message by mutableStateOf<Pair<String, String>?>(null)
     var pendingRestore by mutableStateOf<Uri?>(null)
+    var aboutDialog by mutableStateOf(false)
+    var changelogSheet by mutableStateOf(false)
 }
 
 @Composable
@@ -115,7 +123,8 @@ fun SettingsScreen(nav: Nav) {
     val cloudStatus by c.cloud.status.collectAsStateWithLifecycle()
     val now = rememberNow(30_000)
     val granted by c.health.granted.collectAsStateWithLifecycle()
-    val update: Update = { f -> scope.launch { c.settings.update(f) } }
+    val updateState by c.updater.state.collectAsStateWithLifecycle()
+    val updateSettings: Update = { f -> scope.launch { c.settings.update(f) } }
     val connectHealth = rememberHealthConnect { ok ->
         if (!ok) ui.message = "No access given" to "Stronger can't sync without Health Connect access. If the dialog didn't appear, allow Stronger in Health Connect's app permissions."
     }
@@ -146,18 +155,31 @@ fun SettingsScreen(nav: Nav) {
             contentPadding = PaddingValues(top = padding.calculateTopPadding(), start = 16.dp, end = 16.dp, bottom = 32.dp),
             verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap),
         ) {
-            workoutSettings(settings, update, ui)
-            timerSettings(settings, update)
-            plateSettings(settings, update, ui)
-            if (c.health.available) healthSettings(settings, update, ui, c.health, granted, connectHealth, scope)
+            workoutSettings(settings, updateSettings, ui)
+            timerSettings(settings, updateSettings)
+            plateSettings(settings, updateSettings, ui)
+            if (c.health.available) healthSettings(settings, updateSettings, ui, c.health, granted, connectHealth, scope)
             dataSettings(
                 cloudStatus.summary(now), onCloud = { nav.cloudSync() },
                 onBackup = { exportBackup.launch("stronger-backup-${LocalDate.now()}.json") },
                 onRestore = { restoreBackup.launch(arrayOf("application/json", "application/octet-stream", "*/*")) },
             )
+            aboutSettings(
+                updateState, onAbout = { ui.aboutDialog = true }, onChangelog = { ui.changelogSheet = true },
+                onCheck = { c.updater.checkAndUpdate() },
+            )
+            item(key = "version") {
+                Text(
+                    "Stronger v${c.updater.currentVersion}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth().padding(top = 24.dp),
+                )
+            }
         }
     }
-    SettingsDialogs(settings, update, ui, scope)
+    SettingsDialogs(settings, updateSettings, ui, scope)
 }
 
 private fun LazyListScope.workoutSettings(settings: AppSettings, update: Update, ui: SettingsUi) = group("Workouts") {
@@ -307,6 +329,46 @@ private fun LazyListScope.dataSettings(cloudSummary: String, onCloud: () -> Unit
     )
 }
 
+private fun LazyListScope.aboutSettings(state: UpdateState, onAbout: () -> Unit, onChangelog: () -> Unit, onCheck: () -> Unit) = group("About") {
+    listOf(
+        { Row1(Icons.Outlined.Info, "About Stronger", "What it is, and its website", it, onClick = onAbout) },
+        { Row1(Icons.Outlined.History, "Changelog", "What's new in each version", it, onClick = onChangelog) },
+        { UpdateRow(state, it, onCheck) },
+    )
+}
+
+/** "Check for updates": its subtitle follows the check and download, which carry on if you leave this screen. */
+@Composable
+private fun UpdateRow(state: UpdateState, position: Pair<Int, Int>, onClick: () -> Unit) {
+    val subtitle = when (state) {
+        UpdateState.Idle -> "Look for a newer version on GitHub"
+        UpdateState.Checking -> "Checking GitHub…"
+        UpdateState.UpToDate -> "You're on the newest version"
+        is UpdateState.Downloading -> "Downloading ${state.version}${state.progress?.let { " · ${(it * 100).toInt()}%" } ?: "…"} You can keep using the app."
+        is UpdateState.ReadyToInstall -> "Stronger ${state.version} is downloaded. Tap to install."
+        is UpdateState.Failed -> "${state.message} Tap to try again."
+    }
+    ListItem(
+        onClick = onClick,
+        enabled = state !is UpdateState.Checking && state !is UpdateState.Downloading,
+        leadingContent = { Icon(Icons.Outlined.SystemUpdate, null) },
+        supportingContent = {
+            Column {
+                Text(subtitle, color = if (state is UpdateState.Failed) MaterialTheme.colorScheme.error else androidx.compose.ui.graphics.Color.Unspecified)
+                if (state is UpdateState.Downloading) {
+                    val p = state.progress
+                    if (p == null) LinearWavyProgressIndicator(Modifier.fillMaxWidth().padding(top = 8.dp))
+                    else LinearWavyProgressIndicator(progress = { p }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
+                } else if (state is UpdateState.Checking) {
+                    LinearWavyProgressIndicator(Modifier.fillMaxWidth().padding(top = 8.dp))
+                }
+            }
+        },
+        shapes = ListItemDefaults.segmentedShapes(position.first, position.second),
+        colors = segmentedColors(),
+    ) { Text("Check for updates") }
+}
+
 @Composable
 private fun SettingsDialogs(settings: AppSettings, update: Update, ui: SettingsUi, scope: CoroutineScope) {
     val context = LocalContext.current
@@ -394,6 +456,8 @@ private fun SettingsDialogs(settings: AppSettings, update: Update, ui: SettingsU
             dismissButton = { TextButton(onClick = { ui.pendingRestore = null }) { Text("Cancel") } },
         )
     }
+    if (ui.aboutDialog) AboutDialog(c.updater.currentVersion) { ui.aboutDialog = false }
+    if (ui.changelogSheet) ChangelogSheet(c.updater.currentVersion) { ui.changelogSheet = false }
     ui.busy?.let { text ->
         AlertDialog(
             onDismissRequest = {},

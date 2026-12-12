@@ -17,6 +17,7 @@ import androidx.compose.material.icons.filled.CloudOff
 import app.stronger.health.HealthSync
 import app.stronger.service.GoalReminder
 import app.stronger.service.WorkoutService
+import app.stronger.update.Updater
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -29,6 +30,7 @@ class StrongerApp : Application() {
     override fun onCreate() {
         super.onCreate()
         WorkoutService.createChannels(this)
+        Updater.createChannel(this)
         container = AppContainer(this)
     }
 }
@@ -42,6 +44,7 @@ class AppContainer(private val app: Application) {
     val active = ActiveWorkout(app, repo, scope)
     val cloud = CloudSync(app, db, settings, onPulled = { repo.afterCloudChanges(it) })
     val toaster = Toaster()
+    val updater = Updater(app, scope, toaster)
 
     init {
         scope.launch { repo.seedIfNeeded(); repo.migrateRecords() }

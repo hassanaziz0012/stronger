@@ -1,0 +1,25 @@
+# Changelog
+
+What changed in each release. `scripts/release.sh --publish` adds a section here and puts the same notes in the GitHub release, which the app's Settings > Changelog shows.
+
+## 1.0.4 (2026-12-12)
+
+- Two-way cloud sync, so Claude can edit workout data (#3)
+
+## 1.0.3 (2026-12-12)
+
+- Auto-detect muscle balance, lift timing, workout names and exercise details (#2)
+
+## 1.0.2 (2026-12-12)
+
+- Add screenshot reporting note to CLAUDE.md
+- Add progressions: easier-to-harder steps per exercise (#1)
+- Make the emulator hook parse commands like a shell
+
+## 1.0.1 (2026-12-08)
+
+In-app toasts: a message slides up when a cloud sync finishes.
+
+## 1.0.0 (2026-11-10)
+
+First public release.

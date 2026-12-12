@@ -2,6 +2,8 @@
 
 A workout tracker for Android in the spirit of Strong, built with Jetpack Compose and Material 3 Expressive so it feels at home on a Pixel: wallpaper colours (Material You), expressive springs and shapes, and Google Sans Flex type.
 
+[![Watch the Stronger video (3:40)](docs/video-thumb.jpg)](https://stronger.hassandev.me/#watch)
+
 ## Features
 
 **Workout**

@@ -66,6 +66,13 @@ class FinishWorkoutTest {
         assertTrue(env.db.workouts().sets(id2).single().prMask != 0)
     }
 
+    @Test fun aDefaultNamedWorkoutIsSavedByWhatWasTrained() = runBlocking {
+        val id = env.repo.finishWorkout(session(startedAt = 4_000_000).copy(name = "Evening Workout"))
+        assertEquals("Chest", env.db.workouts().get(id)!!.name)
+        val kept = env.repo.finishWorkout(session(startedAt = 5_000_000))
+        assertEquals("Push", env.db.workouts().get(kept)!!.name)
+    }
+
     @Test fun finishWithNoWorkoutDoesNothing() = runBlocking {
         val active = ActiveWorkout(env.context, env.repo, env.scope)
         assertNull(active.finish())

@@ -82,11 +82,18 @@ import app.stronger.data.BodyPart
 import app.stronger.data.Equipment
 import app.stronger.data.ExerciseEntity
 import app.stronger.data.ExerciseUsage
+import app.stronger.data.AppSettings
+import app.stronger.data.guessExercise
+import app.stronger.data.learnFromCorrection
 import app.stronger.ui.components.ExerciseAvatar
 import app.stronger.ui.components.SectionHeader
 import app.stronger.ui.components.TextInputSheet
 import app.stronger.ui.components.VSpace
 import kotlinx.coroutines.launch
+
+/** What a new exercise starts as when its name says nothing. */
+private val DEFAULT_PART = BodyPart.CHEST
+private val DEFAULT_EQUIPMENT = Equipment.BARBELL
 
 fun List<ExerciseEntity>.filtered(query: String, part: BodyPart?): List<ExerciseEntity> {
     val words = query.trim().lowercase().split(Regex("\\s+")).filter { it.isNotEmpty() }
@@ -245,7 +252,11 @@ private fun PickerRow(e: ExerciseEntity, selected: Boolean, onClick: () -> Unit)
     ) { Text(e.name) }
 }
 
-/** Create or edit an exercise. */
+/**
+ * Create or edit an exercise. A new one's body part and category fill themselves in from the name
+ * as you type (see [guessExercise]) until you pick one yourself; saving a pick that differs from
+ * the guess teaches the guesser (see [learnFromCorrection]).
+ */
 @Composable
 fun ExerciseEditorSheet(
     initial: ExerciseEntity?,
@@ -254,10 +265,25 @@ fun ExerciseEditorSheet(
     initialName: String = "",
     hasHistory: Boolean = false,
 ) {
+    val c = LocalContext.current.container
+    val library by c.repo.exercises.collectAsStateWithLifecycle(emptyList())
+    val settings by c.settings.settings.collectAsStateWithLifecycle(AppSettings())
+    val scope = rememberCoroutineScope()
     var name by remember { mutableStateOf(initial?.name ?: initialName.trim()) }
-    var part by remember { mutableStateOf(initial?.bodyPart ?: BodyPart.CHEST) }
-    var equipment by remember { mutableStateOf(initial?.equipment ?: Equipment.BARBELL) }
+    var part by remember { mutableStateOf(initial?.bodyPart ?: DEFAULT_PART) }
+    var equipment by remember { mutableStateOf(initial?.equipment ?: DEFAULT_EQUIPMENT) }
     var notes by remember { mutableStateOf(initial?.notes ?: "") }
+    var partPicked by remember { mutableStateOf(initial != null) }
+    var equipmentPicked by remember { mutableStateOf(initial != null) }
+    val guess = remember(name, library, settings.exerciseHints) {
+        if (initial == null) guessExercise(name, library, settings.exerciseHints) else null
+    }
+    LaunchedEffect(guess) {
+        if (guess == null) return@LaunchedEffect
+        if (!partPicked) part = guess.bodyPart ?: DEFAULT_PART
+        if (!equipmentPicked) equipment = guess.equipment ?: DEFAULT_EQUIPMENT
+    }
+    val filledIn = guess != null && ((!partPicked && guess.bodyPart != null) || (!equipmentPicked && guess.equipment != null))
     TextInputSheet(onDismissRequest = onDismiss) {
         Column(
             Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 24.dp).padding(bottom = 24.dp).navigationBarsPadding()
@@ -267,13 +293,14 @@ fun ExerciseEditorSheet(
             OutlinedTextField(
                 value = name, onValueChange = { name = it }, label = { Text("Name") }, singleLine = true,
                 keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
+                supportingText = if (filledIn) ({ Text("Body part and category filled in from the name") }) else null,
                 modifier = Modifier.fillMaxWidth(),
             )
             VSpace(20.dp)
             Text("Body part", style = MaterialTheme.typography.titleSmallEmphasized)
             VSpace(8.dp)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                BodyPart.entries.forEach { p -> FilterChip(selected = part == p, onClick = { part = p }, label = { Text(p.label) }) }
+                BodyPart.entries.forEach { p -> FilterChip(selected = part == p, onClick = { part = p; partPicked = true }, label = { Text(p.label) }) }
             }
             VSpace(16.dp)
             Text("Category", style = MaterialTheme.typography.titleSmallEmphasized)
@@ -285,7 +312,7 @@ fun ExerciseEditorSheet(
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Equipment.entries.forEach { q ->
                     val locked = hasHistory && initial != null && q.tracking != initial.equipment.tracking
-                    FilterChip(selected = equipment == q, onClick = { equipment = q }, enabled = !locked, label = { Text(q.label) })
+                    FilterChip(selected = equipment == q, onClick = { equipment = q; equipmentPicked = true }, enabled = !locked, label = { Text(q.label) })
                 }
             }
             if (hasHistory && initial != null) {
@@ -303,6 +330,15 @@ fun ExerciseEditorSheet(
             VSpace(24.dp)
             Button(
                 onClick = {
+                    if (guess != null) {
+                        val shownPart = guess.bodyPart ?: DEFAULT_PART
+                        val shownEquipment = guess.equipment ?: DEFAULT_EQUIPMENT
+                        if (part != shownPart || equipment != shownEquipment) scope.launch {
+                            c.settings.update { s ->
+                                s.copy(exerciseHints = s.exerciseHints.learnFromCorrection(name, shownPart, part, shownEquipment, equipment, library))
+                            }
+                        }
+                    }
                     val base = initial ?: ExerciseEntity(name = "", bodyPart = part, equipment = equipment)
                     onSave(base.copy(name = name.trim(), bodyPart = part, equipment = equipment, notes = notes.trim()))
                 },

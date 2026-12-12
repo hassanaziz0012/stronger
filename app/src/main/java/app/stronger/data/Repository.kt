@@ -3,6 +3,7 @@ package app.stronger.data
 import app.stronger.health.HealthSync
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.json.Json
 
@@ -154,11 +155,19 @@ class Repository(private val db: AppDatabase, val settings: SettingsStore, priva
 
     suspend fun setPoolDraw(id: Long, count: Int) { templateDao.get(id)?.let { templateDao.update(it.copy(poolDraw = count)) } }
 
-    /** A live workout drawing [count] exercises from pool [t]. */
+    /** A live workout drawing [count] exercises from pool [t], making sure to include a body part skipped lately. */
     suspend fun sessionFromPool(t: TemplateEntity, count: Int): Session {
         val exercises = templateExercises(t)
         val parts = exercises.map { it.exerciseId }.distinct().mapNotNull { id -> exerciseDao.get(id)?.let { id to it.bodyPart } }.toMap()
-        return poolSession(t, exercises, count, lastDoneFrom(t.id), parts)
+        return poolSession(t, exercises, count, lastDoneFrom(t.id), parts, favour = skippedLately())
+    }
+
+    /** The body part you've skipped lately (see [skippedBodyPart]), from the last 8 weeks of history. */
+    suspend fun skippedLately(now: Long = System.currentTimeMillis()): BodyPart? {
+        val sets = workoutDao.observeSetsSince(now - 57 * DAY).first()
+        val startedAt = workoutDao.observeAll().first().associate { it.id to it.startedAt }
+        val partOf = sets.map { it.exerciseId }.distinct().mapNotNull { id -> exerciseDao.get(id)?.let { id to it.bodyPart } }.toMap()
+        return skippedBodyPart(sets, startedAt, partOf, java.time.ZoneId.systemDefault(), now)?.part
     }
 
     suspend fun duplicateTemplate(id: Long) {
@@ -276,8 +285,10 @@ class Repository(private val db: AppDatabase, val settings: SettingsStore, priva
         }
     }
 
-    /** Saves a finished workout (idempotently) and returns its id. */
-    suspend fun finishWorkout(session: Session, endedAt: Long = System.currentTimeMillis()): Long {
+    /** Saves a finished workout (idempotently) and returns its id. A default name becomes what was trained (see [namedByTraining]). */
+    suspend fun finishWorkout(finished: Session, endedAt: Long = System.currentTimeMillis()): Long {
+        val parts = finished.exercises.map { it.exerciseId }.distinct().associateWith { exerciseDao.get(it)?.bodyPart }
+        val session = finished.namedByTraining { parts[it] }
         val workout = WorkoutEntity(
             name = session.name.ifBlank { "Workout" }, notes = session.notes,
             startedAt = session.startedAt, endedAt = endedAt, templateId = session.templateId,

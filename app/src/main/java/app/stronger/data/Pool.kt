@@ -16,6 +16,8 @@ data class PoolState(
     val lastDone: Map<Long, Long> = emptyMap(),
     val bodyParts: Map<Long, BodyPart> = emptyMap(),
     val draw: Int = DEFAULT_POOL_DRAW,
+    /** A body part skipped lately (see [skippedBodyPart]) that draws should include when the pool has it. */
+    val favour: BodyPart? = null,
 )
 
 /** Days since last done, capped: anything this stale (or never done) is equally due. */
@@ -29,7 +31,9 @@ internal fun dueWeight(lastDone: Long?, now: Long): Double =
  * Picks [count] of [candidates] at random, spread over body parts and favouring exercises not done
  * lately: each pick comes from a body part picked least so far (bigger and more overdue body parts
  * more likely), then an exercise within it weighted by [dueWeight]. Returns them in random order.
- * Duplicated exercise ids count once; [alreadyPicked] counts towards the body-part spread.
+ * Duplicated exercise ids count once; [alreadyPicked] counts towards the body-part spread. A
+ * [favour]ed body part (one skipped lately) gets the first pick when the pool has it and nothing
+ * picked is from it yet.
  */
 fun drawFromPool(
     candidates: List<SessionExercise>,
@@ -39,6 +43,7 @@ fun drawFromPool(
     now: Long = System.currentTimeMillis(),
     random: Random = Random.Default,
     alreadyPicked: List<Long> = emptyList(),
+    favour: BodyPart? = null,
 ): List<SessionExercise> {
     val left = candidates.distinctBy { it.exerciseId }.filter { it.exerciseId !in alreadyPicked }.toMutableList()
     val perPart = mutableMapOf<BodyPart?, Int>()
@@ -54,7 +59,8 @@ fun drawFromPool(
     while (picked.size < count && left.isNotEmpty()) {
         val byPart = left.groupBy { bodyParts[it.exerciseId] }
         val fewest = byPart.keys.minOf { perPart[it] ?: 0 }
-        val part = weighted(byPart.keys.filter { (perPart[it] ?: 0) == fewest }) { p -> byPart.getValue(p).sumOf { dueWeight(lastDone[it.exerciseId], now) } }
+        val part = favour?.takeIf { it in byPart && (perPart[it] ?: 0) == 0 }
+            ?: weighted(byPart.keys.filter { (perPart[it] ?: 0) == fewest }) { p -> byPart.getValue(p).sumOf { dueWeight(lastDone[it.exerciseId], now) } }
         val ex = weighted(byPart.getValue(part)) { dueWeight(lastDone[it.exerciseId], now) }
         left.remove(ex)
         picked += ex
@@ -72,19 +78,20 @@ fun poolSession(
     bodyParts: Map<Long, BodyPart>,
     now: Long = System.currentTimeMillis(),
     random: Random = Random.Default,
+    favour: BodyPart? = null,
 ): Session {
     val all = exercises.map { it.copy(supersetId = null) }
-    val state = PoolState(all, lastDone, bodyParts, count)
+    val state = PoolState(all, lastDone, bodyParts, count, favour)
     return Session(
         name = t.name, notes = t.notes, templateId = t.id, startedAt = now,
-        exercises = drawFromPool(all, count, lastDone, bodyParts, now, random).freshCopy(), pool = state,
+        exercises = drawFromPool(all, count, lastDone, bodyParts, now, random, favour = favour).freshCopy(), pool = state,
     )
 }
 
 /** Draws a new subset and order with the same count; only sensible before any set is ticked. */
 fun Session.reshuffled(now: Long = System.currentTimeMillis(), random: Random = Random.Default): Session {
     val p = pool ?: return this
-    return copy(exercises = drawFromPool(p.exercises, exercises.size.coerceAtLeast(1), p.lastDone, p.bodyParts, now, random).freshCopy())
+    return copy(exercises = drawFromPool(p.exercises, exercises.size.coerceAtLeast(1), p.lastDone, p.bodyParts, now, random, favour = p.favour).freshCopy())
 }
 
 /** Pool exercises not in the workout right now. */

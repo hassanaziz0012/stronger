@@ -47,6 +47,10 @@ data class AppSettings(
      * Health Connect's merged figures, anything else is a package to prefer.
      */
     val healthSource: String = "",
+    /** The skipped body part card last dismissed, as "LEGS@<when it was last trained>", so it returns only for a new gap. */
+    val balanceDismissed: String = "",
+    /** What corrections to new exercises' guessed body part and category taught (see [guessExercise]). */
+    val exerciseHints: ExerciseHints = ExerciseHints(),
 )
 
 val DefaultKgPlates = listOf(25.0, 20.0, 15.0, 10.0, 5.0, 2.5, 1.25)
@@ -87,6 +91,8 @@ class SettingsStore(private val context: Context) {
         val deloadDismissed = longPreferencesKey("deload_dismissed")
         val recapDismissed = stringPreferencesKey("recap_dismissed")
         val healthSource = stringPreferencesKey("health_source")
+        val balanceDismissed = stringPreferencesKey("balance_dismissed")
+        val exerciseHints = stringPreferencesKey("exercise_hints")
         val nudgedOn = stringPreferencesKey("nudged_on")
         val seeded = booleanPreferencesKey("seeded")
         val seedVersion = intPreferencesKey("seed_version")
@@ -115,6 +121,8 @@ class SettingsStore(private val context: Context) {
             deloadDismissedAt = this[K.deloadDismissed] ?: d.deloadDismissedAt,
             recapDismissed = this[K.recapDismissed] ?: d.recapDismissed,
             healthSource = this[K.healthSource] ?: d.healthSource,
+            balanceDismissed = this[K.balanceDismissed] ?: d.balanceDismissed,
+            exerciseHints = this[K.exerciseHints]?.let { runCatching { AppJson.decodeFromString<ExerciseHints>(it) }.getOrNull() } ?: d.exerciseHints,
         )
     }
 
@@ -139,6 +147,8 @@ class SettingsStore(private val context: Context) {
             p[K.deloadDismissed] = s.deloadDismissedAt
             p[K.recapDismissed] = s.recapDismissed
             p[K.healthSource] = s.healthSource
+            p[K.balanceDismissed] = s.balanceDismissed
+            p[K.exerciseHints] = AppJson.encodeToString(s.exerciseHints)
         }
     }
 

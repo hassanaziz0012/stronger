@@ -17,8 +17,8 @@ android {
         applicationId = "app.stronger"
         minSdk = 33
         targetSdk = 37
-        versionCode = 7
-        versionName = "1.0.6"
+        versionCode = 8
+        versionName = "1.0.7"
     }
 
     // Release key comes from keystore.properties (gitignored);

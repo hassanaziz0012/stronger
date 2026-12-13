@@ -2,6 +2,11 @@
 
 What changed in each release. `scripts/release.sh --publish` adds a section here and puts the same notes in the GitHub release, which the app's Settings > Changelog shows.
 
+## 1.0.7 (2026-12-13)
+
+- Template sections (#7)
+- README: link the product video (#6)
+
 ## 1.0.6 (2026-12-12)
 
 - Settings: About Stronger slides up as a bottom sheet (#5)

@@ -17,6 +17,10 @@ sees the release already exists and doesn't publish a second one.
 
 ## One-time setup on arch
 
+Done on 2026-12-13: the four secrets hold `~/keystores/stronger-release.keystore` (the file
+`keystore.properties` on arch points to; a copy of the debug key, fingerprint below). Repeat these
+steps only if the key changes.
+
 Run these in the stronger folder on arch, signed in with `gh`. They read the key straight from disk
 into GitHub, so it never appears in a terminal, a file or a chat.
 
@@ -24,13 +28,13 @@ into GitHub, so it never appears in a terminal, a file or a chat.
    `FE:42:CD:9F:E4:94:23:E3:AB:0F:65:10:25:9D:3D:45:3F:41:E0:16:0F:E7:6B:2E:50:0B:9C:89:C9:7E:88:ED`:
 
    ```bash
-   keytool -list -v -keystore ~/.android/debug.keystore -storepass android -alias androiddebugkey | grep SHA256
+   keytool -list -v -keystore ~/keystores/stronger-release.keystore -storepass android -alias androiddebugkey | grep SHA256
    ```
 
 2. Add the four secrets:
 
    ```bash
-   base64 -w0 ~/.android/debug.keystore | gh secret set STRONGER_KEYSTORE_BASE64
+   base64 -w0 ~/keystores/stronger-release.keystore | gh secret set STRONGER_KEYSTORE_BASE64
    gh secret set STRONGER_STORE_PASSWORD --body android
    gh secret set STRONGER_KEY_ALIAS --body androiddebugkey
    gh secret set STRONGER_KEY_PASSWORD --body android

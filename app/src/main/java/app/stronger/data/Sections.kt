@@ -84,6 +84,28 @@ fun Session.moveToSection(exKey: Long, sectionKey: Long?): Session {
     return copy(exercises = (exercises.filterNot { it.key == exKey } + moved).dissolveLonelySupersets()).withSectionOrder()
 }
 
+/**
+ * Drops exercise [exKey] into section [sectionKey] (null: among those without one) at [index]
+ * within that section's other exercises, for drag-and-drop reordering. It leaves its superset when it
+ * changes section or ends up away from the others in it.
+ */
+fun Session.moveExerciseTo(exKey: Long, sectionKey: Long?, index: Int): Session {
+    val ex = exercises.firstOrNull { it.key == exKey } ?: return this
+    if (sectionKey != null && sections.none { it.key == sectionKey }) return this
+    val others = exercises.filterNot { it.key == exKey }
+    val inSection = others.filter { it.sectionKey == sectionKey }
+    val moved = if (ex.sectionKey == sectionKey) ex else ex.copy(sectionKey = sectionKey, sectionName = null, supersetId = null)
+    val anchor = inSection.getOrNull(index.coerceAtLeast(0))
+    val list = others.toMutableList()
+    list.add(if (anchor == null) list.size else list.indexOf(anchor), moved)
+    val id = moved.supersetId
+    val kept = if (id != null) {
+        val at = list.indices.filter { list[it].supersetId == id }
+        if (at.last() - at.first() + 1 == at.size) list else list.map { if (it.key == exKey) it.copy(supersetId = null) else it }
+    } else list
+    return copy(exercises = kept.dissolveLonelySupersets()).withSectionOrder()
+}
+
 /** Exercises in section [key], or without a section when null. */
 fun Session.exercisesIn(key: Long?): List<SessionExercise> = exercises.filter { it.sectionKey == key }
 

@@ -21,7 +21,4 @@ If `adb devices` shows nothing, ask the user to reconnect. For on-device UI chec
 - Room schema changes need a version bump plus an `AutoMigration` (schemas are exported to `app/schemas`); the phone has real data. MigrationTest and `scripts/schema-guard.sh` check this.
 - Bottom sheets with text fields: use `TextInputSheet` (`SourceRulesTest` enforces it, and the `SwipeToDismissBox` / `IntrinsicSize` rule).
 - Cloud sync mirrors Room to `cloud/` (Worker + D1). A new column goes in the entity's `cloudRow()`, a D1 migration, the Worker's `TABLES` and `cloud/web/src/api.ts`; `cloud/test/schema.test.ts` (run by `scripts/check.sh`) checks they agree. Add it to a `stronger.py` view if useful, and, for an editable table, to `KINDS` in `cloud/worker/edit.ts` and the table's decoder in `CloudSync.kt` (`*FromCloud`), so cloud edits round-trip. Deploy with `cd cloud && npm run deploy`; tokens are in `cloud/.secrets` (gitignored).
-
-## Cloud sessions
-- Default branch is `master`. No adb in the cloud: verify with `scripts/check.sh`, and hand UI/device checks to a local session.
-- "Deploy": `cloud/` changes via `npm run deploy` (needs secrets); app changes via `scripts/release.sh --publish`.
+- Ship a finished branch with `scripts/ship.sh "Title"` (check, push, PR against `master`, squash-merge).

@@ -88,6 +88,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -242,6 +244,9 @@ private fun NoteField(text: String, sticky: Boolean, onChange: (String) -> Unit,
     }
 }
 
+/** What an exercise card calls while its name is held and dragged: the finger's height in the card at the start, each move in pixels, and the release. */
+class Reorder(val onStart: (grabY: Float) -> Unit, val onDrag: (dy: Float) -> Unit, val onEnd: () -> Unit)
+
 @Composable
 fun ExerciseBlock(
     ex: SessionExercise,
@@ -267,6 +272,8 @@ fun ExerciseBlock(
     onDeleted: (message: String, undo: () -> Unit) -> Unit = { _, _ -> },
     /** Adds a rest-pause aiming for [goal] reps; live workouts also restart the rest from it. */
     onAddPause: (exKey: Long, setKey: Long, goal: Int?) -> Unit = { e, st, goal -> store.update { it.updateSet(e, st) { x -> x.addPause(goal) } } },
+    /** Holding the name and dragging reorders the exercise; null where it can't be. */
+    reorder: Reorder? = null,
 ) {
     val live = mode == EditorMode.Live
     val tracking = info?.tracking ?: TrackingType.WEIGHT_REPS
@@ -293,6 +300,9 @@ fun ExerciseBlock(
     val restSeconds = ex.restSeconds ?: info?.restSeconds ?: settings.defaultRestSeconds
     val app = LocalContext.current.container
     val stepScope = rememberCoroutineScope()
+    // A long press that turned into a drag shouldn't also open the exercise when the finger lifts.
+    var justDragged by remember { mutableStateOf(false) }
+    val releaseClick = { stepScope.launch { delay(300); justDragged = false }; Unit }
     val allSteps by app.repo.progressions.collectAsState(initial = emptyList())
     val steps = allSteps.filter { it.exerciseId == ex.exerciseId }
 
@@ -319,7 +329,19 @@ fun ExerciseBlock(
             Column(Modifier.padding(8.dp).animateContentSize()) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(
-                        Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).clickable(onClick = onOpenExercise)
+                        Modifier.weight(1f).clip(RoundedCornerShape(12.dp))
+                            .clickable { if (justDragged) justDragged = false else onOpenExercise() }
+                            .then(
+                                if (reorder == null) Modifier else Modifier.pointerInput(Unit) {
+                                    // The grab point is the card's padding plus where the finger is in the name.
+                                    detectDragGesturesAfterLongPress(
+                                        onDragStart = { at -> justDragged = true; reorder.onStart(at.y + 8.dp.toPx()) },
+                                        onDrag = { change, delta -> change.consume(); reorder.onDrag(delta.y) },
+                                        onDragEnd = { reorder.onEnd(); releaseClick() },
+                                        onDragCancel = { reorder.onEnd(); releaseClick() },
+                                    )
+                                }
+                            )
                             .padding(horizontal = 8.dp, vertical = 6.dp)
                     ) {
                         if (superset) {

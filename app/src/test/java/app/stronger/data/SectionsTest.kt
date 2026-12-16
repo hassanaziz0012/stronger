@@ -95,6 +95,38 @@ class SectionsTest {
         assertEquals(listOf(2L, 1L, 3L), within.ids)
     }
 
+    @Test fun draggingAnExerciseToAnyPlaceInAnySection() {
+        val s = pull()
+        val (a, b, c) = s.exercises.map { it.key }
+        val first = s.moveExerciseTo(c, 100, 0)
+        assertEquals(listOf(3L, 1L, 2L), first.ids)
+        assertEquals(100L, first.sectionOf(3))
+        val middle = s.moveExerciseTo(c, 100, 1)
+        assertEquals(listOf(1L, 3L, 2L), middle.ids)
+        val across = s.moveExerciseTo(a, 200, 1)
+        assertEquals("Lat pulldown goes below the curl", listOf(2L, 3L, 1L), across.ids)
+        assertEquals(200L, across.sectionOf(1))
+        val out = s.moveExerciseTo(b, null, 0)
+        assertEquals("out of every section it comes first", listOf(2L, 1L, 3L), out.ids)
+        assertNull(out.sectionOf(2))
+        assertEquals("same place, same session", s, s.moveExerciseTo(a, 100, 0))
+    }
+
+    @Test fun draggingOutOfASupersetLeavesIt() {
+        val p = pull()
+        val s = p.superset(p.exercises[0].key, p.exercises[1].key)
+        val (a, b) = s.exercises.map { it.key }
+        val within = s.moveExerciseTo(a, 100, 1)
+        assertEquals(listOf(2L, 1L, 3L), within.ids)
+        assertEquals("still together", within.exercises[0].supersetId, within.exercises[1].supersetId)
+        assertTrue(s.moveExerciseTo(b, 200, 0).exercises.all { it.supersetId == null })
+        val three = Session(name = "T").copy(exercises = listOf(ex(1, null, 1), ex(2, null, 1), ex(3, null, 1), ex(4)))
+        val apart = three.moveExerciseTo(three.exercises[0].key, null, 3)
+        assertEquals(listOf(2L, 3L, 4L, 1L), apart.ids)
+        assertNull("the one left outside the others is let go", apart.exercises[3].supersetId)
+        assertEquals(apart.exercises[0].supersetId, apart.exercises[1].supersetId)
+    }
+
     @Test fun supersetsStayWithinOneSection() {
         val s = pull()
         val (pulldown, row, curl) = s.exercises.map { it.key }

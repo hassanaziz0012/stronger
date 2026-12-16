@@ -39,6 +39,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.zIndex
+import kotlinx.coroutines.delay
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -80,6 +87,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
@@ -102,6 +112,7 @@ import app.stronger.data.Bests
 import app.stronger.data.Suspect
 import app.stronger.data.SuspectField
 import app.stronger.data.addExercises
+import app.stronger.data.moveExerciseTo
 import app.stronger.data.addSection
 import app.stronger.data.canHaveSections
 import app.stronger.data.exercisesIn
@@ -215,7 +226,7 @@ fun SessionEditorRoute(mode: EditorMode, nav: Nav) {
     val s = session ?: return
     SessionEditorScreen(
         mode = mode,
-        session = s,
+        savedSession = s,
         store = store,
         exercises = exercises,
         previous = previous,
@@ -243,7 +254,7 @@ fun SessionEditorRoute(mode: EditorMode, nav: Nav) {
 @Composable
 fun SessionEditorScreen(
     mode: EditorMode,
-    session: Session,
+    savedSession: Session,
     store: SessionStore,
     exercises: Map<Long, ExerciseEntity>,
     previous: Map<Long, List<SetEntity>>,
@@ -255,6 +266,18 @@ fun SessionEditorScreen(
 ) {
     val live = mode == EditorMode.Live
     val c = LocalContext.current.container
+    val scope = rememberCoroutineScope()
+    val listState = rememberLazyListState()
+    val haptic = LocalHapticFeedback.current
+    val density = LocalDensity.current
+    // Drag-to-reorder: the exercise being dragged, the top of its card and the finger's height in the
+    // list, and how the session looks with it dropped where it is now. The edit itself is applied on release.
+    var dragKey by remember { mutableStateOf<Long?>(null) }
+    var dragTop by remember { mutableFloatStateOf(0f) }
+    var fingerY by remember { mutableFloatStateOf(0f) }
+    var preview by remember { mutableStateOf<Session?>(null) }
+    var dropAt by remember { mutableStateOf<DropSpot?>(null) }
+    val session = preview ?: savedSession
     var picking by rememberSaveable { mutableStateOf(false) }
     // The section that picked exercises join; null: the default (the last section).
     var pickSection by rememberSaveable { mutableStateOf<Long?>(null) }
@@ -262,6 +285,43 @@ fun SessionEditorScreen(
     var naming by rememberSaveable { mutableStateOf<Long?>(null) }
     var deletingSection by rememberSaveable { mutableStateOf<Long?>(null) }
     val sectionsEditable = mode is EditorMode.Template && session.canHaveSections
+    fun resolveDrop() {
+        val k = dragKey ?: return
+        val items = listState.layoutInfo.visibleItemsInfo
+        val rows = sectionRows(session, showEmpty = sectionsEditable)
+        val hit = items.firstOrNull { it.key != k && fingerY >= it.offset && fingerY < it.offset + it.size && rows.any { r -> r.key == it.key } } ?: return
+        val mine = rows.indexOfFirst { it.key == k }
+        val target = rows.indexOfFirst { it.key == hit.key }
+        val spot = dropSpot(rows, k, target, below = target > mine) ?: return
+        val next = session.moveExerciseTo(k, spot.sectionKey, spot.index)
+        if (next != session) { preview = next; dropAt = spot; haptic.performHapticFeedback(HapticFeedbackType.SegmentFrequentTick) }
+    }
+    // Near the top or bottom of the list, dragging scrolls it.
+    LaunchedEffect(dragKey) {
+        if (dragKey == null) return@LaunchedEffect
+        val edge = with(density) { 96.dp.toPx() }
+        while (true) {
+            val info = listState.layoutInfo
+            val dy = when {
+                fingerY < info.viewportStartOffset + edge -> -18f
+                fingerY > info.viewportEndOffset - edge -> 18f
+                else -> 0f
+            }
+            if (dy != 0f) {
+                val used = listState.scrollBy(dy)
+                if (used != 0f) resolveDrop()
+            }
+            delay(16)
+        }
+    }
+    val finishDrag = {
+        val k = dragKey
+        val spot = dropAt
+        if (k != null && spot != null && preview != null) store.update { it.moveExerciseTo(k, spot.sectionKey, spot.index) }
+        dragKey = null; dropAt = null
+        scope.launch { delay(400); if (dragKey == null) preview = null }
+        Unit
+    }
     var replacing by rememberSaveable { mutableStateOf<Long?>(null) }
     var timerSheet by rememberSaveable { mutableStateOf(false) }
     var confirmFinish by rememberSaveable { mutableStateOf(false) }
@@ -276,7 +336,6 @@ fun SessionEditorScreen(
     val finishing by (if (live) c.active.finishing else remember { MutableStateFlow(false) }).collectAsStateWithLifecycle()
     val saveFailed by (if (live) c.active.saveFailed else remember { MutableStateFlow(false) }).collectAsStateWithLifecycle()
     val now = rememberNow()
-    val scope = rememberCoroutineScope()
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
     val snackbar = remember { SnackbarHostState() }
 
@@ -326,6 +385,7 @@ fun SessionEditorScreen(
         Box(Modifier.fillMaxSize().padding(top = padding.calculateTopPadding())) {
             LazyColumn(
                 Modifier.fillMaxSize(),
+                state = listState,
                 contentPadding = PaddingValues(start = 12.dp, end = 12.dp, bottom = 160.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
@@ -390,7 +450,24 @@ fun SessionEditorScreen(
                                         else -> effortKey
                                     }
                                 },
-                                modifier = Modifier.animateItem(),
+                                modifier = if (dragKey == ex.key) {
+                                    Modifier.zIndex(1f).graphicsLayer {
+                                        val top = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == ex.key }?.offset ?: dragTop.toInt()
+                                        translationY = dragTop - top
+                                        shadowElevation = 24.dp.toPx()
+                                        shape = RoundedCornerShape(20.dp)
+                                        scaleX = 1.02f; scaleY = 1.02f
+                                    }
+                                } else Modifier.animateItem(),
+                                reorder = Reorder(
+                                    onStart = { grabY ->
+                                        val top = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == ex.key }?.offset ?: return@Reorder
+                                        dragKey = ex.key; dragTop = top.toFloat(); fingerY = top + grabY; dropAt = null
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    },
+                                    onDrag = { dy -> dragTop += dy; fingerY += dy; resolveDrop() },
+                                    onEnd = finishDrag,
+                                ),
                                 onTimeSet = { e, st ->
                                     if (session.setTimer?.setKey == st) c.active.cancelSetTimer() else c.active.startSetTimer(e, st)
                                 },

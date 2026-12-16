@@ -23,6 +23,5 @@ If `adb devices` shows nothing, ask the user to reconnect. For on-device UI chec
 - Cloud sync mirrors Room to `cloud/` (Worker + D1). A new column goes in the entity's `cloudRow()`, a D1 migration, the Worker's `TABLES` and `cloud/web/src/api.ts`; `cloud/test/schema.test.ts` (run by `scripts/check.sh`) checks they agree. Add it to a `stronger.py` view if useful, and, for an editable table, to `KINDS` in `cloud/worker/edit.ts` and the table's decoder in `CloudSync.kt` (`*FromCloud`), so cloud edits round-trip. Deploy with `cd cloud && npm run deploy`; tokens are in `cloud/.secrets` (gitignored).
 
 ## Cloud sessions
-- The `SessionStart` hook runs `scripts/cloud-setup.sh` when `CLAUDE_CODE_REMOTE=true` (SDK, licences, `local.properties`, Maven mirror, Gradle warm-up; log in `/tmp/stronger-setup.log`). Don't set any of this up by hand.
 - Default branch is `master`. No adb in the cloud: verify with `scripts/check.sh`, and hand UI/device checks to a local session.
 - "Deploy": `cloud/` changes via `npm run deploy` (needs secrets); app changes via `scripts/release.sh --publish`.

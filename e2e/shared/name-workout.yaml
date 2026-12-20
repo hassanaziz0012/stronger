@@ -1,0 +1,11 @@
+# Types a name into the live workout's name field (at the top of the editor).
+# env:
+#   WORKOUT_NAME  the name to give it, e.g. "My first workout"
+# The field holds one of the app's default names ("Morning Workout", "Evening Workout", ...) until
+# you type over it, so this taps that text, clears it and types the new name.
+appId: ${APP_ID}
+---
+- tapOn: "(Morning|Afternoon|Evening|Night) Workout"
+- eraseText
+- inputText: ${WORKOUT_NAME}
+- hideKeyboard

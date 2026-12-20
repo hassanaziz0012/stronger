@@ -1,0 +1,25 @@
+# Adds one exercise to the live workout through the picker.
+# env:
+#   EXERCISE  the exercise's full name as a Maestro regex, e.g. 'Bench Press \(Barbell\)'.
+#             Parentheses and other regex characters must be escaped (in a .sh: "$(rx 'Bench Press (Barbell)')").
+#   SEARCH    plain text to type into the picker's search box to narrow the list, e.g. "Bench Press".
+# Ends back on the live workout with the exercise's first set visible.
+appId: ${APP_ID}
+---
+- tapOn: '.*Add exercises'
+- extendedWaitUntil:
+    visible: "Add exercises"
+    timeout: 20000
+- tapOn: "Search exercises"
+- inputText: ${SEARCH}
+- extendedWaitUntil:
+    visible: '${EXERCISE}'
+    timeout: 20000
+- tapOn: '${EXERCISE}'
+- extendedWaitUntil:
+    visible: "Add 1 exercise"
+    timeout: 20000
+- tapOn: "Add 1 exercise"
+- extendedWaitUntil:
+    visible: '${EXERCISE} set 1 weight'
+    timeout: 20000

@@ -1,0 +1,218 @@
+# End-to-end tests. See e2e/README.md.
+#
+# - plan works out which tests exist, turns the `tests` input into a list and spreads it over at
+#   most 6 emulator shards (each repeat is a separate full pass).
+# - build builds the R8-shrunk e2e APK once, cached on app/**, the gradle files and the version
+#   catalogue.
+# - phone runs the shards on API 36 emulators.
+# - cloud runs cloud/e2e (tests 21 and 22) with no emulator, when that folder exists.
+# - e2e is the single status check to require for merges: red if anything above failed.
+#
+# Run one test by hand: Actions > E2E > Run workflow, tests = 05 (or "05 13"), repeat = 1.
+name: E2E
+
+on:
+  pull_request:
+  push:
+    branches: [master]
+  workflow_call:
+    inputs:
+      tests:
+        description: 'Tests to run, e.g. "05" or "05 13"; empty = all (except 23 and 24)'
+        type: string
+        default: ''
+      repeat:
+        description: 'How many times to repeat the whole selection'
+        type: string
+        default: '1'
+  workflow_dispatch:
+    inputs:
+      tests:
+        description: 'Tests to run, e.g. "05" or "05 13"; empty = all (except 23 and 24)'
+        required: false
+        default: ''
+      repeat:
+        description: 'How many times to repeat the whole selection'
+        required: false
+        default: '1'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: e2e-${{ github.ref }}-${{ inputs.tests || '' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+      count: ${{ steps.plan.outputs.count }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Work out the shards
+        id: plan
+        env:
+          TESTS: ${{ inputs.tests || '' }}
+          REPEAT: ${{ inputs.repeat || '1' }}
+        run: |
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import glob, json, os, re, sys
+
+          flows = sorted({re.match(r"(\d\d)-", os.path.basename(p)).group(1) for p in glob.glob("e2e/flows/[0-9][0-9]-*")})
+          raw = os.environ.get("TESTS", "").split()
+          if raw:
+              wanted = []
+              for t in raw:
+                  num = t.strip().split("-")[0].zfill(2)
+                  if num not in flows:
+                      sys.exit(f"unknown test '{t}'; present: {' '.join(flows)}")
+                  if num not in wanted:
+                      wanted.append(num)
+          else:
+              wanted = [t for t in flows if t not in ("23", "24")]
+          try:
+              repeat = max(1, int(os.environ.get("REPEAT", "1") or "1"))
+          except ValueError:
+              sys.exit("repeat must be a whole number")
+          shards = min(6, max(1, len(wanted)))
+          include = []
+          for p in range(1, repeat + 1):
+              for i in range(shards):
+                  part = wanted[i::shards]
+                  if part:
+                      include.append({"p": p, "of": repeat, "shard": i + 1, "shards": shards, "tests": " ".join(part)})
+          print("matrix=" + json.dumps({"include": include}))
+          print(f"count={len(include)}")
+          print(f"tests: {' '.join(wanted) or '(none)'}; {repeat} pass(es) over {shards} shard(s)", file=sys.stderr)
+          PY
+
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: Restore the e2e APK
+        id: apk
+        uses: actions/cache@v4
+        with:
+          path: app/build/outputs/apk/e2e
+          key: e2e-apk-${{ runner.os }}-${{ hashFiles('app/**', 'gradle/**', 'gradle.properties', 'settings.gradle.kts', 'build.gradle.kts', 'gradle/libs.versions.toml') }}
+      - name: Set up Java 21
+        if: steps.apk.outputs.cache-hit != 'true'
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Set up Gradle
+        if: steps.apk.outputs.cache-hit != 'true'
+        uses: gradle/actions/setup-gradle@v4
+      - name: Build the e2e APK
+        if: steps.apk.outputs.cache-hit != 'true'
+        run: ./gradlew assembleE2e --no-daemon
+      - name: Upload the e2e APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-apk
+          path: app/build/outputs/apk/e2e/app-e2e.apk
+          if-no-files-found: error
+          retention-days: 7
+
+  phone:
+    needs: [plan, build]
+    if: needs.plan.outputs.count != '0'
+    name: phone (pass ${{ matrix.p }}/${{ matrix.of }}, shard ${{ matrix.shard }}/${{ matrix.shards }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    env:
+      E2E_OUT: ${{ runner.temp }}/e2e-out
+      TESTS: ${{ matrix.tests }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download the e2e APK
+        uses: actions/download-artifact@v4
+        with:
+          name: e2e-apk
+          path: app/build/outputs/apk/e2e
+      - name: Enable KVM for the emulator
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Cache the AVD
+        uses: actions/cache@v4
+        with:
+          path: ~/.android/avd
+          key: avd-api36-google_apis-x86_64-e2e
+      - name: Install Maestro
+        env:
+          MAESTRO_VERSION: 2.14.0
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/maestro.zip" "https://github.com/mobile-dev-inc/Maestro/releases/download/cli-${MAESTRO_VERSION}/maestro.zip"
+          unzip -q "$RUNNER_TEMP/maestro.zip" -d "$RUNNER_TEMP/maestro"
+          echo "$RUNNER_TEMP/maestro/maestro/bin" >> "$GITHUB_PATH"
+      - name: Run the tests on the emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 36
+          target: google_apis
+          arch: x86_64
+          profile: pixel_7
+          avd-name: e2e
+          force-avd-creation: false
+          disable-animations: true
+          emulator-boot-timeout: 900
+          emulator-options: -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -camera-back none -camera-front none
+          script: ./e2e/run.sh $TESTS
+      - name: Upload what failed
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-out-p${{ matrix.p }}-s${{ matrix.shard }}
+          path: ${{ runner.temp }}/e2e-out
+          if-no-files-found: ignore
+          retention-days: 7
+
+  cloud:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run the cloud tests
+        run: |
+          if [ ! -d cloud/e2e ]; then
+            echo "cloud/e2e does not exist yet; nothing to run."
+            exit 0
+          fi
+          cd cloud
+          npm ci
+          npm run test:e2e
+
+  e2e:
+    name: e2e
+    if: always()
+    needs: [plan, build, phone, cloud]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check the other jobs
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          python3 - <<'PY'
+          import json, os, sys
+
+          needs = json.loads(os.environ["NEEDS"])
+          for name, job in needs.items():
+              print(f"{name}: {job.get('result')}")
+          bad = {n: j.get("result") for n, j in needs.items() if j.get("result") not in ("success", "skipped")}
+          if bad:
+              print("::error::failed or cancelled: " + ", ".join(f"{n} {r}" for n, r in bad.items()))
+              sys.exit(1)
+          print("All required jobs passed.")
+          PY

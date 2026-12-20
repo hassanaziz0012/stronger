@@ -1,0 +1,8 @@
+# Opens Profile > Settings (from any tab screen). Nothing to pass.
+appId: ${APP_ID}
+---
+- tapOn: "Profile"
+- tapOn: "Settings"
+- extendedWaitUntil:
+    visible: "Weight unit"
+    timeout: 20000

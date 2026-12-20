@@ -122,6 +122,9 @@ For `.sh` tests (all shell helpers run against `adb -s "$E2E_SERIAL"` only):
 - Restore goes through the real Android file picker: the picker opens on Recent, so the flow
   opens the roots drawer (`Show roots`) and taps `Downloads`.
 - The restore result is a dialog titled `Restored` with an `OK` button (not a toast).
+- The exercise picker's *Add 1 exercise* button is an `ExtendedFloatingActionButton` whose text is
+  missing from the accessibility hierarchy, so `add-exercise.yaml` hides the keyboard and taps
+  the bottom-right corner (`76%,92%`) by position.
 - Default `worker_start` creates `cloud/dist/index.html` if the web app hasn't been built
   (`dist/` is gitignored); tests 21 and 22 need the real `npm run build`.
 - Animations are disabled on the emulator by the workflow and `run.sh`, but clocks tick forever,

@@ -16,10 +16,13 @@ appId: ${APP_ID}
     visible: '${EXERCISE}'
     timeout: 20000
 - tapOn: '${EXERCISE}'
-- extendedWaitUntil:
-    visible: "Add 1 exercise"
-    timeout: 20000
-- tapOn: "Add 1 exercise"
+# The picker's "Add 1 exercise" button is a Compose ExtendedFloatingActionButton whose text is
+# not in the accessibility hierarchy (only its clickable box is), so tap it by position: it
+# sits 16dp from the bottom-right corner. Hide the keyboard first so the bottom is the nav bar,
+# not the keyboard's top edge (which varies with the IME).
+- hideKeyboard
+- tapOn:
+    point: "76%,92%"
 - extendedWaitUntil:
     visible: '${EXERCISE} set 1 weight'
     timeout: 20000

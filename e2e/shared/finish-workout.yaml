@@ -7,7 +7,11 @@ appId: ${APP_ID}
 - extendedWaitUntil:
     visible: 'Finish workout\?|Nothing logged yet'
     timeout: 20000
-- tapOn: "Finish"
+# The toolbar also says Finish behind the dialog; pick the dialog's button under the title.
+- tapOn:
+    text: "Finish"
+    below:
+      text: 'Finish workout\?'
 - extendedWaitUntil:
     visible: "Workout complete|New records!"
     timeout: 30000

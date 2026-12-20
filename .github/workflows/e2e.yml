@@ -4,7 +4,8 @@
 #   most 6 emulator shards (each repeat is a separate full pass).
 # - build builds the R8-shrunk e2e APK once, cached on app/**, the gradle files and the version
 #   catalogue.
-# - phone runs the shards on API 36 emulators.
+# - phone runs the shards on API 35 emulators (the API 36 google_apis image lacks
+#   Notification.Builder.setRequestPromotedOngoing, which crashes the app on start).
 # - cloud runs cloud/e2e (tests 21 and 22) with no emulator, when that folder exists.
 # - e2e is the single status check to require for merges: red if anything above failed.
 #
@@ -147,7 +148,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/.android/avd
-          key: avd-api36-google_apis-x86_64-e2e
+          key: avd-api35-google_apis-x86_64-e2e
       - name: Install Maestro
         env:
           MAESTRO_VERSION: 2.14.0
@@ -160,7 +161,7 @@ jobs:
         env:
           E2E_OUT: ${{ runner.temp }}/e2e-out
         with:
-          api-level: 36
+          api-level: 35
           target: google_apis
           arch: x86_64
           profile: pixel_7

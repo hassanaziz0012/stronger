@@ -47,6 +47,8 @@ qemu=$(adb -s "$E2E_SERIAL" shell getprop ro.kernel.qemu 2>/dev/null | tr -d '\r
 [ "$qemu" = "1" ] || die "refusing to run on '$E2E_SERIAL': ro.kernel.qemu is '$qemu', not an Android emulator"
 command -v maestro >/dev/null || die "maestro is not on PATH"
 export E2E_SERIAL
+# shellcheck source=e2e/lib.sh
+source "$E2E_DIR/lib.sh"
 
 adb -s "$E2E_SERIAL" shell settings put global window_animation_scale 0 >/dev/null 2>&1 || true
 adb -s "$E2E_SERIAL" shell settings put global transition_animation_scale 0 >/dev/null 2>&1 || true
@@ -161,14 +163,17 @@ run_one() {
   logcat_save "$out/logcat.txt"
   crash=$(logcat_crash "$out/logcat.txt" 2>/dev/null || true)
   reason=""
-  if [ "$status" -eq 0 ] && [ -n "$crash" ]; then
-    status=1
+  if [ -n "$crash" ]; then
     reason="crash or ANR in logcat"
+    [ "$status" -eq 0 ] && status=1
     printf '\n--- app crash or ANR in logcat ---\n%s\n' "$crash" | tee -a "$log"
   fi
 
   if [ "$status" -ne 0 ]; then
-    [ -n "$reason" ] || reason="exit $status"
+    if [ -z "$reason" ]; then
+      reason=$(rg -o -- '^\[Failed\].*' "$log" 2>/dev/null | tail -1 || true)
+      [ -n "$reason" ] || reason="exit $status"
+    fi
     screenshot "$out/screen.png"
     hierarchy_text > "$out/hierarchy.txt" 2>&1 || true
     echo "::endgroup::"

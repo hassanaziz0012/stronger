@@ -19,6 +19,8 @@ android {
         targetSdk = 37
         versionCode = 8
         versionName = "1.0.7"
+        // Only the e2e build type (see below) turns this on, so the app can reach a local server.
+        buildConfigField("boolean", "ALLOW_LOCAL_HTTP", "false")
     }
 
     // Release key comes from keystore.properties (gitignored);
@@ -42,6 +44,14 @@ android {
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
         }
+        // For the end-to-end tests on an emulator: the shipped (R8-shrunk) build, under its own id so a
+        // test flow can't touch the real app's data. It talks to the Worker on the host at 10.0.2.2.
+        create("e2e") {
+            initWith(getByName("release"))
+            applicationIdSuffix = ".e2e"
+            signingConfig = signingConfigs.getByName("debug")
+            buildConfigField("boolean", "ALLOW_LOCAL_HTTP", "true")
+        }
     }
 
     compileOptions {
@@ -58,6 +68,7 @@ android {
 
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 }
 

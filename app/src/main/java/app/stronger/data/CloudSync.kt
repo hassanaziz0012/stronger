@@ -14,6 +14,7 @@ import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
+import app.stronger.BuildConfig
 import app.stronger.container
 import java.io.File
 import java.io.IOException
@@ -834,9 +835,21 @@ class CloudSync(
         private const val WORK_NOW = "cloud-sync"
         private const val WORK_PERIODIC = "cloud-sync-periodic"
 
-        /** Why [url] can't be used, or null. Android blocks cleartext traffic, so plain http would only fail with an obscure error. */
-        fun urlProblem(url: String): String? =
-            if (url.trim().startsWith("http://", ignoreCase = true)) "Use an https:// address; Android blocks plain http." else null
+        /**
+         * Why [url] can't be used, or null. Android blocks cleartext traffic, so plain http would only
+         * fail with an obscure error. The e2e build is the one exception: it may talk to the emulator's
+         * host alias, which the build's network security config allows.
+         */
+        fun urlProblem(url: String): String? {
+            val trimmed = url.trim()
+            if (!trimmed.startsWith("http://", ignoreCase = true)) return null
+            if (BuildConfig.ALLOW_LOCAL_HTTP) {
+                // Parsing the host keeps look-alikes out, such as http://10.0.2.2.evil.com or http://10.0.2.2@evil.com.
+                val host = runCatching { URI(trimmed).host }.getOrNull()
+                if (host == "10.0.2.2") return null
+            }
+            return "Use an https:// address; Android blocks plain http."
+        }
 
         fun normalize(url: String): String {
             val u = url.trim().trimEnd('/')

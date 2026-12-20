@@ -21,13 +21,17 @@ import tempfile
 import time
 import urllib.error
 import urllib.request
+from urllib.parse import urlsplit
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
 REPO = Path(__file__).resolve().parents[4]
 SECRETS = REPO / "cloud" / ".secrets"
-CACHE = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "stronger-data" / "stronger.db"
+# Environment variables override the server address, tokens and cache file:
+# STRONGER_URL, STRONGER_READ_TOKEN, STRONGER_WRITE_TOKEN (EDIT_TOKEN) and STRONGER_CACHE.
+# When STRONGER_URL is set, cloud/.secrets is never opened and both tokens must come from the environment.
+CACHE = Path(os.environ.get("STRONGER_CACHE") or Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "stronger-data" / "stronger.db")
 MAX_AGE_S = 15 * 60
 QUERY_TIMEOUT_S = 20
 
@@ -86,6 +90,12 @@ def die(msg: str, code: int = 1):
 # ---------------- Fetch ----------------
 
 def secrets(token: str = "READ_TOKEN") -> dict[str, str]:
+    env_token = "STRONGER_READ_TOKEN" if token == "READ_TOKEN" else "STRONGER_WRITE_TOKEN"
+    if os.environ.get("STRONGER_URL"):
+        # The URL comes from the environment: never touch cloud/.secrets, tokens come from env only.
+        if not os.environ.get(env_token):
+            die(f"{env_token} is required when STRONGER_URL is set")
+        return {"URL": os.environ["STRONGER_URL"], token: os.environ[env_token]}
     if not SECRETS.exists():
         die(f"{SECRETS} not found (it holds URL, READ_TOKEN and EDIT_TOKEN)")
     out = {}
@@ -94,6 +104,8 @@ def secrets(token: str = "READ_TOKEN") -> dict[str, str]:
             k, v = line.split("=", 1)
             out[k.strip()] = v.strip().strip("'\"")
     # READ_TOKEN for reading, EDIT_TOKEN for edits. SYNC_TOKEN (the phone's) is never used here.
+    if os.environ.get(env_token):
+        out[token] = os.environ[env_token]
     if not out.get("URL") or not out.get(token):
         hint = " (see the Cloud section of the README)" if token == "EDIT_TOKEN" else ""
         die(f"{SECRETS} needs URL and {token}{hint}")
@@ -101,12 +113,16 @@ def secrets(token: str = "READ_TOKEN") -> dict[str, str]:
 
 
 def base_url(s: dict[str, str]) -> str:
-    url = s["URL"].rstrip("/")
+    url = s["URL"].strip().rstrip("/")
     if "://" not in url:
         url = "https://" + url
-    if not url.startswith("https://"):
-        die("the cloud URL must be https:// (the token is sent with every request)")
-    return url
+    parts = urlsplit(url)
+    if parts.scheme == "https" and parts.hostname:
+        return url
+    # Plain http is accepted only for a local Worker on this machine.
+    if parts.scheme == "http" and parts.hostname in ("localhost", "127.0.0.1"):
+        return url
+    die("the cloud URL must be https:// (the token is sent with every request)")
 
 
 def download() -> dict:

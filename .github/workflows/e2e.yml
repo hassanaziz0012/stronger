@@ -130,7 +130,6 @@ jobs:
       fail-fast: false
       matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
     env:
-      E2E_OUT: ${{ runner.temp }}/e2e-out
       TESTS: ${{ matrix.tests }}
     steps:
       - uses: actions/checkout@v4
@@ -158,6 +157,8 @@ jobs:
           echo "$RUNNER_TEMP/maestro/maestro/bin" >> "$GITHUB_PATH"
       - name: Run the tests on the emulator
         uses: reactivecircus/android-emulator-runner@v2
+        env:
+          E2E_OUT: ${{ runner.temp }}/e2e-out
         with:
           api-level: 36
           target: google_apis

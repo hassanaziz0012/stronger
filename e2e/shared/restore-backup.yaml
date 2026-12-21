@@ -1,0 +1,31 @@
+# Settings > Restore a backup, picking stronger-backup-<date>.json from Downloads through the real
+# file picker, then confirming "Restore this backup?". Nothing to pass. Ends on the result dialog
+# ("Restored" or "Restore failed"), which the caller checks and dismisses.
+appId: ${APP_ID}
+---
+- runFlow: go-to-settings.yaml
+- scrollUntilVisible:
+    element: "Restore a backup"
+    direction: DOWN
+    timeout: 30000
+- tapOn: "Restore a backup"
+- extendedWaitUntil:
+    visible: "Show roots|Downloads"
+    timeout: 20000
+- runFlow:
+    when:
+      visible: "Show roots"
+    commands:
+      - tapOn: "Show roots"
+- tapOn: "Downloads"
+- extendedWaitUntil:
+    visible: 'stronger-backup-.*\.json'
+    timeout: 20000
+- tapOn: 'stronger-backup-.*\.json'
+- extendedWaitUntil:
+    visible: 'Restore this backup\?'
+    timeout: 20000
+- tapOn: "Restore"
+- extendedWaitUntil:
+    visible: "Restored|Restore failed"
+    timeout: 60000

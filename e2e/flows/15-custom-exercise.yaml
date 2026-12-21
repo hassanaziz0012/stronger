@@ -58,6 +58,10 @@ appId: ${APP_ID}
     element: "Cable Zebra Fly"
     direction: DOWN
     timeout: 30000
+- scrollUntilVisible:
+    element: "All"
+    direction: UP
+    timeout: 30000
 - tapOn: "All"
 
 # --- Log it in a workout ---

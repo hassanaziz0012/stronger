@@ -78,18 +78,11 @@ appId: ${APP_ID}
 - assertVisible: "0 of 3 sets"
 
 # --- Log one set in each section, finish, save the numbers back ---
-- runFlow:
-    file: ../shared/log-set.yaml
-    env:
-      EXERCISE: 'Bench Press \(Barbell\)'
-      SET: 1
-      WEIGHT: 60
-      REPS: 8
+# Lateral Raise first: the rest timer raised by a tick covers the bottom of the screen.
 - scrollUntilVisible:
     element: 'Lateral Raise \(Dumbbell\) set 1 weight'
     direction: DOWN
     timeout: 30000
-# Clear of the rest timer that the first tick raised at the bottom of the screen.
 - swipe:
     start: 50%,75%
     end: 50%,45%
@@ -100,6 +93,17 @@ appId: ${APP_ID}
       SET: 1
       WEIGHT: 10
       REPS: 12
+- scrollUntilVisible:
+    element: 'Bench Press \(Barbell\) set 1 weight'
+    direction: UP
+    timeout: 30000
+- runFlow:
+    file: ../shared/log-set.yaml
+    env:
+      EXERCISE: 'Bench Press \(Barbell\)'
+      SET: 1
+      WEIGHT: 60
+      REPS: 8
 - runFlow: ../shared/finish-workout.yaml
 - assertVisible: "Workout complete"
 - extendedWaitUntil:

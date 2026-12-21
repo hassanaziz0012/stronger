@@ -1,0 +1,36 @@
+# Test 19, dark mode: the phone is already in dark mode (set by 19-grand-tour.sh).
+# env: SHOTS = absolute folder for the screenshots.
+appId: ${APP_ID}
+---
+- runFlow:
+    file: tab.yaml
+    env:
+      TAB: Workout
+- extendedWaitUntil:
+    visible: "Start an empty workout"
+    timeout: 30000
+- takeScreenshot: ${SHOTS}/30-dark-workout
+- runFlow:
+    file: tab.yaml
+    env:
+      TAB: History
+- extendedWaitUntil:
+    visible: '.* × Squat \(Barbell\)'
+    timeout: 30000
+- takeScreenshot: ${SHOTS}/31-dark-history
+- tapOn:
+    text: '.* × Squat \(Barbell\)'
+    index: 0
+- extendedWaitUntil:
+    visible: "Sets"
+    timeout: 20000
+- takeScreenshot: ${SHOTS}/32-dark-workout-detail
+- back
+- runFlow:
+    file: tab.yaml
+    env:
+      TAB: Profile
+- extendedWaitUntil:
+    visible: "All time"
+    timeout: 20000
+- takeScreenshot: ${SHOTS}/33-dark-profile

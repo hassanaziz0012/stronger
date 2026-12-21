@@ -180,6 +180,15 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
+      - name: Upload the tour screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-shots-p${{ matrix.p }}-s${{ matrix.shard }}
+          path: ${{ runner.temp }}/e2e-out/*/shots
+          if-no-files-found: ignore
+          retention-days: 7
+
   cloud:
     runs-on: ubuntu-latest
     timeout-minutes: 30

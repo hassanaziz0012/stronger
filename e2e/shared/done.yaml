@@ -1,0 +1,7 @@
+# Leaves the finished screen (taps Done) and waits for the Workout tab. Nothing to pass.
+appId: ${APP_ID}
+---
+- tapOn: "Done"
+- extendedWaitUntil:
+    visible: "Start an empty workout|Resume"
+    timeout: 20000

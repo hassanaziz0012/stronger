@@ -1,0 +1,14 @@
+# Opens the app and waits for it to be ready. Nothing to pass.
+# On a fresh install the notification permission is already granted by run.sh (pm grant), so the
+# only thing a first launch can show is the home screen.
+appId: ${APP_ID}
+---
+- launchApp
+- runFlow:
+    when:
+      visible: "Allow"
+    commands:
+      - tapOn: "Allow"
+- extendedWaitUntil:
+    visible: "Start an empty workout|Resume"
+    timeout: 60000

@@ -1,0 +1,17 @@
+# Types a name into the live workout's name field (at the top of the editor).
+# env:
+#   WORKOUT_NAME  the name to give it, e.g. "My first workout"
+# The field holds one of the app's default names ("Morning Workout", "Evening Workout", ...) until
+# you type over it. Tapping the text puts the cursor where the tap lands (often mid-word), and
+# eraseText only deletes backwards, so move the cursor to the end first, then erase and type.
+appId: ${APP_ID}
+---
+- tapOn: "(Morning|Afternoon|Evening|Night) Workout"
+- repeat:
+    times: 20
+    commands:
+      - pressKey: Remote Dpad Right
+- eraseText: 30
+- inputText: ${WORKOUT_NAME}
+- hideKeyboard
+- assertVisible: ${WORKOUT_NAME}

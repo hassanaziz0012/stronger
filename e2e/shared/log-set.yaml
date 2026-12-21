@@ -1,0 +1,18 @@
+# Types weight and reps into one set and ticks it off.
+# env:
+#   EXERCISE  the exercise's name as a Maestro regex, e.g. 'Bench Press \(Barbell\)'
+#   SET       the set's number in that exercise (1, 2, 3, ...)
+#   WEIGHT    kg, e.g. 60
+#   REPS      e.g. 8
+# Ticking reads the numbers already typed; a blank set stays unticked when there is no history.
+appId: ${APP_ID}
+---
+- tapOn: '${EXERCISE} set ${SET} weight'
+- inputText: ${WEIGHT}
+- tapOn: '${EXERCISE} set ${SET} reps'
+- inputText: ${REPS}
+- hideKeyboard
+- tapOn: 'Complete ${EXERCISE} set ${SET}'
+- extendedWaitUntil:
+    visible: 'Mark ${EXERCISE} set ${SET} not done'
+    timeout: 15000

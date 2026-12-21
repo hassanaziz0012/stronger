@@ -1,0 +1,52 @@
+# 1. My first workout.
+# A brand new user logs one exercise and finishes. It proves the app installs, opens, saves and
+# shows a workout, so a completely broken build never reaches your phone.
+#
+# Fresh install. Start an empty workout, name it, add Bench Press (Barbell), enter 60 x 8, tick,
+# Finish. Expect "Workout complete" and 1 set, then the workout in History with 60 x 8.
+# Force-stop, reopen, and check it's still there.
+appId: ${APP_ID}
+---
+- runFlow: ../shared/launch.yaml
+- runFlow: ../shared/start-empty.yaml
+- runFlow:
+    file: ../shared/name-workout.yaml
+    env:
+      WORKOUT_NAME: "My first workout"
+- runFlow:
+    file: ../shared/add-exercise.yaml
+    env:
+      EXERCISE: 'Bench Press \(Barbell\)'
+      SEARCH: "Bench Press"
+- runFlow:
+    file: ../shared/log-set.yaml
+    env:
+      EXERCISE: 'Bench Press \(Barbell\)'
+      SET: 1
+      WEIGHT: 60
+      REPS: 8
+- runFlow: ../shared/finish-workout.yaml
+- assertVisible: "Workout complete"
+- assertVisible: "1"
+- assertVisible: "Sets"
+- runFlow: ../shared/done.yaml
+- runFlow:
+    file: ../shared/tab.yaml
+    env:
+      TAB: History
+- assertVisible: "My first workout"
+- assertVisible: '1 × Bench Press \(Barbell\)'
+- assertVisible: "60 kg × 8"
+# Force-stop and reopen: the workout is still there.
+- killApp
+- launchApp
+- extendedWaitUntil:
+    visible: "Start an empty workout"
+    timeout: 30000
+- runFlow:
+    file: ../shared/tab.yaml
+    env:
+      TAB: History
+- assertVisible: "My first workout"
+- assertVisible: '1 × Bench Press \(Barbell\)'
+- assertVisible: "60 kg × 8"

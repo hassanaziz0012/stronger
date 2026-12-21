@@ -277,6 +277,7 @@ fun ExerciseBlock(
 ) {
     val live = mode == EditorMode.Live
     val tracking = info?.tracking ?: TrackingType.WEIGHT_REPS
+    val exerciseName = info?.name ?: "Exercise"
     var menu by remember { mutableStateOf(false) }
     var editingNote by rememberSaveable { mutableStateOf(false) }
     var editingSticky by rememberSaveable { mutableStateOf(false) }
@@ -348,7 +349,7 @@ fun ExerciseBlock(
                             Text("Superset", style = MaterialTheme.typography.labelMediumEmphasized, color = MaterialTheme.colorScheme.tertiary)
                         }
                         Text(
-                            info?.name ?: "Exercise",
+                            exerciseName,
                             style = MaterialTheme.typography.titleMediumEmphasized,
                             color = MaterialTheme.colorScheme.primary,
                             maxLines = 2, overflow = TextOverflow.Ellipsis,
@@ -399,13 +400,17 @@ fun ExerciseBlock(
                         }
                     }
                     if (mode !is EditorMode.History) {
-                        TextButton(onClick = { dialog = ExerciseDialog.REST }) {
+                        val restLabel = if (restSeconds > 0) formatClock(restSeconds.toLong()) else "Off"
+                        TextButton(
+                            onClick = { dialog = ExerciseDialog.REST },
+                            modifier = Modifier.semantics { contentDescription = "Rest after $exerciseName, $restLabel" },
+                        ) {
                             Icon(Icons.Outlined.Timer, null, Modifier.size(18.dp))
                             Text(if (restSeconds > 0) " ${formatClock(restSeconds.toLong())}" else " Off", style = MaterialTheme.typography.labelLarge)
                         }
                     }
                     Box {
-                        IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, "Exercise options") }
+                        IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, "$exerciseName options") }
                         ExerciseMenu(
                             expanded = menu, onDismiss = { menu = false },
                             ex = ex, index = index, session = session, info = info, store = store,
@@ -462,7 +467,8 @@ fun ExerciseBlock(
                         val hint = target ?: hintFor(ex, i, previous)
                         val pausable = mode !is EditorMode.Template && canRestPause(set, tracking)
                         SetRow(
-                            set = set, label = label, tracking = tracking, settings = settings, mode = mode,
+                            set = set, label = label, number = i + 1, exerciseName = exerciseName,
+                            tracking = tracking, settings = settings, mode = mode,
                             previous = previousFor(ex, i, previous),
                             hint = hint,
                             targeted = target != null,
@@ -725,6 +731,9 @@ private fun ColumnHeaders(tracking: TrackingType, equipment: Equipment?, setting
 private fun SetRow(
     set: SessionSet,
     label: String,
+    /** The set's 1-based position in the exercise, which the labels use (the visible [label] can be a letter). */
+    number: Int,
+    exerciseName: String,
     tracking: TrackingType,
     settings: AppSettings,
     mode: EditorMode,
@@ -742,6 +751,8 @@ private fun SetRow(
 ) {
     val live = mode == EditorMode.Live
     val unit = settings.unit
+    // Read out by screen readers and found by the e2e tests; set numbers repeat between exercises, so the name is in it.
+    val spoken = "$exerciseName set $number"
     val haptics = LocalHapticFeedback.current
     val dismiss = rememberSwipeToDismissBoxState()
     var typeMenu by remember { mutableStateOf(false) }
@@ -778,7 +789,8 @@ private fun SetRow(
                     SetType.NORMAL -> MaterialTheme.colorScheme.onSurface
                 }
                 Box(
-                    Modifier.size(36.dp).clip(RoundedCornerShape(10.dp)).clickable { typeMenu = true },
+                    Modifier.size(36.dp).clip(RoundedCornerShape(10.dp)).clickable { typeMenu = true }
+                        .semantics { contentDescription = "$spoken type, ${set.type.label}" },
                     contentAlignment = Alignment.Center,
                 ) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -856,35 +868,35 @@ private fun SetRow(
             }
             when (tracking) {
                 TrackingType.WEIGHT_REPS -> {
-                    NumberCell(formatWeight(set.weightKg, unit), formatWeight(hint?.weightKg, unit), true, set.done && live, targeted, Modifier.weight(1f)) { t ->
+                    NumberCell(formatWeight(set.weightKg, unit), formatWeight(hint?.weightKg, unit), true, set.done && live, targeted, Modifier.weight(1f), label = "$spoken weight") { t ->
                         onChange { it.copy(weightKg = t.toDoubleOrNull()?.let(unit::toKg)) }
                     }
-                    NumberCell(set.straightReps?.toString() ?: "", hint?.reps?.toString() ?: "", false, set.done && live, targeted, Modifier.weight(1f)) { t ->
+                    NumberCell(set.straightReps?.toString() ?: "", hint?.reps?.toString() ?: "", false, set.done && live, targeted, Modifier.weight(1f), label = "$spoken reps") { t ->
                         onChange { it.withStraightReps(t.toIntOrNull()) }
                     }
                 }
-                TrackingType.REPS -> NumberCell(set.straightReps?.toString() ?: "", hint?.reps?.toString() ?: "", false, set.done && live, targeted, Modifier.weight(1f)) { t ->
+                TrackingType.REPS -> NumberCell(set.straightReps?.toString() ?: "", hint?.reps?.toString() ?: "", false, set.done && live, targeted, Modifier.weight(1f), label = "$spoken reps") { t ->
                     onChange { it.withStraightReps(t.toIntOrNull()) }
                 }
                 TrackingType.DURATION -> {
                     NumberCell(
                         secondsToDigits(set.seconds), hint?.seconds?.let { formatClock(it.toLong()) } ?: "", false, set.done && live, targeted,
-                        Modifier.weight(1f), transformation = MinSecTransformation, same = { a, b -> digitsToSeconds(a) == digitsToSeconds(b) },
+                        Modifier.weight(1f), label = "$spoken time", transformation = MinSecTransformation, same = { a, b -> digitsToSeconds(a) == digitsToSeconds(b) },
                     ) { t -> onChange { it.copy(seconds = digitsToSeconds(t)) } }
                     if (live) Box(Modifier.width(36.dp), contentAlignment = Alignment.Center) {
                         if (onTime != null) IconButton(onClick = onTime, modifier = Modifier.size(36.dp)) {
                             Icon(
-                                if (timing) Icons.Filled.Timer else Icons.Outlined.Timer, "Time this set",
+                                if (timing) Icons.Filled.Timer else Icons.Outlined.Timer, "$spoken timer",
                                 tint = if (timing) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
                     }
                 }
                 TrackingType.DISTANCE_DURATION -> {
-                    NumberCell(set.distanceKm?.clean() ?: "", hint?.distanceKm?.clean() ?: "", true, set.done && live, targeted, Modifier.weight(1f)) { t ->
+                    NumberCell(set.distanceKm?.clean() ?: "", hint?.distanceKm?.clean() ?: "", true, set.done && live, targeted, Modifier.weight(1f), label = "$spoken distance") { t ->
                         onChange { it.copy(distanceKm = t.toDoubleOrNull()) }
                     }
-                    NumberCell(set.seconds?.let { (it / 60.0).clean() } ?: "", hint?.seconds?.let { (it / 60.0).clean() } ?: "", true, set.done && live, targeted, Modifier.weight(1f)) { t ->
+                    NumberCell(set.seconds?.let { (it / 60.0).clean() } ?: "", hint?.seconds?.let { (it / 60.0).clean() } ?: "", true, set.done && live, targeted, Modifier.weight(1f), label = "$spoken time") { t ->
                         onChange { it.copy(seconds = t.toDoubleOrNull()?.let { m -> (m * 60).roundToInt() }) }
                     }
                 }
@@ -908,7 +920,7 @@ private fun SetRow(
                         checkedContentColor = MaterialTheme.colorScheme.onPrimary,
                     ),
                     modifier = Modifier.size(44.dp, 36.dp),
-                ) { Icon(Icons.Filled.Check, if (set.done) "Mark set not done" else "Complete set") }
+                ) { Icon(Icons.Filled.Check, if (set.done) "Mark $spoken not done" else "Complete $spoken") }
             }
         }
     }
@@ -1028,6 +1040,8 @@ private fun NumberCell(
     done: Boolean,
     targeted: Boolean,
     modifier: Modifier = Modifier,
+    /** What this box holds, such as "Bench Press set 2 weight"; read out by screen readers and found by the e2e tests. */
+    label: String,
     transformation: VisualTransformation = VisualTransformation.None,
     /** Whether the typed text already means [value], so it's left alone while typing. */
     same: (String, String) -> Boolean = { a, b -> a.toDoubleOrNull() == b.toDoubleOrNull() },
@@ -1066,7 +1080,7 @@ private fun NumberCell(
             imeAction = ImeAction.Next,
         ),
         visualTransformation = transformation,
-        modifier = modifier.onFocusChanged { f ->
+        modifier = modifier.semantics { contentDescription = label }.onFocusChanged { f ->
             // Leaving tidies what was typed into its usual form, like 90 into 1:30.
             if (!f.isFocused && field.text != value && same(field.text, value)) field = TextFieldValue(value, TextRange(value.length))
             if (f.isFocused && !selectingAll && field.text.isNotEmpty()) {

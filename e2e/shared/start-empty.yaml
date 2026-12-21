@@ -1,0 +1,8 @@
+# Starts an empty live workout from the Workout tab (run launch.yaml first).
+# Ends on the live workout screen. Nothing to pass.
+appId: ${APP_ID}
+---
+- tapOn: "Start an empty workout"
+- extendedWaitUntil:
+    visible: '.*Add exercises'
+    timeout: 20000

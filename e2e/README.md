@@ -1,0 +1,132 @@
+# End-to-end tests
+
+The phone tests live in `e2e/flows/`, one Maestro flow per test (`NN-name.yaml`), plus an optional
+`NN-name.sh` when a test needs the host (a server, an app kill, an install). The plan behind them
+is [`E2E_tests.md`](../E2E_tests.md).
+
+## Run one test
+
+- **On GitHub:** Actions → **E2E** → *Run workflow*, type the test number in `tests` (`05`, or
+  `05 13`), set `repeat` to run the whole selection several times. Leave `tests` empty for every
+  test except 23 and 24. The workflow also runs on every pull request and on pushes to `master`.
+  The **e2e** job is the single check to require for merges.
+- **Locally:** you can only do this on a machine with an emulator that has KVM (never the Pixel;
+  `run.sh` refuses any serial that is not `emulator-*` with `ro.kernel.qemu=1`).
+
+  ```bash
+  ./gradlew assembleE2e --no-daemon
+  e2e/run.sh 01            # one test
+  e2e/run.sh               # everything present, except 23 and 24
+  ```
+
+  Needs `adb`, `maestro` (2.14.0 on CI), `python3` and `curl` on `PATH`. `E2E_APK`, `E2E_SERIAL` and `E2E_OUT` (default `e2e/out`) are overridable.
+
+Each test gets a fresh install of `app.stronger.e2e`, the notification permission granted, its
+logcat cleared, then runs. It fails on a Maestro failure **or** a crash/ANR naming the app in
+logcat. Nothing is retried. On failure `$E2E_OUT/NN/` holds `run.log`, `junit.xml`, `screen.png`,
+`logcat.txt`, `hierarchy.txt` (one line per node with text, description or id, plus bounds and
+enabled/checked/selected: that is how to see the screen when reading a failure) and Maestro's
+`maestro/` debug output. Every test also writes `$E2E_OUT/NN/junit.xml`, and the summary table is
+printed and appended to the job summary.
+
+## Layout
+
+```
+e2e/
+  run.sh      the runner (device guard, fresh install, logcat, JUnit, artifacts, summary)
+  lib.sh      adb_, fresh_app, put_seed, flow, worker_start/stop, api, wait_until, expect_*
+  shared/     the repeated steps, as sub-flows
+  flows/      NN-name.yaml (Maestro) and optionally NN-name.sh
+  seed.py     writes a version 3 backup; scenarios in seeds/
+```
+
+## Adding a test
+
+1. Add `e2e/flows/NN-name.yaml`. If it needs the host, add `e2e/flows/NN-name.sh` instead; it is
+   sourced by `run.sh` with `lib.sh` already loaded, and running under `set -e`.
+2. If it needs seeded history, put `# seed: <scenario>` in the YAML header (the first lines,
+   before `---`). `run.sh` runs `python3 e2e/seed.py <scenario>` and pushes the file to
+   `/sdcard/Download/stronger-seed.json` before the flow. The flow then does
+   `runFlow: ../shared/restore-seed.yaml`.
+3. Prefer the shared flows below. Use `extendedWaitUntil` on specific text instead of sleeps:
+   the app has endless clocks, so `waitForAnimationToEnd` never returns.
+4. Check the syntax without a device: `maestro check-syntax e2e/flows/*.yaml e2e/shared/*.yaml`.
+
+### Shared flows and their parameters
+
+| File | Parameters | What it does |
+|---|---|---|
+| `shared/launch.yaml` | — | `launchApp` and waits for the Workout home screen |
+| `shared/start-empty.yaml` | — | taps *Start an empty workout*, waits for the editor |
+| `shared/name-workout.yaml` | `WORKOUT_NAME` | replaces the default workout name at the top of the editor |
+| `shared/add-exercise.yaml` | `EXERCISE`, `SEARCH` | opens the picker, searches `SEARCH`, picks `EXERCISE`, taps *Add 1 exercise* |
+| `shared/log-set.yaml` | `EXERCISE`, `SET`, `WEIGHT`, `REPS` | types the weight and reps of set `SET` and ticks it |
+| `shared/finish-workout.yaml` | — | *Finish*, confirms the dialog, waits for *Workout complete* / *New records!* |
+| `shared/done.yaml` | — | taps *Done* on the finished screen, waits for the Workout tab |
+| `shared/tab.yaml` | `TAB` | taps a bottom tab: `Profile`, `History`, `Workout`, `Exercises` |
+| `shared/go-to-settings.yaml` | — | Profile → Settings |
+| `shared/restore-seed.yaml` | — | Settings → *Restore a backup* → the real file picker → *Downloads* → `stronger-seed.json` → confirm → waits for *Restored* |
+
+`EXERCISE` is a Maestro text selector, which is a **full-match regex**. Escape regex characters:
+in YAML write `'Bench Press \(Barbell\)'`; in a `.sh` use `"$(rx 'Bench Press (Barbell)')"`.
+`SEARCH` is the plain text typed into the picker's search box to narrow the list.
+
+```yaml
+- runFlow:
+    file: ../shared/add-exercise.yaml
+    env:
+      EXERCISE: 'Bench Press \(Barbell\)'
+      SEARCH: "Bench Press"
+```
+
+## lib.sh
+
+For `.sh` tests (all shell helpers run against `adb -s "$E2E_SERIAL"` only):
+
+- `adb_ ...` — adb with the emulator serial.
+- `fresh_app` / `app_clear` — uninstall+install `app.stronger.e2e` (or wipe its data), grant
+  `POST_NOTIFICATIONS`.
+- `put_seed <scenario>` — generate a seed and push it to `/sdcard/Download/stronger-seed.json`.
+- `flow <file> [-e K=V ...]` — run a Maestro flow (always passes `-e APP_ID=...`).
+- `worker_start` / `worker_stop` — run the real Worker from `cloud/` locally on port 8787 with
+  made-up tokens (`e2e-sync-token`, `e2e-edit-token`, `e2e-read-token`), a fresh `--persist-to`
+  temp dir and `wrangler d1 migrations apply stronger --local`. The phone reaches it at
+  `$E2E_WORKER_PHONE_URL` (`http://10.0.2.2:8787`), the host at `$E2E_WORKER_LOCAL_URL`. Never
+  `--remote`, never `npm run migrate`, never `cloud/.secrets`.
+- `api <METHOD> <path> [json]` — call the local Worker with the sync (write) token; set
+  `E2E_API_TOKEN=$E2E_READ_TOKEN` (or the edit token) for other scopes.
+- `wait_until <seconds> <command...>` — retry a command once a second until it succeeds.
+- `expect_eq`, `expect_contains`, `expect_file_contains`, `expect_json`, `expect_screen <regex>
+  [timeout]`, `fail` — assertions that print what was expected and return non-zero.
+- `rx '<text>'` — escape text for a Maestro selector; `hierarchy_text`, `screenshot <file>`,
+  `logcat_save <file>`, `logcat_clear`, `logcat_crash <file>`, `app_stop`, `app_start`.
+
+## Gotchas
+
+- Only emulators. `run.sh` aborts unless the serial starts with `emulator-` and
+  `ro.kernel.qemu` is 1. Never run any of this against the Pixel.
+- Never run `npm run migrate`, `npm run deploy` or anything with `--remote`; `worker_start` uses
+  only `--local` and its own `--persist-to` directory. Never read `cloud/.secrets`.
+- Maestro text selectors are full-match regexes and match `contentDescription` too. Parentheses
+  in exercise names must be escaped (`Bench Press \(Barbell\)`). Shared flows pass the escape
+  through single-quoted YAML so the backslash survives.
+- The tick button's description is `Complete <exercise> set <n>` and `Mark <exercise> set <n> not
+  done` once ticked; the number cells are `<exercise> set <n> weight` / `... reps`.
+- A blank set can't be ticked with no history to fill it from: type the numbers first.
+- The workout name field holds a default name (`Morning Workout`, `Afternoon Workout`, ...)
+  until typed over; `name-workout.yaml` taps that text. Finishing replaces a default name with
+  what was trained, but keeps a name you typed.
+- Words repeat: `Finish` is on the toolbar and in the dialog, `History` is a tab and a title.
+  Search or filter before tapping something that can appear twice.
+- `Add exercises` in the editor has two leading spaces in its text; match it as `.*Add exercises`.
+- Restore goes through the real Android file picker: the picker opens on Recent, so the flow
+  opens the roots drawer (`Show roots`) and taps `Downloads`.
+- The restore result is a dialog titled `Restored` with an `OK` button (not a toast).
+- The exercise picker's *Add 1 exercise* button is an `ExtendedFloatingActionButton` whose text is
+  missing from the accessibility hierarchy, so `add-exercise.yaml` hides the keyboard and taps
+  the bottom-right corner (`76%,92%`) by position.
+- Default `worker_start` creates `cloud/dist/index.html` if the web app hasn't been built
+  (`dist/` is gitignored); tests 21 and 22 need the real `npm run build`.
+- Animations are disabled on the emulator by the workflow and `run.sh`, but clocks tick forever,
+  so wait on text, never on idle.
+- `e2e/out/` is not gitignored; on CI it goes to `$RUNNER_TEMP/e2e-out`. Clean it up locally.

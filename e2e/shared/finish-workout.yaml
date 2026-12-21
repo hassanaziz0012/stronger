@@ -1,0 +1,17 @@
+# Finishes the live workout: Finish, confirm the dialog, wait for the finished screen.
+# Ends on the finished screen ("Workout complete" or "New records!"). Nothing to pass.
+# Run done.yaml next to leave it, or assert something on it first.
+appId: ${APP_ID}
+---
+- tapOn: "Finish"
+- extendedWaitUntil:
+    visible: 'Finish workout\?|Nothing logged yet'
+    timeout: 20000
+# The toolbar also says Finish behind the dialog; pick the dialog's button under the title.
+- tapOn:
+    text: "Finish"
+    below:
+      text: 'Finish workout\?'
+- extendedWaitUntil:
+    visible: "Workout complete|New records!"
+    timeout: 30000

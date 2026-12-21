@@ -1,0 +1,5 @@
+# Taps a bottom-bar tab. env: TAB = Profile | History | Workout | Exercises
+# (The tab bar is only visible on the four tab screens.)
+appId: ${APP_ID}
+---
+- tapOn: ${TAB}

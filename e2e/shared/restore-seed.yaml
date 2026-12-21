@@ -1,0 +1,35 @@
+# Restores the seed put on the phone by run.sh (`# seed: <scenario>` in the flow header) through
+# the app's own Settings > Restore a backup and Android's file picker.
+# Nothing to pass. The file is always /sdcard/Download/stronger-seed.json (put there by put_seed).
+# Ends back on Settings after confirming the "Restored" message.
+appId: ${APP_ID}
+---
+- runFlow: go-to-settings.yaml
+- scrollUntilVisible:
+    element: "Restore a backup"
+    direction: DOWN
+    timeout: 30000
+- tapOn: "Restore a backup"
+# Android's DocumentsUI picker opens on Recent; the pushed file is only under Downloads.
+- extendedWaitUntil:
+    visible: "Show roots|Downloads"
+    timeout: 20000
+- runFlow:
+    when:
+      visible: "Show roots"
+    commands:
+      - tapOn: "Show roots"
+- tapOn: "Downloads"
+- extendedWaitUntil:
+    visible: "stronger-seed.json"
+    timeout: 20000
+- tapOn: "stronger-seed.json"
+- extendedWaitUntil:
+    visible: 'Restore this backup\?'
+    timeout: 20000
+- tapOn: "Restore"
+- extendedWaitUntil:
+    visible: "Restored"
+    timeout: 60000
+- assertVisible: '.* are back\.'
+- tapOn: "OK"

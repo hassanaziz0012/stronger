@@ -1,0 +1,7 @@
+# Ticks one set that already has numbers (typed, or filled from last time). env: EXERCISE (regex), SET.
+appId: ${APP_ID}
+---
+- tapOn: 'Complete ${EXERCISE} set ${SET}'
+- extendedWaitUntil:
+    visible: 'Mark ${EXERCISE} set ${SET} not done'
+    timeout: 15000

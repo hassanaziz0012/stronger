@@ -1,0 +1,20 @@
+# Like add-exercise.yaml, for a timed exercise (Plank): its first set has a "time" box, not weight.
+# env: EXERCISE (Maestro regex, e.g. 'Plank'), SEARCH (plain text for the picker's search box).
+appId: ${APP_ID}
+---
+- tapOn: '.*Add exercises'
+- extendedWaitUntil:
+    visible: "Add exercises"
+    timeout: 20000
+- tapOn: "Search exercises"
+- inputText: ${SEARCH}
+- extendedWaitUntil:
+    visible: '${EXERCISE}'
+    timeout: 20000
+- tapOn: '${EXERCISE}'
+- hideKeyboard
+- tapOn:
+    point: "76%,92%"
+- extendedWaitUntil:
+    visible: '${EXERCISE} set 1 time'
+    timeout: 20000

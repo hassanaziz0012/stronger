@@ -1,0 +1,57 @@
+# seed: progress
+# 12. The app tells me to add weight.
+# Bench Press has a rep range of 8-12 and last time was 3 x 12 at 60 kg. Today it says "Ready to
+# progress" and suggests 62.5 x 8. Log 62.5 x 8 on every set and finish. The next workout
+# suggests 62.5 x 9 (same weight, one more rep) and no longer says "Ready to progress".
+appId: ${APP_ID}
+---
+- runFlow: ../shared/restore-and-go-home.yaml
+- runFlow: ../shared/start-empty.yaml
+- runFlow:
+    file: ../shared/add-exercise.yaml
+    env:
+      EXERCISE: 'Bench Press \(Barbell\)'
+      SEARCH: "Bench Press"
+- extendedWaitUntil:
+    visible: '.*Ready to progress.*'
+    timeout: 20000
+- assertVisible: '.*Ready to progress · \+2\.5 kg.*'
+# The suggestion sits in the blank boxes of set 1: 62.5 kg x 8.
+- assertVisible: '60 × 12'
+- assertVisible: '62\.5'
+- assertVisible: '8'
+# Log 62.5 x 8 on all three sets and finish.
+- runFlow:
+    file: ../shared/log-set.yaml
+    env:
+      EXERCISE: 'Bench Press \(Barbell\)'
+      SET: 1
+      WEIGHT: 62.5
+      REPS: 8
+- runFlow:
+    file: ../shared/log-set.yaml
+    env:
+      EXERCISE: 'Bench Press \(Barbell\)'
+      SET: 2
+      WEIGHT: 62.5
+      REPS: 8
+- runFlow:
+    file: ../shared/log-set.yaml
+    env:
+      EXERCISE: 'Bench Press \(Barbell\)'
+      SET: 3
+      WEIGHT: 62.5
+      REPS: 8
+- runFlow: ../shared/finish-workout.yaml
+- runFlow: ../shared/done.yaml
+# Next workout: still 62.5 kg, one more rep, and the nudge to add weight is gone.
+- runFlow: ../shared/start-empty.yaml
+- runFlow:
+    file: ../shared/add-exercise.yaml
+    env:
+      EXERCISE: 'Bench Press \(Barbell\)'
+      SEARCH: "Bench Press"
+- assertVisible: '62\.5 × 8'
+- assertVisible: '62\.5'
+- assertVisible: '9'
+- assertNotVisible: '.*Ready to progress.*'

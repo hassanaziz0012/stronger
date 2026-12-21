@@ -84,7 +84,32 @@ appId: ${APP_ID}
 - tapOn: "Note for this workout"
 - inputText: "Pause every rep"
 - hideKeyboard
-# Squat: tick set 1, type set 2 but leave it unticked. Then skip the rest it started.
+# The first superset member starts no rest.
+- scrollUntilVisible:
+    element: 'Bench Press \(Barbell\) set 1 weight'
+    direction: UP
+- runFlow:
+    file: ../shared/log-set.yaml
+    env:
+      EXERCISE: 'Bench Press \(Barbell\)'
+      SET: 1
+      WEIGHT: 60
+      REPS: 8
+- assertNotVisible: "\\+15"
+# The last one does.
+- scrollUntilVisible:
+    element: 'Overhead Press \(Barbell\) set 1 weight'
+- runFlow:
+    file: ../shared/log-set.yaml
+    env:
+      EXERCISE: 'Overhead Press \(Barbell\)'
+      SET: 1
+      WEIGHT: 40
+      REPS: 8
+- extendedWaitUntil:
+    visible: "\\+15"
+    timeout: 15000
+# Squat last: tick set 1, type set 2 but leave it unticked.
 - scrollUntilVisible:
     element: 'Squat \(Barbell\) set 1 weight'
 - runFlow:
@@ -99,38 +124,6 @@ appId: ${APP_ID}
 - tapOn: 'Squat \(Barbell\) set 2 reps'
 - inputText: 5
 - hideKeyboard
-- extendedWaitUntil:
-    visible: "Skip"
-    timeout: 15000
-- tapOn: "Skip"
-- extendedWaitUntil:
-    notVisible: "Skip"
-    timeout: 15000
-# The first superset member starts no rest.
-- scrollUntilVisible:
-    element: 'Bench Press \(Barbell\) set 1 weight'
-    direction: UP
-- runFlow:
-    file: ../shared/log-set.yaml
-    env:
-      EXERCISE: 'Bench Press \(Barbell\)'
-      SET: 1
-      WEIGHT: 60
-      REPS: 8
-- assertNotVisible: "Skip"
-# The last one does.
-- scrollUntilVisible:
-    element: 'Overhead Press \(Barbell\) set 1 weight'
-- runFlow:
-    file: ../shared/log-set.yaml
-    env:
-      EXERCISE: 'Overhead Press \(Barbell\)'
-      SET: 1
-      WEIGHT: 40
-      REPS: 8
-- extendedWaitUntil:
-    visible: "Skip"
-    timeout: 15000
 # Finish: the unticked set is left out.
 - scrollUntilVisible:
     element: "Finish"

@@ -21,7 +21,7 @@ appId: ${APP_ID}
     file: ../shared/add-exercise.yaml
     env:
       EXERCISE: 'Squat \(Barbell\)'
-      SEARCH: "Squat"
+      SEARCH: "Squat (Barbell)"
 - tapOn: '.*Add set'
 - extendedWaitUntil:
     visible: 'Complete Squat \(Barbell\) set 2'
@@ -30,12 +30,12 @@ appId: ${APP_ID}
     file: ../shared/add-exercise.yaml
     env:
       EXERCISE: 'Bench Press \(Barbell\)'
-      SEARCH: "Bench Press"
+      SEARCH: "Bench Press (Barbell)"
 - runFlow:
     file: ../shared/add-exercise.yaml
     env:
       EXERCISE: 'Deadlift \(Barbell\)'
-      SEARCH: "Deadlift"
+      SEARCH: "Deadlift (Barbell)"
 # Delete Squat's second set, then take it back with Undo.
 - tapOn: 'Squat \(Barbell\) set 2 type, .*'
 - tapOn: "Delete set"
@@ -54,7 +54,7 @@ appId: ${APP_ID}
     visible: "Search exercises"
     timeout: 20000
 - tapOn: "Search exercises"
-- inputText: "Overhead Press"
+- inputText: "Overhead Press (Barbell)"
 - extendedWaitUntil:
     visible: 'Overhead Press \(Barbell\)'
     timeout: 20000

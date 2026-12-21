@@ -9,6 +9,10 @@ appId: ${APP_ID}
 ---
 - runFlow: ../shared/launch.yaml
 - runFlow: ../shared/restore-seed.yaml
+- tapOn: "Back"
+- extendedWaitUntil:
+    visible: "Settings"
+    timeout: 20000
 - runFlow:
     file: ../shared/tab.yaml
     env:
@@ -22,7 +26,7 @@ appId: ${APP_ID}
     file: ../shared/add-exercise.yaml
     env:
       EXERCISE: 'Overhead Press \(Barbell\)'
-      SEARCH: "Overhead Press"
+      SEARCH: "Overhead Press (Barbell)"
 - runFlow:
     file: ../shared/log-set.yaml
     env:

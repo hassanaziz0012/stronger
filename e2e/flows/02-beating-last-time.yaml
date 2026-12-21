@@ -10,6 +10,10 @@ appId: ${APP_ID}
 ---
 - runFlow: ../shared/launch.yaml
 - runFlow: ../shared/restore-seed.yaml
+- tapOn: "Back"
+- extendedWaitUntil:
+    visible: "Settings"
+    timeout: 20000
 - runFlow:
     file: ../shared/tab.yaml
     env:
@@ -23,7 +27,7 @@ appId: ${APP_ID}
     file: ../shared/add-exercise.yaml
     env:
       EXERCISE: 'Bench Press \(Barbell\)'
-      SEARCH: "Bench Press"
+      SEARCH: "Bench Press (Barbell)"
 # Last session had two sets of 100 x 5, so two blank sets show it as Previous.
 - assertVisible: "100 × 5"
 # Ticking a blank set fills it from last time.
@@ -60,7 +64,7 @@ appId: ${APP_ID}
     env:
       TAB: Exercises
 - tapOn: "Search exercises"
-- inputText: "Bench Press"
+- inputText: "Bench Press (Barbell)"
 - hideKeyboard
 - tapOn: 'Bench Press \(Barbell\)'
 - tapOn: "Records"

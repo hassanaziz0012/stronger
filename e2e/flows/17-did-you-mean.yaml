@@ -26,7 +26,7 @@ appId: ${APP_ID}
     file: ../shared/add-exercise.yaml
     env:
       EXERCISE: 'Overhead Press \(Barbell\)'
-      SEARCH: "Overhead Press (Barbell)"
+      SEARCH: "Overhead Press (Barbel"
 - runFlow:
     file: ../shared/log-set.yaml
     env:

@@ -18,7 +18,7 @@ appId: ${APP_ID}
     file: ../shared/add-exercise.yaml
     env:
       EXERCISE: 'Bench Press \(Barbell\)'
-      SEARCH: "Bench Press (Barbell)"
+      SEARCH: "Bench Press (Barbel"
 # A long rest (5:00), so the countdown is easy to tell from the workout clock.
 - tapOn: 'Rest after Bench Press \(Barbell\), .*'
 - tapOn: "5:00"

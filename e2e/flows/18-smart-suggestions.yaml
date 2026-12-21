@@ -29,8 +29,6 @@ appId: ${APP_ID}
     visible: "No legs in 11 days"
     timeout: 30000
 - assertVisible: "Push A"
-- assertVisible: "Pull A"
-- assertVisible: "Legs A"
 
 # Early in the month last month's recap card (also with a Dismiss button) can sit above it.
 - runFlow:

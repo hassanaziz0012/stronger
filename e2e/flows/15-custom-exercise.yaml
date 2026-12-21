@@ -1,0 +1,167 @@
+# 15. My own exercise.
+# You create a custom exercise, use it, then delete it. It checks that old workouts keep their names
+# and numbers after an exercise is removed.
+#
+# Create "Cable Zebra Fly" and check it guesses Cable and Chest. Find it by search and by body-part
+# filter. Log it, then delete it. Check it's gone from the list and the picker but still named in
+# History.
+appId: ${APP_ID}
+---
+- runFlow: ../shared/launch.yaml
+- runFlow:
+    file: ../shared/tab.yaml
+    env:
+      TAB: Exercises
+- runFlow:
+    when:
+      visible: "Clear search"
+    commands:
+      - tapOn: "Clear search"
+
+# --- Create it from a search that finds nothing; the app guesses Chest and Cable ---
+- tapOn: "Search exercises"
+- inputText: "Cable Zebra Fly"
+- extendedWaitUntil:
+    visible: 'Create "Cable Zebra Fly"'
+    timeout: 20000
+- tapOn: 'Create "Cable Zebra Fly"'
+- extendedWaitUntil:
+    visible: "Body part and category filled in from the name"
+    timeout: 20000
+- assertVisible:
+    text: "Chest"
+    selected: true
+- assertVisible:
+    text: "Cable"
+    selected: true
+- tapOn: "Save"
+# Saving opens the new exercise's page.
+- extendedWaitUntil:
+    visible: "No history yet|Not done yet"
+    timeout: 20000
+- assertVisible: "Cable Zebra Fly"
+- tapOn: "Back"
+
+# --- Find it by search, then by body part ---
+- extendedWaitUntil:
+    visible: "Search exercises|Clear search"
+    timeout: 20000
+- runFlow:
+    when:
+      visible: "Clear search"
+    commands:
+      - tapOn: "Clear search"
+- tapOn: "Search exercises"
+- inputText: "Zebra"
+- extendedWaitUntil:
+    visible: "Cable Zebra Fly"
+    timeout: 20000
+- tapOn: "Clear search"
+- tapOn: "Chest"
+- scrollUntilVisible:
+    element: "Cable Zebra Fly"
+    direction: DOWN
+    timeout: 30000
+- tapOn: "All"
+
+# --- Log it in a workout ---
+- runFlow:
+    file: ../shared/tab.yaml
+    env:
+      TAB: Workout
+- runFlow: ../shared/start-empty.yaml
+- runFlow:
+    file: ../shared/name-workout.yaml
+    env:
+      WORKOUT_NAME: "Zebra day"
+- runFlow:
+    file: ../shared/add-exercise.yaml
+    env:
+      EXERCISE: 'Cable Zebra Fly'
+      SEARCH: "Zebra"
+- runFlow:
+    file: ../shared/log-set.yaml
+    env:
+      EXERCISE: 'Cable Zebra Fly'
+      SET: 1
+      WEIGHT: 20
+      REPS: 10
+- runFlow: ../shared/finish-workout.yaml
+- runFlow: ../shared/done.yaml
+
+# --- Delete it from its page ---
+- runFlow:
+    file: ../shared/tab.yaml
+    env:
+      TAB: Exercises
+- runFlow:
+    when:
+      visible: "Clear search"
+    commands:
+      - tapOn: "Clear search"
+- tapOn: "Search exercises"
+- inputText: "Zebra"
+- extendedWaitUntil:
+    visible: "Cable Zebra Fly"
+    timeout: 20000
+- tapOn: "Cable Zebra Fly"
+- extendedWaitUntil:
+    visible: "Records"
+    timeout: 20000
+- tapOn: "More"
+- tapOn: "Delete exercise"
+- extendedWaitUntil:
+    visible: 'Delete Cable Zebra Fly\?'
+    timeout: 20000
+- tapOn: "Delete"
+
+# --- Gone from the list ... ---
+- extendedWaitUntil:
+    visible: "Search exercises|Clear search"
+    timeout: 20000
+- runFlow:
+    when:
+      visible: "Clear search"
+    commands:
+      - tapOn: "Clear search"
+- tapOn: "Search exercises"
+- inputText: "Cable"
+- extendedWaitUntil:
+    visible: "Cable Crossover"
+    timeout: 20000
+- assertNotVisible: "Cable Zebra Fly"
+- tapOn: "Clear search"
+
+# --- ... and from the picker ---
+- runFlow:
+    file: ../shared/tab.yaml
+    env:
+      TAB: Workout
+- runFlow: ../shared/start-empty.yaml
+- tapOn: '.*Add exercises'
+- extendedWaitUntil:
+    visible: "Search exercises"
+    timeout: 20000
+- tapOn: "Search exercises"
+- inputText: "Cable"
+- extendedWaitUntil:
+    visible: "Cable Crossover"
+    timeout: 20000
+- assertNotVisible: "Cable Zebra Fly"
+- tapOn: "Close"
+- tapOn: "Cancel workout"
+- tapOn:
+    text: "Cancel workout"
+    below: "Cancel workout\\?"
+
+# --- Still named, with its numbers, in History ---
+- extendedWaitUntil:
+    visible: "Start an empty workout"
+    timeout: 20000
+- runFlow:
+    file: ../shared/tab.yaml
+    env:
+      TAB: History
+- assertVisible: "Zebra day"
+- assertVisible: '1 × Cable Zebra Fly'
+- assertVisible: "20 kg × 10"

@@ -1,0 +1,29 @@
+# Adds one exercise through the picker when the editor may be taller than the screen (a template
+# with sections): the new exercise can land below the fold, so this scrolls to it at the end.
+# Like add-exercise.yaml, but it waits for the picker to close, then scrolls to the first set.
+# env:
+#   EXERCISE  the exercise's full name as a Maestro regex, e.g. 'Bench Press \(Barbell\)'
+#   SEARCH    plain text to type into the picker's search box
+# The exercise goes into the last section (or where the tapped "Add exercises" belongs).
+appId: ${APP_ID}
+---
+- tapOn: '.*Add exercises'
+- extendedWaitUntil:
+    visible: "Search exercises"
+    timeout: 20000
+- tapOn: "Search exercises"
+- inputText: ${SEARCH}
+- extendedWaitUntil:
+    visible: '${EXERCISE}'
+    timeout: 20000
+- tapOn: '${EXERCISE}'
+- hideKeyboard
+- tapOn:
+    point: "76%,92%"
+- extendedWaitUntil:
+    notVisible: "Search exercises"
+    timeout: 20000
+- scrollUntilVisible:
+    element: '${EXERCISE} set 1 weight'
+    direction: DOWN
+    timeout: 30000

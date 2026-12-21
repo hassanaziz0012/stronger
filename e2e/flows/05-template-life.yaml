@@ -1,0 +1,172 @@
+# 5. The life of a template.
+# You build a routine with sections, train from it, and save today's numbers back into it. It
+# protects your routines from being scrambled or overwritten.
+#
+# Create a template with two sections and an exercise in each. Start it and check the sections
+# show. Log sets, finish, and tap "Update template with today's sets". Reopen it and check the new
+# numbers and both sections. Duplicate it, delete the copy, and check the original remains.
+appId: ${APP_ID}
+---
+- runFlow: ../shared/launch.yaml
+
+# --- Build the template: two sections, an exercise in each ---
+- tapOn: "New template"
+- extendedWaitUntil:
+    visible: "Template name"
+    timeout: 20000
+- tapOn: "Template name"
+- inputText: "Push day"
+- hideKeyboard
+- assertVisible: "Push day"
+
+- tapOn: '.*Add section'
+- extendedWaitUntil:
+    visible: "New section"
+    timeout: 20000
+- inputText: "Heavy lifts"
+- tapOn:
+    text: "Save"
+    below: "New section"
+- extendedWaitUntil:
+    visible: "Heavy lifts"
+    timeout: 20000
+- runFlow:
+    file: ../shared/add-exercise-below.yaml
+    env:
+      EXERCISE: 'Bench Press \(Barbell\)'
+      SEARCH: "Bench Press"
+
+- scrollUntilVisible:
+    element: '.*Add section'
+    direction: DOWN
+    timeout: 30000
+- tapOn: '.*Add section'
+- extendedWaitUntil:
+    visible: "New section"
+    timeout: 20000
+- inputText: "Finisher"
+- tapOn:
+    text: "Save"
+    below: "New section"
+- extendedWaitUntil:
+    visible: "Finisher"
+    timeout: 20000
+- runFlow:
+    file: ../shared/add-exercise-below.yaml
+    env:
+      EXERCISE: 'Lateral Raise \(Dumbbell\)'
+      SEARCH: "Lateral Raise"
+
+- tapOn: "Save"
+- extendedWaitUntil:
+    visible: "Heavy lifts · Finisher"
+    timeout: 20000
+- assertVisible: "Push day"
+
+# --- Start it: both sections show in the live workout ---
+- tapOn: "Push day"
+- extendedWaitUntil:
+    visible: ".*Start workout"
+    timeout: 20000
+- assertVisible: "Heavy lifts"
+- assertVisible: "Finisher"
+- tapOn: ".*Start workout"
+- extendedWaitUntil:
+    visible: 'Bench Press \(Barbell\) set 1 weight'
+    timeout: 20000
+- assertVisible: "Heavy lifts"
+- assertVisible: "0 of 3 sets"
+
+# --- Log one set in each section, finish, save the numbers back ---
+- runFlow:
+    file: ../shared/log-set.yaml
+    env:
+      EXERCISE: 'Bench Press \(Barbell\)'
+      SET: 1
+      WEIGHT: 60
+      REPS: 8
+- scrollUntilVisible:
+    element: 'Lateral Raise \(Dumbbell\) set 1 weight'
+    direction: DOWN
+    timeout: 30000
+- runFlow:
+    file: ../shared/log-set.yaml
+    env:
+      EXERCISE: 'Lateral Raise \(Dumbbell\)'
+      SET: 1
+      WEIGHT: 10
+      REPS: 12
+- runFlow: ../shared/finish-workout.yaml
+- assertVisible: "Workout complete"
+- extendedWaitUntil:
+    visible:
+      text: "Update template with today's sets"
+      enabled: true
+    timeout: 20000
+- tapOn: "Update template with today's sets"
+- extendedWaitUntil:
+    visible: "Template updated"
+    timeout: 20000
+- runFlow: ../shared/done.yaml
+
+# --- Reopen it: one set per exercise, both sections, today's numbers ---
+- extendedWaitUntil:
+    visible: "Heavy lifts · Finisher"
+    timeout: 20000
+- tapOn: "Push day"
+- extendedWaitUntil:
+    visible: ".*Start workout"
+    timeout: 20000
+- assertVisible: "Heavy lifts"
+- assertVisible: "Finisher"
+- assertVisible: "1 set"
+- tapOn: "Edit"
+- extendedWaitUntil:
+    visible: "Edit template"
+    timeout: 20000
+- assertVisible: "Heavy lifts"
+- assertVisible: "60"
+- assertVisible: "8"
+- scrollUntilVisible:
+    element: "Finisher"
+    direction: DOWN
+    timeout: 30000
+- assertVisible: "10"
+- assertVisible: "12"
+- tapOn: "Save"
+- extendedWaitUntil:
+    visible: "Heavy lifts · Finisher"
+    timeout: 20000
+
+# --- Duplicate it, delete the copy, the original remains ---
+- tapOn: "Template options"
+- tapOn: "Duplicate"
+- extendedWaitUntil:
+    visible: 'Push day \(copy\)'
+    timeout: 20000
+# The copy can be the first card or the second; open the first card's menu and check which it is.
+- tapOn:
+    text: "Template options"
+    index: 0
+- tapOn: "Delete"
+- extendedWaitUntil:
+    visible: 'Delete ".*"\?'
+    timeout: 20000
+- runFlow:
+    when:
+      notVisible: 'Delete "Push day \(copy\)"\?'
+    commands:
+      - tapOn: "Cancel"
+      - tapOn:
+          text: "Template options"
+          index: 1
+      - tapOn: "Delete"
+      - extendedWaitUntil:
+          visible: 'Delete "Push day \(copy\)"\?'
+          timeout: 20000
+- tapOn: "Delete"
+- extendedWaitUntil:
+    notVisible: 'Push day \(copy\)'
+    timeout: 20000
+- assertVisible: "Push day"
+- assertVisible: "Heavy lifts · Finisher"

@@ -1,0 +1,101 @@
+# seed: pool
+# 13. Pool workouts.
+# You start from a big exercise list and the app picks a few. It checks that shuffling and swapping
+# never gives duplicates or the wrong number of exercises.
+#
+# Pool of six, drawing three. Draw and start, and expect three different exercises and "3 left in
+# pool". Reshuffle and expect three again. Swap one, then draw another and expect four. Tick a set
+# and check Reshuffle is gone. Finish and update the pool. Never check WHICH exercises were drawn.
+appId: ${APP_ID}
+---
+- runFlow: ../shared/launch.yaml
+- runFlow: ../shared/restore-seed.yaml
+- pressBack
+- runFlow:
+    file: ../shared/tab.yaml
+    env:
+      TAB: Workout
+- extendedWaitUntil:
+    visible: "Mixed bag"
+    timeout: 20000
+- assertVisible: ".*Pool · draws 3 of 6"
+
+# --- Draw three of the six ---
+- tapOn: "Mixed bag"
+- extendedWaitUntil:
+    visible: ".*Draw and start"
+    timeout: 20000
+- assertVisible: "3 of 6"
+- tapOn: ".*Draw and start"
+- extendedWaitUntil:
+    visible: "3 left in pool"
+    timeout: 20000
+# Three exercises, no more and no fewer (one set each, so they all fit on screen).
+- assertVisible:
+    text: 'Complete .* set 1'
+    index: 2
+- assertNotVisible:
+    text: 'Complete .* set 1'
+    index: 3
+
+# --- Reshuffle: three again ---
+- tapOn: ".*Reshuffle"
+- assertVisible: "3 left in pool"
+- assertVisible:
+    text: 'Complete .* set 1'
+    index: 2
+- assertNotVisible:
+    text: 'Complete .* set 1'
+    index: 3
+
+# --- Swap one: still three, still three left ---
+- tapOn:
+    text: '.* options'
+    index: 0
+- tapOn: "Swap for another from pool"
+- assertVisible: "3 left in pool"
+- assertVisible:
+    text: 'Complete .* set 1'
+    index: 2
+- assertNotVisible:
+    text: 'Complete .* set 1'
+    index: 3
+
+# --- Draw another: four exercises, two left ---
+- tapOn: ".*Draw another"
+- extendedWaitUntil:
+    visible: "2 left in pool"
+    timeout: 20000
+
+# --- Tick a set: no more Reshuffle ---
+- assertVisible: ".*Reshuffle"
+- tapOn:
+    text: 'Complete .* set 1'
+    index: 0
+- extendedWaitUntil:
+    visible: 'Mark .* set 1 not done'
+    timeout: 15000
+- assertNotVisible: ".*Reshuffle"
+- assertVisible: "2 left in pool"
+
+# --- Finish and update the pool: it is still six exercises drawing three ---
+- runFlow: ../shared/finish-workout.yaml
+- assertVisible: "Workout complete"
+- extendedWaitUntil:
+    visible:
+      text: "Update pool with today's sets"
+      enabled: true
+    timeout: 20000
+- tapOn: "Update pool with today's sets"
+- extendedWaitUntil:
+    visible: "Pool updated"
+    timeout: 20000
+- runFlow: ../shared/done.yaml
+- extendedWaitUntil:
+    visible: ".*Pool · draws 3 of 6"
+    timeout: 20000
+- tapOn: "Mixed bag"
+- extendedWaitUntil:
+    visible: ".*Draw and start"
+    timeout: 20000
+- assertVisible: "3 of 6"

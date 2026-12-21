@@ -26,7 +26,7 @@ server_has_trophy() { [ "$(server_set_pr "$NAME")" != 0 ]; }
 server_no_trophy() { [ "$(server_set_pr "$NAME")" = 0 ]; }
 server_count_is() { [ "$(server_count "$1")" = "$2" ]; }
 
-worker_start
+worker_start || exit 1
 put_seed cloud_small
 
 # 1. Connect.

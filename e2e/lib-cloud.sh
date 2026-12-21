@@ -65,3 +65,9 @@ edit_set_weight() {
 
 # on_screen <regex>: true when the phone's current screen has it.
 on_screen() { hierarchy_text 2>/dev/null | grep -Eq -- "$1"; }
+
+# run.sh calls each test inside `run_one ... || ...`, which turns `set -e` off for the whole test.
+# So a failing step would be ignored. Make failures stop the test explicitly.
+fail() { echo "FAIL: $*" >&2; exit 1; }
+eval "$(declare -f flow | sed '1s/^flow /flow_raw /')"
+flow() { flow_raw "$@" || { echo "FAIL: flow did not pass: $*" >&2; exit 1; }; }

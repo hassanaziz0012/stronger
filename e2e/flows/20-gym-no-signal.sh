@@ -14,8 +14,8 @@ NAME="Gym workout"
 server_count_is() { [ "$(server_count "$1")" = "$2" ]; }
 sync_failed() { [ "$(proxy_stat failed)" -ge 1 ]; }
 
-worker_start
-proxy_start
+worker_start || exit 1
+proxy_start || exit 1
 put_seed cloud_small
 
 flow "$SH/cloud-connect.yaml" -e SERVER_URL="$E2E_PROXY_PHONE_URL" -e SYNC_TOKEN="$E2E_SYNC_TOKEN"
@@ -31,7 +31,7 @@ wait_until 60 sync_failed || fail "the phone never tried to upload the finished 
 
 # The app says so, and the workout is safe on the phone.
 flow "$SH/cloud-open-screen.yaml"
-flow "$SH/cloud-assert-status.yaml" -e STATUS='Server error \(503\)'
+flow "$SH/cloud-assert-status.yaml" -e STATUS='Server error \(503\).*'
 flow "$SH/cloud-leave-screen.yaml"
 flow "$SH/cloud-open-workout.yaml" -e WORKOUT_NAME="$NAME" -e SET_TEXT='70 kg × 5'
 

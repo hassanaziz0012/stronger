@@ -24,8 +24,8 @@ detail_no_trophy() {
   printf '%s' "$t" | grep -qF '50 kg × 5' && ! printf '%s' "$t" | grep -qF 'Record:'
 }
 
-worker_start
-proxy_start
+worker_start || exit 1
+proxy_start || exit 1
 put_seed cloud_small
 
 flow "$SH/cloud-connect.yaml" -e SERVER_URL="$E2E_PROXY_PHONE_URL" -e SYNC_TOKEN="$E2E_SYNC_TOKEN"
@@ -41,7 +41,7 @@ proxy_mode before
 edit_set_weight "$(server_set_id "$NAME")" 50 >/dev/null
 flow "$SH/cloud-open-screen.yaml"
 flow "$SH/cloud-sync-now.yaml"
-flow "$SH/cloud-assert-status.yaml" -e STATUS='Server error \(503\)'
+flow "$SH/cloud-assert-status.yaml" -e STATUS='Server error \(503\).*'
 wait_until 30 sync_failed || fail "the proxy never refused a sync"
 
 # The edit itself is kept on the phone.

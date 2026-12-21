@@ -1,0 +1,27 @@
+# Logs and finishes one workout: a single set of Bench Press (Barbell). Starts on the Workout tab.
+# env:
+#   WORKOUT_NAME  e.g. "Cloud workout"
+#   WEIGHT, REPS  the set
+# Ends on the finished screen ("New records!" is expected after the cloud_small seed, whose
+# earlier bench is 60 x 5, when WEIGHT beats it). Run done.yaml next.
+appId: ${APP_ID}
+---
+- runFlow: start-empty.yaml
+- runFlow:
+    file: name-workout.yaml
+    env:
+      WORKOUT_NAME: ${WORKOUT_NAME}
+- runFlow:
+    file: add-exercise.yaml
+    env:
+      EXERCISE: 'Bench Press \(Barbell\)'
+      SEARCH: "Bench Press"
+- runFlow:
+    file: log-set.yaml
+    env:
+      EXERCISE: 'Bench Press \(Barbell\)'
+      SET: 1
+      WEIGHT: ${WEIGHT}
+      REPS: ${REPS}
+- runFlow: finish-workout.yaml
+- assertVisible: "New records!"

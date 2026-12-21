@@ -1,0 +1,13 @@
+# Opens Profile > Settings > Cloud sync (from any tab screen). Nothing to pass.
+# Ends on the Cloud sync screen, connected or not.
+appId: ${APP_ID}
+---
+- runFlow: go-to-settings.yaml
+- scrollUntilVisible:
+    element: "Cloud sync"
+    direction: DOWN
+    timeout: 30000
+- tapOn: "Cloud sync"
+- extendedWaitUntil:
+    visible: "Sync now|Keep a copy in the cloud"
+    timeout: 20000

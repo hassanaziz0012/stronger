@@ -1,0 +1,4 @@
+# Taps "Sync now" on the Cloud sync screen. Nothing to pass.
+appId: ${APP_ID}
+---
+- tapOn: "Sync now"

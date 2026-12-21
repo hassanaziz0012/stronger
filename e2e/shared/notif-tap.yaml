@@ -1,7 +1,0 @@
-# Taps one button of the open notification shade (a notification action). env: BUTTON (regex).
-# The in-app toolbar also says "Skip", so only an action in the shade (android:id/action0) counts.
-appId: ${APP_ID}
----
-- tapOn:
-    id: "android:id/action0"
-    text: '${BUTTON}'

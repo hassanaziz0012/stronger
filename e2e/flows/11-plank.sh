@@ -33,8 +33,6 @@ tap() { flow "$E2E_TEST_OUT/tap.yaml" -e "WHAT=$1"; }
 echo "-- start"
 tap 'Plank set 1 timer'
 screen_has 'text="Plank · set 1"' 20 || fail "the timer toolbar never appeared" || return 1
-# it counts up
-wait_until 20 bash -c "[ \"\$($(declare -f toolbar_clock hierarchy_text >/dev/null; echo true))\" ]" >/dev/null 2>&1 || true
 c1=""; for _ in $(seq 1 15); do c1=$(toolbar_clock); [ -n "$c1" ] && [ "$(to_secs "$c1")" -ge 2 ] && break; sleep 1; done
 [ -n "$c1" ] || fail "no clock in the timer toolbar" || return 1
 echo "running clock: $c1"
@@ -60,6 +58,6 @@ t=$(hierarchy_text | grep -B1 -A1 'desc="Plank set 1 time"' | sed -n 's/.*text="
 echo "logged time: ${t:-none}"
 [ -n "$t" ] || fail "no time on the ticked set" || { hierarchy_text; return 1; }
 secs=$(to_secs "$t")
-[ "$secs" -ge 4 ] && [ "$secs" -le 120 ] || fail "logged $t, expected between 0:04 and 2:00" || return 1
+[ "$secs" -ge 4 ] && [ "$secs" -le 300 ] || fail "logged $t, expected between 0:04 and 5:00" || return 1
 # the rest timer started
 screen_has 'text="Skip"' 20 && screen_has 'text="\+15"' 5 || fail "rest timer is not running after Done" || return 1

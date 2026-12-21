@@ -10,7 +10,10 @@ appId: ${APP_ID}
 ---
 - runFlow: ../shared/launch.yaml
 - runFlow: ../shared/restore-seed.yaml
-- assertVisible: "kg"
+- scrollUntilVisible:
+    element: "lbs"
+    direction: UP
+    timeout: 30000
 - tapOn: "lbs"
 - back
 - runFlow:

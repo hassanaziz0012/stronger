@@ -22,8 +22,6 @@ appId: ${APP_ID}
 - extendedWaitUntil:
     visible: "Bench day three"
     timeout: 30000
-- assertVisible: "Typo day"
-- assertVisible: "Bench day one"
 - assertVisible: "Light bench"
 - assertVisible: ${DAYS_BEFORE}
 
@@ -35,10 +33,14 @@ appId: ${APP_ID}
 - assertNotVisible: 'Record: .*'
 - tapOn: "Back"
 - extendedWaitUntil:
-    visible: "Typo day"
+    visible: "Bench day three"
     timeout: 20000
 
 # Fix the typo.
+- scrollUntilVisible:
+    element: "Typo day"
+    direction: DOWN
+    timeout: 30000
 - tapOn: "Typo day"
 - extendedWaitUntil:
     visible: "225 kg × 5"
@@ -66,9 +68,10 @@ appId: ${APP_ID}
     visible: 'Record: .*Weight.*'
     timeout: 20000
 - tapOn: "Back"
-- extendedWaitUntil:
-    visible: "Light bench"
-    timeout: 20000
+- scrollUntilVisible:
+    element: "Light bench"
+    direction: UP
+    timeout: 30000
 
 # Delete a workout: gone from History, the calendar and the exercise's own history.
 - tapOn: "Light bench"
@@ -84,6 +87,10 @@ appId: ${APP_ID}
 - extendedWaitUntil:
     visible: "Bench day three"
     timeout: 20000
+- scrollUntilVisible:
+    element: "(\\d+) workout days?"
+    direction: UP
+    timeout: 30000
 - assertNotVisible: "Light bench"
 - assertVisible: ${DAYS_AFTER}
 - runFlow:

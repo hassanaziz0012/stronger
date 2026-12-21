@@ -15,6 +15,10 @@ appId: ${APP_ID}
 - runFlow: ../shared/launch.yaml
 - runFlow: ../shared/restore-seed.yaml
 - back
+- runFlow:
+    file: ../shared/tab.yaml
+    env:
+      TAB: Workout
 - runFlow: ../shared/start-empty.yaml
 - runFlow:
     file: ../shared/name-workout.yaml

@@ -1,0 +1,14 @@
+# Launches the app, restores the seed put on the phone (see restore-seed.yaml) and returns to the
+# Workout tab. Nothing to pass.
+appId: ${APP_ID}
+---
+- runFlow: launch.yaml
+- runFlow: restore-seed.yaml
+- back
+- runFlow:
+    file: tab.yaml
+    env:
+      TAB: Workout
+- extendedWaitUntil:
+    visible: "Start an empty workout"
+    timeout: 20000

@@ -193,6 +193,7 @@ jobs:
           fi
           cd cloud
           npm ci
+          npx playwright install --with-deps chromium
           npm run test:e2e
 
   e2e:

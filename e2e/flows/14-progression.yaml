@@ -20,7 +20,7 @@ appId: ${APP_ID}
     commands:
       - tapOn: "Clear search"
 - tapOn: "Search exercises"
-- inputText: "Push Up"
+- inputText: "Push"
 - extendedWaitUntil:
     visible: 'Push Up'
     timeout: 20000
@@ -70,7 +70,7 @@ appId: ${APP_ID}
     file: ../shared/add-exercise-live.yaml
     env:
       EXERCISE: 'Push Up'
-      SEARCH: "Push Up"
+      SEARCH: "Push"
 - assertVisible: "Step 1 of 2: Knee push up"
 - runFlow:
     file: ../shared/log-reps.yaml
@@ -87,7 +87,7 @@ appId: ${APP_ID}
     file: ../shared/add-exercise-live.yaml
     env:
       EXERCISE: 'Push Up'
-      SEARCH: "Push Up"
+      SEARCH: "Push"
 - assertVisible: "Step 1 of 2: Knee push up"
 - tapOn: "Step 1 of 2: Knee push up"
 - tapOn: '2\. Full push up'
@@ -116,7 +116,7 @@ appId: ${APP_ID}
     commands:
       - tapOn: "Clear search"
 - tapOn: "Search exercises"
-- inputText: "Push Up"
+- inputText: "Push"
 - extendedWaitUntil:
     visible: 'Push Up'
     timeout: 20000

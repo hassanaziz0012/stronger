@@ -89,6 +89,10 @@ appId: ${APP_ID}
     element: 'Lateral Raise \(Dumbbell\) set 1 weight'
     direction: DOWN
     timeout: 30000
+# Clear of the rest timer that the first tick raised at the bottom of the screen.
+- swipe:
+    start: 50%,75%
+    end: 50%,45%
 - runFlow:
     file: ../shared/log-set.yaml
     env:

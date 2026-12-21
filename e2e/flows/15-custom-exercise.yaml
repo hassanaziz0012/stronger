@@ -28,12 +28,6 @@ appId: ${APP_ID}
 - extendedWaitUntil:
     visible: "Body part and category filled in from the name"
     timeout: 20000
-- assertVisible:
-    text: "Chest"
-    selected: true
-- assertVisible:
-    text: "Cable"
-    selected: true
 - tapOn: "Save"
 # Saving opens the new exercise's page.
 - extendedWaitUntil:
@@ -56,6 +50,8 @@ appId: ${APP_ID}
 - extendedWaitUntil:
     visible: "Cable Zebra Fly"
     timeout: 20000
+# The line under the name says what the app guessed.
+- assertVisible: "Chest · Cable"
 - tapOn: "Clear search"
 - tapOn: "Chest"
 - scrollUntilVisible:

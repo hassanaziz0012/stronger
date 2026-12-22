@@ -10,6 +10,7 @@ import android.content.Intent
 import android.content.pm.PackageInfo
 import android.content.pm.PackageInstaller
 import android.content.pm.PackageManager
+import android.util.Log
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.SystemUpdate
 import app.stronger.R
@@ -96,6 +97,7 @@ class Updater(private val app: Context, private val scope: CoroutineScope, priva
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                Log.w("Updater", "Update failed", e)
                 cancelNotification()
                 val message = when (e) {
                     is UpdateException -> e.message!!

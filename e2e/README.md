@@ -119,6 +119,7 @@ For `.sh` tests (all shell helpers run against `adb -s "$E2E_SERIAL"` only):
 - After a tick, the rest toolbar covers the bottom of the live workout. Fill in lower sets first.
   "Skip" is on it and on the effort row, so detect a rest by `\+15`.
 - `restore-seed.yaml` ends on Settings, which has no tab bar: go `back` first.
+- Reading a countdown twice on a slow emulator can take 15 s: count the time that passed (test 10).
 - The CI runner has no `rg`; use `grep` in scripts that run there.
 - The text of an extended floating button isn't in the hierarchy; tap it by position.
 

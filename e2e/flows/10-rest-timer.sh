@@ -54,13 +54,15 @@ shade
 screen_has 'text="Resting"' 20 || fail "shade never showed Resting"
 
 echo "-- +15s"
-before=$(chrono); echo "rest left before: ${before:-?}"
+before=$(chrono); read_at=$(date +%s); echo "rest left before: ${before:-?}"
 [ -n "$before" ] || fail "no countdown in the notification"
 tap_action '+15s'
-after=$(chrono); echo "rest left after: ${after:-?}"
-# Without the extra 15 s it could only have gone down in the few seconds between the two reads.
-[ -n "$after" ] && [ "$after" -gt "$before" ] || { shade; sleep 1; after=$(chrono); }
-[ -n "$after" ] && [ "$after" -gt "$before" ] || fail "+15s: rest went from ${before}s to ${after:-nothing}s"
+after=$(chrono); passed=$(( $(date +%s) - read_at )); echo "rest left after: ${after:-?}, ${passed}s later"
+[ -n "$after" ] || fail "+15s: the countdown is gone"
+# A slow emulator can take 15 s between the two reads, so count the time that passed: the tap must
+# have added about 15 s to what would be left without it.
+gained=$(( after - before + passed ))
+[ "$gained" -ge 9 ] && [ "$gained" -le 21 ] || fail "+15s: added ${gained}s (from ${before}s to ${after}s in ${passed}s)"
 
 echo "-- Skip"
 shade

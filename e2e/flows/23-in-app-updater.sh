@@ -19,7 +19,16 @@ echo "updating $OLD_VERSION to $NEW_VERSION from inside the app"
 # "Allow from this source", which Android would otherwise ask for on a settings screen.
 adb_ shell appops set "$APP_ID" REQUEST_INSTALL_PACKAGES allow
 put_seed base
-flow "$SH/updater-update.yaml"
+# What the phone itself can reach, to tell a network problem from an app one. Never fails the test.
+github_from_phone() {
+  local url
+  for url in https://api.github.com/rate_limit "https://github.com/$E2E_REPO/releases"; do
+    echo "from the phone: $url"
+    adb_ shell "curl -sS -m 15 -o /dev/null -w '%{http_code} in %{time_total}s' $url" 2>&1 || true
+    echo
+  done
+}
+(flow "$SH/updater-update.yaml") || { github_from_phone; fail "the update did not go through"; }
 wait_until 120 updated || fail "still on $(installed_version) after confirming the update to $NEW_VERSION"
 
 grant_notifications

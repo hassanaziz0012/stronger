@@ -1,6 +1,7 @@
 # Test 23, on the previous release: restore the seed, then Settings > Check for updates, and say
 # yes to Android's own "update this app?" prompt. GitHub limits requests per address and CI
-# machines share theirs, so a refused check is tried again.
+# machines share theirs, and their network drops out at times, so a failed check is tried again
+# after 20 seconds.
 appId: ${APP_ID}
 ---
 - runFlow: launch.yaml
@@ -23,5 +24,10 @@ appId: ${APP_ID}
           when:
             visible: ".*Tap to try again\\."
           commands:
+            # Maestro has no sleep: this waits for text that never comes.
+            - extendedWaitUntil:
+                visible: "wait 20 seconds before the next try"
+                timeout: 20000
+                optional: true
             - tapOn: "Check for updates"
 - tapOn: "(?i)update"

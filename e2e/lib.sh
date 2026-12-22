@@ -61,7 +61,21 @@ app_clear() {
 }
 
 app_stop() { adb_ shell am force-stop "$APP_ID"; }
-app_start() { adb_ shell monkey -p "$APP_ID" -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1 || true; }
+app_focused() { adb_ shell dumpsys window 2>/dev/null | grep 'mCurrentFocus=' | grep -qF "$APP_ID/"; }
+
+# Starts the app without Maestro (whose launchApp grants every permission) and waits until its window
+# takes touches. Right after boot Android sometimes leaves the screen black with no window to touch,
+# although the app is running and Maestro can read its text; starting it again clears that.
+app_start() {
+  local try
+  for try in 1 2 3; do
+    adb_ shell monkey -p "$APP_ID" -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1 || true
+    if wait_until 30 app_focused; then return 0; fi
+    echo "e2e: $APP_ID has no focused window (try $try): $(adb_ shell dumpsys window | grep -E 'mCurrentFocus=|mFocusedApp=' | tr -s ' \r\n' ' ')"
+    app_stop
+  done
+  fail "$APP_ID never got a window on screen"
+}
 
 # --- seeds --------------------------------------------------------------------------------------
 

@@ -1,0 +1,40 @@
+# Test 24: Profile > Connect Health Connect, then allow everything on Android's permission screens.
+appId: ${APP_ID}
+---
+- runFlow:
+    file: tab.yaml
+    env:
+      TAB: Profile
+- scrollUntilVisible:
+    element: "Connect Health Connect"
+    direction: DOWN
+    timeout: 40000
+- tapOn: "Connect Health Connect"
+- extendedWaitUntil:
+    visible: "Allow all|Get started"
+    timeout: 60000
+- runFlow:
+    when:
+      visible: "Get started"
+    commands:
+      - tapOn: "Get started"
+      - extendedWaitUntil:
+          visible: "Allow all"
+          timeout: 30000
+- tapOn: "Allow all"
+- tapOn: "Allow"
+# Past data and background access come on a screen of their own.
+- repeat:
+    times: 3
+    while:
+      visible: "Allow all|Allow"
+    commands:
+      - tapOn:
+          text: "Allow all"
+          optional: true
+      - tapOn:
+          text: "Allow"
+          optional: true
+- extendedWaitUntil:
+    visible: "Last 7 days"
+    timeout: 60000

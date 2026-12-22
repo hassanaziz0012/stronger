@@ -1,0 +1,20 @@
+# Test 24, in Health Connect: the deleted workout is gone. env: GONE = regex for the entry.
+appId: ${APP_ID}
+---
+- extendedWaitUntil:
+    visible: "Data and access"
+    timeout: 60000
+- tapOn: "Data and access"
+- extendedWaitUntil:
+    visible: "Weight"
+    timeout: 30000
+# With no exercise data left, Health Connect no longer lists Exercise.
+- runFlow:
+    when:
+      visible: "Exercise"
+    commands:
+      - tapOn: "Exercise"
+      - extendedWaitUntil:
+          visible: "No data|Entries"
+          timeout: 30000
+- assertNotVisible: ${GONE}

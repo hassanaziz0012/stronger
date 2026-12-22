@@ -1,0 +1,34 @@
+# Test 08, on the last released version: restore the seed and leave a workout in progress with one
+# ticked set. The release may be older than the labels on the set boxes ("Bench Press (Barbell)
+# set 1 weight"), so this uses only what every version since 1.0.7 has on screen.
+appId: ${APP_ID}
+---
+- runFlow: restore-and-go-home.yaml
+- runFlow: start-empty.yaml
+- runFlow:
+    file: name-workout.yaml
+    env:
+      WORKOUT_NAME: "Mid-update"
+- tapOn: '.*Add exercises'
+- extendedWaitUntil:
+    visible: "Search exercises"
+    timeout: 20000
+- tapOn: "Search exercises"
+- inputText: "Bench Press"
+- extendedWaitUntil:
+    visible: 'Bench Press \(Barbell\)'
+    timeout: 20000
+- tapOn: 'Bench Press \(Barbell\)'
+- hideKeyboard
+- tapOn:
+    point: "76%,92%"
+# Ticking a blank set fills it in from last time.
+- extendedWaitUntil:
+    visible: 'Complete (.* )?set.*'
+    timeout: 20000
+- tapOn:
+    text: 'Complete (.* )?set.*'
+    index: 0
+- extendedWaitUntil:
+    visible: 'Mark (.* )?set.* not done'
+    timeout: 15000

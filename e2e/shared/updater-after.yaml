@@ -1,0 +1,18 @@
+# Test 23, after the update: the app opens, says the new version and still has the history.
+# env: VERSION = the new version as a regex, e.g. 1\.0\.7
+appId: ${APP_ID}
+---
+- runFlow: launch.yaml
+- runFlow:
+    file: tab.yaml
+    env:
+      TAB: History
+- extendedWaitUntil:
+    visible: "Push A"
+    timeout: 20000
+- runFlow: go-to-settings.yaml
+- scrollUntilVisible:
+    element: 'Stronger v${VERSION}'
+    direction: DOWN
+    timeout: 30000
+- back

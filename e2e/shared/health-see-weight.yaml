@@ -1,0 +1,15 @@
+# Test 24, in Health Connect: Data and access > Weight lists the weigh-in. env: EXPECT.
+appId: ${APP_ID}
+---
+- extendedWaitUntil:
+    visible: "Data and access"
+    timeout: 60000
+- tapOn: "Data and access"
+- scrollUntilVisible:
+    element: "Weight"
+    direction: DOWN
+    timeout: 30000
+- tapOn: "Weight"
+- extendedWaitUntil:
+    visible: ${EXPECT}
+    timeout: 30000

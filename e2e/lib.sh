@@ -75,6 +75,84 @@ put_seed() {
   rm -rf "$tmp"
 }
 
+# check_backup <scenario> [workout name...]
+# Pulls the backup the app just saved in Downloads and checks it holds everything in the seed
+# scenario, set for set, plus exactly the named workouts.
+check_backup() {
+  local scenario=$1 dir="$E2E_TEST_OUT/backup" name; shift
+  mkdir -p "$dir"
+  name=$(adb_ shell ls /sdcard/Download | tr -d '\r' | grep '^stronger-backup-.*\.json$' | head -1 || true)
+  [ -n "$name" ] || fail "no stronger-backup-*.json in /sdcard/Download"
+  adb_ pull "/sdcard/Download/$name" "$dir/backup.json" >/dev/null || fail "could not pull $name"
+  adb_ pull "$SEED_DEVICE_PATH" "$dir/seed.json" >/dev/null || fail "could not pull the seed"
+  python3 - "$dir/backup.json" "$dir/seed.json" "$@" <<'PY' || fail "the backup doesn't match the $scenario seed"
+import json, sys
+backup, seed = (json.load(open(p)) for p in sys.argv[1:3])
+extra = sorted(sys.argv[3:])
+problems = []
+for key in ("workouts", "templates", "exercises", "measurements"):
+    print(f"{key}: {len(seed.get(key, []))} in the seed, {len(backup.get(key, []))} in the backup")
+starts = {w["startedAt"] for w in seed["workouts"]}
+added = sorted(w["name"] for w in backup["workouts"] if w["startedAt"] not in starts)
+if added != extra:
+    problems.append(f"workouts besides the seed's: expected {extra}, got {added}")
+have = {w["startedAt"]: w for w in backup["workouts"]}
+for w in seed["workouts"]:
+    b = have.get(w["startedAt"])
+    if b is None:
+        problems.append(f"workout {w['name']} is gone")
+    elif b["name"] != w["name"]:
+        problems.append(f"workout {w['name']} is now called {b['name']}")
+def sets(d):
+    ids = {w["id"] for w in d["workouts"] if w["startedAt"] in starts}
+    return sorted((s["workoutId"], s["exerciseIndex"], s["setIndex"], s.get("weightKg"), s.get("reps"), s.get("seconds")) for s in d["sets"] if s["workoutId"] in ids)
+if len(sets(backup)) != len(sets(seed)):
+    problems.append(f"sets: {len(sets(seed))} became {len(sets(backup))}")
+elif [x[3:] for x in sets(backup)] != [x[3:] for x in sets(seed)]:
+    problems.append("some sets changed their numbers")
+for key in ("templates", "exercises"):
+    gone = {x["name"] for x in seed[key]} - {x["name"] for x in backup[key]}
+    if gone:
+        problems.append(f"{key} gone: {sorted(gone)}")
+if len(backup["measurements"]) != len(seed["measurements"]):
+    problems.append("body measurements changed")
+for p in problems:
+    print("problem:", p)
+sys.exit(1 if problems else 0)
+PY
+}
+
+# --- published releases -------------------------------------------------------------------------
+
+E2E_REPO="${GITHUB_REPOSITORY:-hassanaziz0012/stronger}"
+
+# release_tag latest|previous  -> the tag of the newest (or the one before it) published release.
+release_tag() {
+  local n=1; [ "$1" = previous ] && n=2
+  gh release list --repo "$E2E_REPO" --exclude-drafts --exclude-pre-releases --limit 5 --json tagName --jq '.[].tagName' | sed -n "${n}p"
+}
+
+# download_release latest|previous <dir>  -> its APK, as published, in <dir>.
+download_release() {
+  local tag; tag=$(release_tag "$1")
+  [ -n "$tag" ] || fail "no $1 release on GitHub"
+  mkdir -p "$2"
+  gh release download "$tag" --repo "$E2E_REPO" --pattern '*.apk' --dir "$2" || fail "could not download the APK of $tag"
+}
+
+# resign_apks <dir> <apk...>  -> <dir>/signed-1.apk, signed-2.apk, ... all signed with one new throwaway key.
+resign_apks() {
+  local dir=$1 signer n=0 apk; shift
+  signer=$(ls -d "${ANDROID_HOME:?}"/build-tools/*/apksigner | sort -V | tail -1)
+  rm -f "$dir/throwaway.jks"
+  keytool -genkeypair -keystore "$dir/throwaway.jks" -storepass throwaway -keypass throwaway -alias e2e \
+    -keyalg RSA -keysize 2048 -validity 30 -dname CN=e2e >/dev/null 2>&1 || fail "keytool failed"
+  for apk in "$@"; do
+    n=$((n + 1))
+    "$signer" sign --ks "$dir/throwaway.jks" --ks-pass pass:throwaway --out "$dir/signed-$n.apk" "$apk" || fail "could not sign $apk"
+  done
+}
+
 # --- maestro ------------------------------------------------------------------------------------
 
 # flow <yaml> [-e K=V ...]
@@ -171,9 +249,10 @@ screenshot() { adb_ exec-out screencap -p > "$1" 2>/dev/null || true; }
 logcat_clear() { adb_ logcat -c >/dev/null 2>&1 || true; }
 logcat_save() { adb_ logcat -d > "$1" 2>&1 || true; }
 
-# Prints any crash or ANR that names the app. Exit 0 means there was one.
+# Prints any crash or ANR that names the app, under either id (tests 8 and 23 use the real one).
+# Exit 0 means there was one.
 logcat_crash() {
-  awk -v pkg="$APP_ID" '
+  awk -v pkg="app.stronger" '
     /FATAL EXCEPTION/ { n = 8; buf = $0 "\n"; found = index($0, pkg) > 0; next }
     n > 0 {
       buf = buf $0 "\n"

@@ -2,13 +2,15 @@
 #
 # - plan works out which tests exist, turns the `tests` input into a list and spreads it over at
 #   most 6 emulator shards (each repeat is a separate full pass).
-# - build builds the R8-shrunk e2e APK once, cached on app/**, the gradle files and the version
+# - build builds the R8-shrunk e2e and release APKs once, cached on app/**, the gradle files and the version
 #   catalogue.
 # - phone runs the shards on API 35 emulators (the API 36 google_apis image lacks
 #   Notification.Builder.setRequestPromotedOngoing, which crashes the app on start).
 # - unit runs the Kotlin unit tests.
 # - cloud runs cloud/e2e (tests 21 and 22) with no emulator, when that folder exists.
 # - e2e is the single status check to require for merges: red if anything above failed.
+#
+# Test 23 (the in-app updater) runs from release.yml after a release, test 24 nightly.
 #
 # Run one test by hand: Actions > E2E > Run workflow, tests = 05 (or "05 13"), repeat = 1.
 name: E2E
@@ -17,6 +19,8 @@ on:
   pull_request:
   push:
     branches: [master]
+  schedule:
+    - cron: '17 21 * * *' # nightly: test 24 (Health Connect) only
   workflow_call:
     inputs:
       tests:
@@ -57,7 +61,7 @@ jobs:
       - name: Work out the shards
         id: plan
         env:
-          TESTS: ${{ inputs.tests || '' }}
+          TESTS: ${{ inputs.tests || (github.event_name == 'schedule' && '24') || '' }}
           REPEAT: ${{ inputs.repeat || '1' }}
         run: |
           python3 - <<'PY' >> "$GITHUB_OUTPUT"
@@ -96,12 +100,14 @@ jobs:
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
-      - name: Restore the e2e APK
+      - name: Restore the APKs
         id: apk
         uses: actions/cache@v4
         with:
-          path: app/build/outputs/apk/e2e
-          key: e2e-apk-${{ runner.os }}-${{ hashFiles('app/**', 'gradle/**', 'gradle.properties', 'settings.gradle.kts', 'build.gradle.kts', 'gradle/libs.versions.toml') }}
+          path: |
+            app/build/outputs/apk/e2e
+            app/build/outputs/apk/release
+          key: e2e-apks-${{ runner.os }}-${{ hashFiles('app/**', 'gradle/**', 'gradle.properties', 'settings.gradle.kts', 'build.gradle.kts', 'gradle/libs.versions.toml') }}
       - name: Set up Java 21
         if: steps.apk.outputs.cache-hit != 'true'
         uses: actions/setup-java@v4
@@ -111,14 +117,16 @@ jobs:
       - name: Set up Gradle
         if: steps.apk.outputs.cache-hit != 'true'
         uses: gradle/actions/setup-gradle@v4
-      - name: Build the e2e APK
+      - name: Build the e2e APK, and the release APK for test 8
         if: steps.apk.outputs.cache-hit != 'true'
-        run: ./gradlew assembleE2e --no-daemon
-      - name: Upload the e2e APK
+        run: ./gradlew assembleE2e assembleRelease --no-daemon -Dorg.gradle.jvmargs=-Xmx3g
+      - name: Upload the APKs
         uses: actions/upload-artifact@v4
         with:
-          name: e2e-apk
-          path: app/build/outputs/apk/e2e/app-e2e.apk
+          name: e2e-apks
+          path: |
+            app/build/outputs/apk/e2e/app-e2e.apk
+            app/build/outputs/apk/release/app-release.apk
           if-no-files-found: error
           retention-days: 7
 
@@ -135,11 +143,11 @@ jobs:
       TESTS: ${{ matrix.tests }}
     steps:
       - uses: actions/checkout@v4
-      - name: Download the e2e APK
+      - name: Download the APKs
         uses: actions/download-artifact@v4
         with:
-          name: e2e-apk
-          path: app/build/outputs/apk/e2e
+          name: e2e-apks
+          path: app/build/outputs/apk
       - name: Enable KVM for the emulator
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -173,6 +181,7 @@ jobs:
         uses: reactivecircus/android-emulator-runner@v2
         env:
           E2E_OUT: ${{ runner.temp }}/e2e-out
+          GH_TOKEN: ${{ github.token }} # tests 8 and 23 download published releases
         with:
           api-level: 35
           target: google_apis

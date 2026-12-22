@@ -1,5 +1,6 @@
 # Test 07: back up, wipe the app, restore. Part one (07-new-phone.yaml) ends with the backup saved
 # in Downloads; the app is then cleared and the backup alone has to bring everything back.
+adb_ shell 'rm -f /sdcard/Download/stronger-backup-*'
 flow "$E2E_DIR/flows/07-new-phone.yaml"
 
 mkdir -p "$E2E_TEST_OUT/backup"

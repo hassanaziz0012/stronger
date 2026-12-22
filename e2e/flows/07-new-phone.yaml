@@ -1,0 +1,41 @@
+# 7. Moving to a new phone.
+# You back up, wipe the app, and restore. It proves the backup file really works before the day
+# you need it.
+#
+# seed: backup
+# Load the seed (in pounds), add one workout, and "Back up" to Downloads through Android's file
+# picker. Clear the app, restore the file, and check workout, template and exercise counts, the
+# newest workout, body weight, a progression step and the kg/lbs setting. Also check that
+# restoring during a live workout is refused and leaves that workout alone.
+#
+# This file is only the first part (seed, add a workout, back up); 07-new-phone.sh runs the rest
+# (shared/new-phone-restored.yaml, shared/new-phone-live.yaml) around the app being cleared.
+appId: ${APP_ID}
+---
+- runFlow: ../shared/launch.yaml
+- runFlow: ../shared/restore-seed.yaml
+- back
+- runFlow:
+    file: ../shared/tab.yaml
+    env:
+      TAB: Workout
+- runFlow: ../shared/start-empty.yaml
+- runFlow:
+    file: ../shared/name-workout.yaml
+    env:
+      WORKOUT_NAME: "Backup test"
+- runFlow:
+    file: ../shared/add-exercise.yaml
+    env:
+      EXERCISE: 'Bench Press \(Barbell\)'
+      SEARCH: "Bench Press"
+- runFlow:
+    file: ../shared/log-set.yaml
+    env:
+      EXERCISE: 'Bench Press \(Barbell\)'
+      SET: 1
+      WEIGHT: 50
+      REPS: 5
+- runFlow: ../shared/finish-workout.yaml
+- runFlow: ../shared/done.yaml
+- runFlow: ../shared/backup-to-downloads.yaml

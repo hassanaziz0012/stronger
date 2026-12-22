@@ -24,6 +24,7 @@
 #   --no-install         skip the phone.
 #   --no-launch          install without opening the app.
 #   --no-tests           skip unit tests.
+#   --no-e2e             with --publish: don't wait for a green E2E run of this commit on GitHub.
 #   --need-device        fail when no phone is reachable (default: warn and carry on).
 #   --dry-run            print what --publish would do after the build, without committing or pushing.
 #
@@ -36,7 +37,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 publish=0 bump=patch version="" notes="" notes_file="" draft=0 push=0 ci=0
-install=1 launch=1 tests=1 need_device=0 dry=0
+install=1 launch=1 tests=1 need_device=0 dry=0 e2e=1
 # The value after an option, or an error naming the option.
 need() { [ $# -ge 2 ] || { echo "error: $1 needs a value" >&2; exit 2; }; printf '%s' "$2"; }
 while [ $# -gt 0 ]; do
@@ -52,6 +53,7 @@ while [ $# -gt 0 ]; do
     --no-install) install=0 ;;
     --no-launch) launch=0 ;;
     --no-tests) tests=0 ;;
+    --no-e2e) e2e=0 ;;
     --need-device) need_device=1 ;;
     --dry-run) dry=1 ;;
     -h|--help) sed -n '2,/^set -/{/^set -/!p}' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
@@ -87,6 +89,14 @@ if [ $publish = 1 ]; then
   fi
   [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "version must look like 1.2.3"
   git rev-parse -q --verify "refs/tags/v$version" >/dev/null && die "tag v$version already exists"
+  # The end-to-end tests must have passed on this commit. With --ci the Release workflow runs them itself.
+  if [ $e2e = 1 ] && [ $ci = 0 ] && [ $dry = 0 ]; then
+    sha=$(git rev-parse HEAD)
+    run=$(gh run list --workflow e2e.yml --commit "$sha" --event push --limit 1 --json databaseId -q '.[0].databaseId // empty')
+    [ -n "$run" ] || die "no E2E run on GitHub for ${sha:0:7}: push it to the default branch first (or pass --no-e2e)"
+    say "waiting for the E2E run of ${sha:0:7}: $(gh run view "$run" --json url -q .url)"
+    gh run watch "$run" --exit-status --interval 30 >/dev/null || die "the end-to-end tests failed on ${sha:0:7}: gh run view $run --log-failed"
+  fi
   new_name=$version
   sed -i "s/^\( *\)versionName = \"$old_name\" *$/\1versionName = \"$new_name\"/; s/^\( *\)versionCode = $old_code *$/\1versionCode = $((old_code + 1))/" "$gradle_file"
   # Until the bump is committed, any failure puts the old version back.

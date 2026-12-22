@@ -4,5 +4,10 @@ appId: ${APP_ID}
 - tapOn: "Profile"
 - tapOn: "Settings"
 - extendedWaitUntil:
-    visible: "Weight unit"
+    visible: "Back"
     timeout: 20000
+# Settings remembers where it was scrolled to.
+- scrollUntilVisible:
+    element: "Weight unit"
+    direction: UP
+    timeout: 30000

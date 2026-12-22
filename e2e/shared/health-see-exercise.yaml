@@ -1,0 +1,8 @@
+# Test 24, in Health Connect (opened at its home screen): Data and access > Exercise lists the
+# workout. env: EXPECT = regex for the entry.
+appId: ${APP_ID}
+---
+- runFlow: health-open-exercise.yaml
+- extendedWaitUntil:
+    visible: ${EXPECT}
+    timeout: 30000

@@ -1,0 +1,42 @@
+# Test 07, last part: restoring while a workout is live is refused, and the workout is left alone.
+appId: ${APP_ID}
+---
+- runFlow:
+    file: tab.yaml
+    env:
+      TAB: Workout
+- runFlow: start-empty.yaml
+- runFlow:
+    file: name-workout.yaml
+    env:
+      WORKOUT_NAME: "Still here"
+- tapOn: "Minimize workout"
+- extendedWaitUntil:
+    visible: "Still here"
+    timeout: 20000
+- runFlow: restore-backup.yaml
+- assertVisible: "Restore failed"
+- assertVisible: "Finish or cancel your live workout before restoring a backup."
+- tapOn: "OK"
+- back
+- runFlow:
+    file: tab.yaml
+    env:
+      TAB: Workout
+- extendedWaitUntil:
+    visible: "In progress"
+    timeout: 20000
+- assertVisible: "Still here"
+- tapOn: "Resume"
+- extendedWaitUntil:
+    visible: "Still here"
+    timeout: 20000
+# Nothing was replaced: the history is the restored one.
+- tapOn: "Minimize workout"
+- runFlow:
+    file: tab.yaml
+    env:
+      TAB: History
+- extendedWaitUntil:
+    visible: "Backup test"
+    timeout: 20000

@@ -1,7 +1,7 @@
 package app.stronger.ui.charts
 
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -90,7 +90,8 @@ fun LineChart(
                 detectTapGestures { pick(it.x) }
             }
             .pointerInput(points) {
-                detectDragGestures(
+                // Only sideways: an up or down swipe that starts on the chart scrolls the page.
+                detectHorizontalDragGestures(
                     onDragStart = { o ->
                         val left = 40.dp.toPx(); val right = size.width - 12.dp.toPx()
                         val f = ((o.x - left) / (right - left)).coerceIn(0f, 1f)

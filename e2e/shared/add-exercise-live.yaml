@@ -1,0 +1,26 @@
+# Adds one exercise to the live workout through the picker, for any kind of exercise (a reps-only
+# one has no weight box, so add-exercise.yaml's wait for "set 1 weight" would never end).
+# env:
+#   EXERCISE  the exercise's full name as a Maestro regex, e.g. 'Push Up'
+#   SEARCH    plain text to type into the picker's search box
+# Ends when the exercise's first set has its tick button.
+appId: ${APP_ID}
+---
+- tapOn: '.*Add exercises'
+- extendedWaitUntil:
+    visible: "Search exercises"
+    timeout: 20000
+- tapOn: "Search exercises"
+- inputText: ${SEARCH}
+# The keyboard covers half the list, and names sort before the one wanted ("Decline Push Up").
+- hideKeyboard
+- scrollUntilVisible:
+    element: '${EXERCISE}'
+    direction: DOWN
+    timeout: 30000
+- tapOn: '${EXERCISE}'
+- tapOn:
+    point: "76%,92%"
+- extendedWaitUntil:
+    visible: 'Complete ${EXERCISE} set 1'
+    timeout: 20000

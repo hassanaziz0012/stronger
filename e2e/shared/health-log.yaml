@@ -1,0 +1,44 @@
+# Test 24: finish one workout and log a body weight. env: WORKOUT_NAME, WEIGHT (kg).
+appId: ${APP_ID}
+---
+- runFlow:
+    file: tab.yaml
+    env:
+      TAB: Workout
+- runFlow: start-empty.yaml
+- runFlow:
+    file: name-workout.yaml
+    env:
+      WORKOUT_NAME: ${WORKOUT_NAME}
+- runFlow:
+    file: add-exercise.yaml
+    env:
+      EXERCISE: 'Bench Press \(Barbell\)'
+      SEARCH: "Bench Press"
+- runFlow:
+    file: log-set.yaml
+    env:
+      EXERCISE: 'Bench Press \(Barbell\)'
+      SET: 1
+      WEIGHT: 60
+      REPS: 8
+- runFlow: finish-workout.yaml
+- runFlow: done.yaml
+- runFlow:
+    file: tab.yaml
+    env:
+      TAB: Profile
+- scrollUntilVisible:
+    element: "Log body weight"
+    direction: UP
+    timeout: 30000
+- tapOn: "Log body weight"
+- extendedWaitUntil:
+    visible: "Save"
+    timeout: 20000
+- inputText: ${WEIGHT}
+- hideKeyboard
+- tapOn: "Save"
+- extendedWaitUntil:
+    visible: ".*${WEIGHT} kg.*"
+    timeout: 20000

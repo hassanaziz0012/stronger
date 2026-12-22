@@ -10,16 +10,7 @@ appId: ${APP_ID}
     direction: DOWN
     timeout: 30000
 - tapOn: "Restore a backup"
-# Android's DocumentsUI picker opens on Recent; the pushed file is only under Downloads.
-- extendedWaitUntil:
-    visible: "Show roots|Downloads"
-    timeout: 20000
-- runFlow:
-    when:
-      visible: "Show roots"
-    commands:
-      - tapOn: "Show roots"
-- tapOn: "Downloads"
+- runFlow: pick-downloads.yaml
 - extendedWaitUntil:
     visible: "stronger-seed.json"
     timeout: 20000

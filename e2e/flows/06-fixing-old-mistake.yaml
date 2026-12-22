@@ -1,0 +1,115 @@
+# 6. Fixing an old mistake.
+# You correct a typo in a past workout, and later trophies fix themselves. It makes sure one wrong
+# number can't block your real records forever.
+#
+# seed: ledger
+# Bench 100 kg, then a typo of 225 kg, then 105 kg, oldest first, with trophies to match, so the
+# 105 kg workout has no weight record. Edit the typo to 22.5 and save: the 105 kg workout now has
+# a weight record. Then delete a workout and check it is gone from History, the calendar and the
+# exercise's history.
+#
+# env (from 06-fixing-old-mistake.sh): DAYS_BEFORE / DAYS_AFTER are the calendar's "N workout
+# days" text for this month before and after the delete.
+appId: ${APP_ID}
+---
+- runFlow: ../shared/launch.yaml
+- runFlow: ../shared/restore-seed.yaml
+- back
+- runFlow:
+    file: ../shared/tab.yaml
+    env:
+      TAB: History
+- extendedWaitUntil:
+    visible: "Bench day three"
+    timeout: 30000
+- assertVisible: "Light bench"
+- assertVisible: ${DAYS_BEFORE}
+
+# Before: the 105 kg workout has no record, because the typo is the best.
+- tapOn: "Bench day three"
+- extendedWaitUntil:
+    visible: "105 kg × 5"
+    timeout: 20000
+- assertNotVisible: 'Record: .*'
+- tapOn: "Back"
+- extendedWaitUntil:
+    visible: "Bench day three"
+    timeout: 20000
+
+# Fix the typo.
+- scrollUntilVisible:
+    element: "Typo day"
+    direction: DOWN
+    timeout: 30000
+- tapOn: "Typo day"
+- extendedWaitUntil:
+    visible: "225 kg × 5"
+    timeout: 20000
+- tapOn: "Edit workout"
+- extendedWaitUntil:
+    visible: 'Bench Press \(Barbell\) set 1 weight'
+    timeout: 20000
+- tapOn: 'Bench Press \(Barbell\) set 1 weight'
+- inputText: "22.5"
+- hideKeyboard
+- tapOn: "Save"
+- extendedWaitUntil:
+    visible: "22.5 kg × 5"
+    timeout: 20000
+- assertNotVisible: "225 kg × 5"
+- tapOn: "Back"
+- extendedWaitUntil:
+    visible: "Bench day three"
+    timeout: 20000
+
+# After: the 105 kg workout beat the old 100 kg best, so it holds the weight record now.
+- tapOn: "Bench day three"
+- extendedWaitUntil:
+    visible: 'Record: .*Weight.*'
+    timeout: 20000
+- tapOn: "Back"
+- scrollUntilVisible:
+    element: "Light bench"
+    direction: UP
+    timeout: 30000
+
+# Delete a workout: gone from History, the calendar and the exercise's own history.
+- tapOn: "Light bench"
+- extendedWaitUntil:
+    visible: "60 kg × 10"
+    timeout: 20000
+- tapOn: "More"
+- tapOn: "Delete"
+- extendedWaitUntil:
+    visible: "Delete this workout\\?"
+    timeout: 20000
+- tapOn: "Delete"
+- extendedWaitUntil:
+    visible: "Bench day three"
+    timeout: 20000
+- scrollUntilVisible:
+    element: "(\\d+) workout days?"
+    direction: UP
+    timeout: 30000
+- assertNotVisible: "Light bench"
+- assertVisible: ${DAYS_AFTER}
+- runFlow:
+    file: ../shared/tab.yaml
+    env:
+      TAB: Exercises
+- tapOn: "Search exercises"
+- inputText: "Bench Press"
+- extendedWaitUntil:
+    visible: 'Bench Press \(Barbell\)'
+    timeout: 20000
+- tapOn: 'Bench Press \(Barbell\)'
+- extendedWaitUntil:
+    visible: "History"
+    timeout: 20000
+- tapOn: "History"
+- extendedWaitUntil:
+    visible: "105 kg × 5"
+    timeout: 20000
+- assertVisible: "22.5 kg × 5"
+- assertVisible: "100 kg × 5"
+- assertNotVisible: "60 kg × 10"

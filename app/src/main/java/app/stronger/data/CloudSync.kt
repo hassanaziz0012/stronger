@@ -1,6 +1,7 @@
 package app.stronger.data
 
 import android.content.Context
+import android.util.Log
 import androidx.room.InvalidationTracker
 import androidx.room.withTransaction
 import androidx.work.BackoffPolicy
@@ -438,7 +439,7 @@ class CloudSync(
     private val db: AppDatabase,
     private val settings: SettingsStore,
     private val transport: CloudTransport = CloudTransport(::httpRequest),
-    /** Runs after cloud changes were applied: records, Health Connect. */
+    /** Runs after cloud changes were applied, before the push: records, Health Connect. */
     private val onPulled: suspend (CloudApplied) -> Unit = {},
 ) {
     private val prefs = context.getSharedPreferences("cloud_sync", Context.MODE_PRIVATE)
@@ -580,7 +581,6 @@ class CloudSync(
         try {
             val sent = withContext(Dispatchers.IO) { syncLocked(c, verify, gen) }
             val received = lastReceived
-            if (lastApplied.rows > 0) runCatching { onPulled(lastApplied) }
             if (changedWhileRunning || pullAgain) { changedWhileRunning = false; pullAgain = false; enqueue(false, append = true) }
             if (gen != generation) return sent
             val now = System.currentTimeMillis()
@@ -642,10 +642,9 @@ class CloudSync(
         return if (full) CloudTables.toSet() else taken
     }
 
-    /** Cloud changes the last [syncLocked] applied, and what applying them touched. */
+    /** Cloud changes the last [syncLocked] applied. */
     internal var lastReceived = 0
         private set
-    private var lastApplied = CloudApplied()
 
     /** The server kept a newer cloud change over something this sync sent: pull again soon. */
     @Volatile private var pullAgain = false
@@ -653,7 +652,6 @@ class CloudSync(
     /** Pulls, then pushes. Returns the rows sent; [lastReceived] has the cloud changes applied. */
     internal suspend fun syncLocked(c: CloudConfig, verify: Boolean, gen: Int): Int {
         lastReceived = 0
-        lastApplied = CloudApplied()
         pull(c, gen)
         val manifest = readManifest()
         val tables = takeTables(full = verify || manifest == null)
@@ -698,14 +696,16 @@ class CloudSync(
         if (applied.rows > 0) {
             synchronized(dirty) { dirty += applied.tables }
             lastReceived += applied.rows
-            lastApplied = lastApplied.plus(applied)
+            // Now, not after the push: if the push fails, the next pull won't bring these changes again.
+            try {
+                onPulled(applied)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w("CloudSync", "Follow-up after cloud changes failed", e)
+            }
         }
     }
-
-    private fun CloudApplied.plus(o: CloudApplied) = CloudApplied(
-        rows + o.rows, tables + o.tables, exerciseIds + o.exerciseIds, workoutsSaved + o.workoutsSaved - o.workoutsDeleted,
-        workoutsDeleted + o.workoutsDeleted, measurementsSaved + o.measurementsSaved, measurementsDeleted + o.measurementsDeleted,
-    )
 
     /** The last cloud change applied here; sent with each push. */
     private val pulledRev get() = prefs.getLong(K_PULLED, 0)

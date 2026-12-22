@@ -1,0 +1,25 @@
+# In Android's file picker, goes to Downloads through the roots drawer. Nothing to pass.
+# The picker opens on Recent. A tap while the drawer is still sliding in lands beside "Downloads"
+# and closes it again, so this goes round until the Downloads folder is really open.
+appId: ${APP_ID}
+---
+- extendedWaitUntil:
+    visible: "Show roots"
+    timeout: 30000
+- repeat:
+    times: 5
+    while:
+      notVisible: "Files in Downloads"
+    commands:
+      - tapOn:
+          text: "Show roots"
+          optional: true
+      - waitForAnimationToEnd:
+          timeout: 2000
+      - tapOn:
+          text: "Downloads"
+          optional: true
+      - extendedWaitUntil:
+          visible: "Files in Downloads"
+          timeout: 4000
+          optional: true

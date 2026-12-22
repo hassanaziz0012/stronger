@@ -9,7 +9,7 @@ Low-RAM machine (flags live in gradle.properties). Never run an emulator: it can
 ```bash
 scripts/check.sh            # schema guard, unit tests, debug build
 scripts/release.sh --help   # tests, release build, install and launch on the phone; --publish bumps the version, commits, tags, pushes and creates the GitHub release (needs a clean tree, so commit first)
-scripts/ship.sh "Title" # ships a finished branch (check, push, PR against `master`, squash-merge)
+scripts/ship.sh "Title" # ships a finished branch (check, push, PR against `master`, wait about 20 min for GitHub's checks, squash-merge)
 ```
 
 If `adb devices` shows nothing, ask the user to reconnect. For on-device UI checks, use the `device-tester` agent (Haiku).
@@ -22,3 +22,4 @@ If `adb devices` shows nothing, ask the user to reconnect. For on-device UI chec
 - Room schema changes need a version bump plus an `AutoMigration` (schemas are exported to `app/schemas`); the phone has real data. MigrationTest and `scripts/schema-guard.sh` check this.
 - Bottom sheets with text fields: use `TextInputSheet` (`SourceRulesTest` enforces it, and the `SwipeToDismissBox` / `IntrinsicSize` rule).
 - Cloud sync mirrors Room to `cloud/` (Worker + D1). A new column goes in the entity's `cloudRow()`, a D1 migration, the Worker's `TABLES` and `cloud/web/src/api.ts`; `cloud/test/schema.test.ts` (run by `scripts/check.sh`) checks they agree. Add it to a `stronger.py` view if useful, and, for an editable table, to `KINDS` in `cloud/worker/edit.ts` and the table's decoder in `CloudSync.kt` (`*FromCloud`), so cloud edits round-trip. Deploy with `cd cloud && npm run deploy`; tokens are in `cloud/.secrets` (gitignored).
+- End-to-end tests (Maestro, on GitHub's emulators only): `e2e/README.md`. Changing words or steps on screen can break a flow, so update it in the same change.

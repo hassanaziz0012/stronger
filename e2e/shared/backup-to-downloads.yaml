@@ -1,0 +1,19 @@
+# Settings > Back up, through Android's real file picker, saving into Downloads under the app's
+# suggested name (stronger-backup-<date>.json). Nothing to pass. Ends on Settings after "Backup saved".
+appId: ${APP_ID}
+---
+- runFlow: go-to-settings.yaml
+- scrollUntilVisible:
+    element: "Back up"
+    direction: DOWN
+    timeout: 30000
+- tapOn: "Back up"
+- runFlow: pick-downloads.yaml
+- extendedWaitUntil:
+    visible: "(?i)save"
+    timeout: 20000
+- tapOn: "(?i)save"
+- extendedWaitUntil:
+    visible: "Backup saved"
+    timeout: 60000
+- tapOn: "OK"

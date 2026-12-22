@@ -1,0 +1,7 @@
+# Waits (up to 3 minutes) for the Cloud sync screen's status line to show a message.
+# env: STATUS  a Maestro regex, e.g. 'Server error \(503\)' or 'Synced just now'
+appId: ${APP_ID}
+---
+- extendedWaitUntil:
+    visible: ${STATUS}
+    timeout: 180000

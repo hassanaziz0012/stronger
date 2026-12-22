@@ -1,0 +1,146 @@
+# 14. Moving up a progression.
+# You move from an easier version of an exercise to a harder one. It checks that the new step
+# starts fresh, so a harder variation doesn't look like you got weaker.
+#
+# Add two steps to an exercise, the second with "Start at" 5. Log the first step and finish.
+# Switch to the second in the next workout and check it suggests 5, not the old numbers. Finish,
+# and check each step's history is separate on the exercise page.
+appId: ${APP_ID}
+---
+- runFlow: ../shared/launch.yaml
+
+# --- Two steps on Push Up ---
+- runFlow:
+    file: ../shared/tab.yaml
+    env:
+      TAB: Exercises
+- runFlow:
+    when:
+      visible: "Clear search"
+    commands:
+      - tapOn: "Clear search"
+- tapOn: "Search exercises"
+- inputText: "Push"
+- hideKeyboard
+- scrollUntilVisible:
+    element: 'Push Up'
+    direction: DOWN
+    timeout: 30000
+- tapOn: 'Push Up'
+- scrollUntilVisible:
+    element: "Add step"
+    direction: DOWN
+    timeout: 30000
+- tapOn: "Add step"
+- extendedWaitUntil:
+    visible: "Move on at"
+    timeout: 20000
+- tapOn: "Name"
+- inputText: "Knee push up"
+- hideKeyboard
+- tapOn: "Save"
+- extendedWaitUntil:
+    visible: '1\. Knee push up'
+    timeout: 20000
+- scrollUntilVisible:
+    element: "Add step"
+    direction: UP
+    timeout: 30000
+- tapOn: "Add step"
+- extendedWaitUntil:
+    visible: "Move on at"
+    timeout: 20000
+- tapOn: "Name"
+- inputText: "Full push up"
+- tapOn: "Start at"
+- inputText: "5"
+- hideKeyboard
+- tapOn: "Save"
+- extendedWaitUntil:
+    visible: '2\. Full push up'
+    timeout: 20000
+- assertVisible: "Start at 5 reps"
+
+# --- First workout, at the first step: 12 reps ---
+- tapOn: "Back"
+- runFlow:
+    file: ../shared/tab.yaml
+    env:
+      TAB: Workout
+- runFlow: ../shared/start-empty.yaml
+- runFlow:
+    file: ../shared/add-exercise-live.yaml
+    env:
+      EXERCISE: 'Push Up'
+      SEARCH: "Push"
+- assertVisible: "Step 1 of 2: Knee push up"
+- runFlow:
+    file: ../shared/log-reps.yaml
+    env:
+      EXERCISE: 'Push Up'
+      SET: 1
+      REPS: 12
+- runFlow: ../shared/finish-workout.yaml
+- runFlow: ../shared/done.yaml
+
+# --- Next workout: still the first step; switch to the second, which starts at 5 ---
+- runFlow: ../shared/start-empty.yaml
+- runFlow:
+    file: ../shared/add-exercise-live.yaml
+    env:
+      EXERCISE: 'Push Up'
+      SEARCH: "Push"
+- assertVisible: "Step 1 of 2: Knee push up"
+- tapOn: "Step 1 of 2: Knee push up"
+- tapOn: '2\. Full push up'
+- extendedWaitUntil:
+    visible: "Step 2 of 2: Full push up"
+    timeout: 20000
+- assertVisible:
+    text: "5"
+    enabled: true
+- assertNotVisible: "12"
+- tapOn: 'Complete Push Up set 1'
+- extendedWaitUntil:
+    visible: 'Mark Push Up set 1 not done'
+    timeout: 15000
+- runFlow: ../shared/finish-workout.yaml
+- runFlow: ../shared/done.yaml
+
+# --- Each step's history is its own ---
+- runFlow:
+    file: ../shared/tab.yaml
+    env:
+      TAB: Exercises
+- runFlow:
+    when:
+      visible: "Clear search"
+    commands:
+      - tapOn: "Clear search"
+- tapOn: "Search exercises"
+- inputText: "Push"
+- hideKeyboard
+- scrollUntilVisible:
+    element: 'Push Up'
+    direction: DOWN
+    timeout: 30000
+- tapOn: 'Push Up'
+- extendedWaitUntil:
+    visible: "Records"
+    timeout: 20000
+- tapOn: "History"
+- extendedWaitUntil:
+    visible: 'Full push up \(now\)'
+    timeout: 20000
+- assertVisible: "5 reps"
+- assertNotVisible: "12 reps"
+- tapOn: "Knee push up"
+- extendedWaitUntil:
+    visible: "12 reps"
+    timeout: 20000
+- assertNotVisible: "5 reps"
+- tapOn: "All steps"
+- extendedWaitUntil:
+    visible: "5 reps"
+    timeout: 20000
+- assertVisible: "12 reps"

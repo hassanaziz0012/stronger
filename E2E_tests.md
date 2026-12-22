@@ -1,6 +1,6 @@
 # End-to-end test plan
 
-Status: ideas only, nothing here is built yet. Written from an audit of the app, the cloud Worker, the web app and the release scripts at version 1.0.7.
+Status: built. All 24 tests exist in `e2e/flows/` and `cloud/e2e/`, and run on GitHub ([E2E workflow](.github/workflows/e2e.yml)). How to run and write them: [e2e/README.md](e2e/README.md). This file is the plan they came from, written from an audit of the app, the cloud Worker, the web app and the release scripts at version 1.0.7.
 
 The goal is 24 tests that each act out something you really do with Stronger, from the outside, the way you would. They should break when the app breaks, and stay quiet when the code is merely rearranged.
 
@@ -123,7 +123,7 @@ The test opens every screen with a full history loaded and checks that nothing c
 
 **20. Gym with no signal**
 The server fails halfway through a sync, then comes back. It checks that nothing is lost or doubled when your connection is bad.
-- **Build:** Put a tiny proxy in front of the local Worker that can return errors for `POST /api/sync` on demand. Fail the first sync of a finished workout, check the app shows the failure and the workout is safe, then recover and expect one copy on the server. Also cover a cloud edit that arrives just before the upload fails: after recovery, trophies must match the edit. **This second part should fail today** (see [problem 1](#problems-found-during-the-audit)).
+- **Build:** Put a tiny proxy in front of the local Worker that can return errors for `POST /api/sync` on demand. Fail the first sync of a finished workout, check the app shows the failure and the workout is safe, then recover and expect one copy on the server. Also cover a cloud edit that arrives just before the upload fails: after recovery, trophies must match the edit. The second part is its own file, `25-gym-no-signal-cloud-edit.sh`. It failed until [problem 1](#problems-found-during-the-audit) was fixed.
 
 ### Cloud: no phone needed
 
@@ -160,12 +160,12 @@ A finished workout and a weigh-in show up in Android's Health Connect. It guards
 
 ## Problems found during the audit
 
-Found by reading the code. None of them was reproduced by running the app.
+Found by reading the code. All four are fixed.
 
-1. **Trophies can stay wrong after a cloud edit (bug).** If the phone receives a cloud edit and the upload right after it fails, the edit is kept but trophies are never recalculated and Health Connect isn't told. The follow-up in `CloudSync.sync()` ([CloudSync.kt:582](app/src/main/java/app/stronger/data/CloudSync.kt)) runs only if the whole sync succeeds, and the next sync forgets it was needed. Test 20 covers this.
-2. **`scripts/ship.sh` merges straight away.** It opens the pull request and merges it in the same run, so tests on GitHub would finish too late to stop anything. It needs to wait for the checks first.
-3. **A release doesn't wait for GitHub's tests either.** `scripts/release.sh --publish` from your computer publishes directly, and `release.yml` runs only unit tests. Both should require a passing end-to-end run on that commit.
-4. **Weight and reps boxes have no labels.** Tests can't tell them apart, and neither can a screen reader. Adding labels fixes both.
+1. **Trophies can stay wrong after a cloud edit (bug).** *Fixed: the follow-up now runs right after the pull, before the upload. Test 25 reproduced it.* If the phone receives a cloud edit and the upload right after it fails, the edit is kept but trophies are never recalculated and Health Connect isn't told. The follow-up in `CloudSync.sync()` ([CloudSync.kt:582](app/src/main/java/app/stronger/data/CloudSync.kt)) runs only if the whole sync succeeds, and the next sync forgets it was needed. Test 20 covers this.
+2. **`scripts/ship.sh` merges straight away.** *Fixed: it waits for the E2E workflow.* It opens the pull request and merges it in the same run, so tests on GitHub would finish too late to stop anything. It needs to wait for the checks first.
+3. **A release doesn't wait for GitHub's tests either.** *Fixed: `release.sh --publish` waits for the commit's run, and `release.yml` runs the tests itself.* `scripts/release.sh --publish` from your computer publishes directly, and `release.yml` runs only unit tests. Both should require a passing end-to-end run on that commit.
+4. **Weight and reps boxes have no labels.** *Fixed.* Tests can't tell them apart, and neither can a screen reader. Adding labels fixes both.
 
 ## For the agent building this
 

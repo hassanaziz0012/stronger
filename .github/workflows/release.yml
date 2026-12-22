@@ -1,8 +1,10 @@
 # Builds, signs and publishes a release when a version tag (v1.2.3) is pushed.
 #
 # `scripts/release.sh --publish --ci` bumps the version, commits, tags and pushes; this workflow
-# does the rest, so a machine without the signing key (a cloud agent) can ship a release.
+# does the rest (end-to-end tests first), so a machine without the signing key (a cloud agent) can ship a release.
 # When arch runs `scripts/release.sh --publish` itself, it publishes first and this run skips.
+#
+# Afterwards test 23 has the previous release update itself to this one through the app.
 #
 # The APK is signed with the key in these repository secrets (docs/release-signing.md):
 #   STRONGER_KEYSTORE_BASE64   the keystore file, base64
@@ -24,7 +26,38 @@ concurrency:
   group: release-${{ github.ref_name }}
 
 jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      skip: ${{ steps.existing.outputs.skip }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Skip if already released
+        id: existing
+        run: |
+          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            echo "::notice::$GITHUB_REF_NAME is already released; nothing to do."
+          fi
+
+  e2e:
+    needs: check
+    if: needs.check.outputs.skip != 'true'
+    uses: ./.github/workflows/e2e.yml
+
+  # Whether this run or scripts/release.sh published it.
+  updater:
+    needs: [check, release]
+    if: always() && (needs.release.result == 'success' || needs.check.outputs.skip == 'true')
+    uses: ./.github/workflows/e2e.yml
+    with:
+      tests: '23'
+
   release:
+    needs: [check, e2e]
+    if: needs.check.outputs.skip != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 40
     env:

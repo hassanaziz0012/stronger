@@ -1,0 +1,33 @@
+# Test 23, on the previous release: restore the seed, then Settings > Check for updates, and say
+# yes to Android's own "update this app?" prompt. GitHub limits requests per address and CI
+# machines share theirs, and their network drops out at times, so a failed check is tried again
+# after 20 seconds.
+appId: ${APP_ID}
+---
+- runFlow: launch.yaml
+- runFlow: restore-seed.yaml
+- scrollUntilVisible:
+    element: "Check for updates"
+    direction: DOWN
+    timeout: 30000
+- tapOn: "Check for updates"
+- repeat:
+    times: 3
+    while:
+      notVisible: "(?i)update"
+    commands:
+      - extendedWaitUntil:
+          visible: "(?i)update|.*Tap to try again\\.|You're on the newest version"
+          timeout: 180000
+      - assertNotVisible: "You're on the newest version"
+      - runFlow:
+          when:
+            visible: ".*Tap to try again\\."
+          commands:
+            # Maestro has no sleep: this waits for text that never comes.
+            - extendedWaitUntil:
+                visible: "wait 20 seconds before the next try"
+                timeout: 20000
+                optional: true
+            - tapOn: "Check for updates"
+- tapOn: "(?i)update"

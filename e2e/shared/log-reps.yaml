@@ -1,0 +1,14 @@
+# Types the reps of one set of a reps-only exercise and ticks it (log-set.yaml needs a weight box).
+# env:
+#   EXERCISE  the exercise's name as a Maestro regex, e.g. 'Push Up'
+#   SET       the set's number in that exercise
+#   REPS      e.g. 12
+appId: ${APP_ID}
+---
+- tapOn: '${EXERCISE} set ${SET} reps'
+- inputText: ${REPS}
+- hideKeyboard
+- tapOn: 'Complete ${EXERCISE} set ${SET}'
+- extendedWaitUntil:
+    visible: 'Mark ${EXERCISE} set ${SET} not done'
+    timeout: 15000

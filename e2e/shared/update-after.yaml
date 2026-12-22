@@ -1,0 +1,48 @@
+# Test 08, on the new build: the workout in progress resumes and can be finished, the old history
+# is there, and a new workout works.
+appId: ${APP_ID}
+---
+- runFlow: launch.yaml
+- extendedWaitUntil:
+    visible: "Resume"
+    timeout: 20000
+- tapOn: "Resume"
+- extendedWaitUntil:
+    visible: "Mid-update"
+    timeout: 20000
+- assertVisible: 'Mark (.* )?set.* not done'
+- runFlow: finish-workout.yaml
+- runFlow: done.yaml
+- runFlow: start-empty.yaml
+- runFlow:
+    file: name-workout.yaml
+    env:
+      WORKOUT_NAME: "After update"
+- runFlow:
+    file: add-exercise.yaml
+    env:
+      EXERCISE: 'Squat \(Barbell\)'
+      SEARCH: "Squat (Barbel"
+- tapOn:
+    text: 'Complete (.* )?set.*'
+    index: 0
+- extendedWaitUntil:
+    visible: 'Mark (.* )?set.* not done'
+    timeout: 15000
+- runFlow: finish-workout.yaml
+- runFlow: done.yaml
+- runFlow:
+    file: tab.yaml
+    env:
+      TAB: History
+- extendedWaitUntil:
+    visible: "After update"
+    timeout: 20000
+- scrollUntilVisible:
+    element: "Mid-update"
+    direction: DOWN
+    timeout: 20000
+- scrollUntilVisible:
+    element: "Push A"
+    direction: DOWN
+    timeout: 20000

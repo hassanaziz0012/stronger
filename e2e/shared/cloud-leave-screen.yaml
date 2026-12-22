@@ -1,0 +1,8 @@
+# Leaves the Cloud sync screen (or Settings) for the tab bar: back twice, then the Profile tab shows.
+appId: ${APP_ID}
+---
+- back
+- back
+- extendedWaitUntil:
+    visible: "History"
+    timeout: 20000

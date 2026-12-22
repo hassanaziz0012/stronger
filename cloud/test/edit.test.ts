@@ -213,6 +213,8 @@ describe('two-way sync', () => {
     // A newer phone change wins, as does one from an app without times.
     await sync({ upserts: { sets: [{ ...set(1, 1), reps: 7, _t: t + 5 }] } });
     expect(one('SELECT reps FROM sets WHERE id = 1').reps).toBe(7);
+    // Let the clock pass the t + 5 above, or a change stamped "now" is still the older one.
+    while (Date.now() <= t + 10) await new Promise((r) => setTimeout(r, 2));
     await edit({ upserts: { sets: [{ id: 1, reps: 8 }] } });
     await sync({ upserts: { sets: [{ ...set(1, 1), reps: 9 }] } });
     expect(one('SELECT reps FROM sets WHERE id = 1').reps).toBe(9);

@@ -1,0 +1,42 @@
+# Test 24: Profile > Connect Health Connect, then allow everything on Android's permission screens.
+appId: ${APP_ID}
+---
+- extendedWaitUntil:
+    visible: "Start an empty workout"
+    timeout: 60000
+- runFlow:
+    file: tab.yaml
+    env:
+      TAB: Profile
+- scrollUntilVisible:
+    element: "Connect Health Connect"
+    direction: DOWN
+    timeout: 40000
+- tapOn: "Connect Health Connect"
+- extendedWaitUntil:
+    visible: "Allow all|Get started"
+    timeout: 60000
+- runFlow:
+    when:
+      visible: "Get started"
+    commands:
+      - tapOn: "Get started"
+      - extendedWaitUntil:
+          visible: "Allow all"
+          timeout: 30000
+- tapOn: "Allow all"
+- tapOn: "Allow"
+# Past data and background access come on a screen of their own, each with a switch.
+- extendedWaitUntil:
+    visible: "Access past data|Last 7 days"
+    timeout: 60000
+- runFlow:
+    when:
+      visible: "Access past data"
+    commands:
+      - tapOn: "Access past data"
+      - tapOn: "Access data in the background"
+      - tapOn: "Allow"
+- extendedWaitUntil:
+    visible: "Last 7 days"
+    timeout: 60000

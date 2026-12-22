@@ -1,0 +1,74 @@
+# 17. "Did you mean 22.5?"
+# You type 225 instead of 22.5 and the app asks before saving. It keeps the safety net against
+# impossible records working, and checks it doesn't nag about normal progress.
+#
+# Seed a best of 20 kg. Log 225, finish, and expect "Is this set right?". Choose "Fix them",
+# correct it to 22.5, finish, and expect no question this time.
+# seed: typo-guard
+appId: ${APP_ID}
+---
+- runFlow: ../shared/launch.yaml
+- runFlow: ../shared/restore-seed.yaml
+- tapOn: "Back"
+- extendedWaitUntil:
+    visible: "Settings"
+    timeout: 20000
+- runFlow:
+    file: ../shared/tab.yaml
+    env:
+      TAB: Workout
+- runFlow: ../shared/start-empty.yaml
+- runFlow:
+    file: ../shared/name-workout.yaml
+    env:
+      WORKOUT_NAME: "Typo day"
+- runFlow:
+    file: ../shared/add-exercise.yaml
+    env:
+      EXERCISE: 'Overhead Press \(Barbell\)'
+      SEARCH: "Overhead Press (Barbel"
+- runFlow:
+    file: ../shared/log-set.yaml
+    env:
+      EXERCISE: 'Overhead Press \(Barbell\)'
+      SET: 1
+      WEIGHT: 225
+      REPS: 8
+# Finishing asks about the typo instead of saving it.
+- tapOn: "Finish"
+- extendedWaitUntil:
+    visible: "Is this set right\\?"
+    timeout: 20000
+- assertVisible: ".*225 kg.*"
+- tapOn: "Fix them"
+- extendedWaitUntil:
+    visible: "Finish"
+    timeout: 20000
+- assertNotVisible: "Is this set right\\?"
+# Correct it, then finish: no question this time.
+- tapOn: 'Overhead Press \(Barbell\) set 1 weight'
+- inputText: 22.5
+- hideKeyboard
+- tapOn: "Finish"
+- extendedWaitUntil:
+    visible: 'Finish workout\?'
+    timeout: 20000
+- assertNotVisible: "Is this set right\\?"
+- tapOn:
+    text: "Finish"
+    below:
+      text: 'Finish workout\?'
+- extendedWaitUntil:
+    visible: "Workout complete|New records!"
+    timeout: 30000
+- assertVisible: "New records!"
+- runFlow: ../shared/done.yaml
+- runFlow:
+    file: ../shared/tab.yaml
+    env:
+      TAB: History
+- tapOn: "Typo day"
+- extendedWaitUntil:
+    visible: "22.5 kg × 8"
+    timeout: 20000
+- assertNotVisible: "225 kg × 8"

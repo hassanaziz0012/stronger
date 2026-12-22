@@ -1,0 +1,80 @@
+# 3. The phone kills the app mid-workout.
+# Android closes the app halfway through a session and you reopen it. It makes sure you never
+# lose a workout in the gym.
+#
+# Tick two sets, type numbers into a third without ticking, then kill the app and relaunch.
+# Expect the resume card, all three sets as left, and the rest timer still counting. Finish, and
+# check History has exactly one copy with the two ticked sets.
+# seed: none
+appId: ${APP_ID}
+---
+- runFlow: ../shared/launch.yaml
+- runFlow: ../shared/start-empty.yaml
+- runFlow:
+    file: ../shared/name-workout.yaml
+    env:
+      WORKOUT_NAME: "Killed workout"
+- runFlow:
+    file: ../shared/add-exercise.yaml
+    env:
+      EXERCISE: 'Bench Press \(Barbell\)'
+      SEARCH: "Bench Press (Barbel"
+# A long rest (5:00), so the countdown is easy to tell from the workout clock.
+- tapOn: 'Rest after Bench Press \(Barbell\), .*'
+- tapOn: "5:00"
+- tapOn: '.*Add set'
+- tapOn: '.*Add set'
+- runFlow:
+    file: ../shared/log-set.yaml
+    env:
+      EXERCISE: 'Bench Press \(Barbell\)'
+      SET: 1
+      WEIGHT: 60
+      REPS: 8
+- runFlow:
+    file: ../shared/log-set.yaml
+    env:
+      EXERCISE: 'Bench Press \(Barbell\)'
+      SET: 2
+      WEIGHT: 60
+      REPS: 8
+# The third set is typed but not ticked.
+- tapOn: 'Bench Press \(Barbell\) set 3 weight'
+- inputText: 47.5
+- tapOn: 'Bench Press \(Barbell\) set 3 reps'
+- inputText: 11
+- hideKeyboard
+# Let the rest run down a while: it must be well under 5:00 before the kill.
+- extendedWaitUntil:
+    visible: "4:[0-3][0-9]"
+    timeout: 90000
+- assertVisible: "\\+15"
+- killApp
+- launchApp
+- extendedWaitUntil:
+    visible: "In progress"
+    timeout: 60000
+- assertVisible: "Killed workout"
+- tapOn: "Resume"
+- extendedWaitUntil:
+    visible: 'Mark Bench Press \(Barbell\) set 1 not done'
+    timeout: 30000
+- assertVisible: 'Mark Bench Press \(Barbell\) set 2 not done'
+- assertVisible: 'Complete Bench Press \(Barbell\) set 3'
+- assertVisible: "47.5"
+- assertVisible: "11"
+# The rest timer kept its time: it did not start again from 5:00.
+- assertVisible: "\\+15"
+- assertNotVisible: "5:00|4:[4-5][0-9]"
+- runFlow: ../shared/finish-workout.yaml
+- assertVisible: "Workout complete"
+- assertVisible: "Sets"
+- runFlow: ../shared/done.yaml
+- runFlow:
+    file: ../shared/tab.yaml
+    env:
+      TAB: History
+- assertVisible: "Killed workout"
+- assertVisible: '2 × Bench Press \(Barbell\)'
+- assertVisible: ".*1 workout"
+- assertNotVisible: ".*2 workouts"

@@ -1,0 +1,78 @@
+# 2. Beating last time.
+# You repeat a lift, see last time's numbers, and beat them. It checks the "Previous" column,
+# auto-fill and the trophy together.
+#
+# Seeded history with a bench best of 100 kg x 5 (two sets) as the latest session. Check Previous
+# shows 100 x 5. Tick a blank set and check it fills in. Log 102.5 x 5 and finish. Expect
+# "New records!", and the new best on the exercise's Records tab.
+# seed: beat-last-time
+appId: ${APP_ID}
+---
+- runFlow: ../shared/launch.yaml
+- runFlow: ../shared/restore-seed.yaml
+- tapOn: "Back"
+- extendedWaitUntil:
+    visible: "Settings"
+    timeout: 20000
+- runFlow:
+    file: ../shared/tab.yaml
+    env:
+      TAB: Workout
+- runFlow: ../shared/start-empty.yaml
+- runFlow:
+    file: ../shared/name-workout.yaml
+    env:
+      WORKOUT_NAME: "Beat last time"
+- runFlow:
+    file: ../shared/add-exercise.yaml
+    env:
+      EXERCISE: 'Bench Press \(Barbell\)'
+      SEARCH: "Bench Press (Barbel"
+# Last session had two sets of 100 x 5, so two blank sets show it as Previous.
+- assertVisible: "100 × 5"
+# Ticking a blank set fills it from last time.
+- tapOn: 'Complete Bench Press \(Barbell\) set 1'
+- extendedWaitUntil:
+    visible: 'Mark Bench Press \(Barbell\) set 1 not done'
+    timeout: 15000
+# Beat it on a second set.
+- tapOn: '.*Add set'
+- extendedWaitUntil:
+    visible: 'Complete Bench Press \(Barbell\) set 2'
+    timeout: 15000
+- runFlow:
+    file: ../shared/log-set.yaml
+    env:
+      EXERCISE: 'Bench Press \(Barbell\)'
+      SET: 2
+      WEIGHT: 102.5
+      REPS: 5
+- runFlow: ../shared/finish-workout.yaml
+- assertVisible: "New records!"
+- assertVisible: 'Bench Press \(Barbell\)'
+- runFlow: ../shared/done.yaml
+# The saved workout holds the filled-in set and the new one.
+- runFlow:
+    file: ../shared/tab.yaml
+    env:
+      TAB: History
+- tapOn: "Beat last time"
+- extendedWaitUntil:
+    visible: "102.5 kg × 5"
+    timeout: 20000
+- assertVisible: "100 kg × 5"
+- tapOn: "Back"
+# The new best is on the exercise's Records tab.
+- runFlow:
+    file: ../shared/tab.yaml
+    env:
+      TAB: Exercises
+- tapOn: "Search exercises"
+- inputText: "Bench Press (Barbel"
+- hideKeyboard
+- tapOn: 'Bench Press \(Barbell\)'
+- tapOn: "Records"
+- extendedWaitUntil:
+    visible: "Max weight"
+    timeout: 20000
+- assertVisible: "102.5 kg"

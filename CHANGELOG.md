@@ -2,6 +2,12 @@
 
 What changed in each release. `scripts/release.sh --publish` adds a section here and puts the same notes in the GitHub release, which the app's Settings > Changelog shows.
 
+## 1.0.8 (2026-12-22)
+
+- Drag exercises to reorder them, across sections (#9)
+- Trophies stay right when a cloud edit arrives and the next upload fails (#11)
+- Swiping up or down from a line chart scrolls the page (#11)
+
 ## 1.0.7 (2026-12-13)
 
 - Template sections (#7)

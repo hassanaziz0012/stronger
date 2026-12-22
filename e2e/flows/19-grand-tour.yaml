@@ -1,0 +1,120 @@
+# 19. The grand tour.
+# The test opens every screen with a full history loaded and checks that nothing crashes. It's the
+# cheapest wide net, and the place to add a step when you add a screen.
+#
+# seed: big
+# About 300 workouts. Visit each tab, a workout, an exercise's three tabs, Body, Settings, Cloud
+# sync, About and the plate calculator; then once rotated and once in dark mode (19-grand-tour.sh
+# runs shared/tour-landscape.yaml and shared/tour-dark.yaml around this). A screenshot of each
+# screen goes to $E2E_TEST_OUT/shots. A crash in logcat fails the test (run.sh checks). Screenshots
+# are not compared.
+#
+# env: SHOTS = absolute folder for the screenshots.
+appId: ${APP_ID}
+---
+- runFlow: ../shared/launch.yaml
+- runFlow: ../shared/restore-seed.yaml
+
+# Settings, Cloud sync, About.
+- assertVisible: "Weight unit"
+- takeScreenshot: ${SHOTS}/01-settings
+- scrollUntilVisible:
+    element: "Cloud sync"
+    direction: DOWN
+    timeout: 30000
+- tapOn: "Cloud sync"
+- extendedWaitUntil:
+    visible: "Keep a copy in the cloud"
+    timeout: 20000
+- takeScreenshot: ${SHOTS}/02-cloud-sync
+- back
+- scrollUntilVisible:
+    element: "About Stronger"
+    direction: DOWN
+    timeout: 30000
+- tapOn: "About Stronger"
+- extendedWaitUntil:
+    visible: "Version.*"
+    timeout: 20000
+- takeScreenshot: ${SHOTS}/03-about
+- back
+- extendedWaitUntil:
+    visible: "Settings"
+    timeout: 20000
+- back
+
+# The four tabs.
+- extendedWaitUntil:
+    visible: "Start an empty workout"
+    timeout: 30000
+- takeScreenshot: ${SHOTS}/04-workout
+- runFlow:
+    file: ../shared/tab.yaml
+    env:
+      TAB: History
+- extendedWaitUntil:
+    visible: '.* × Squat \(Barbell\)'
+    timeout: 30000
+- takeScreenshot: ${SHOTS}/05-history
+- tapOn:
+    text: '.* × Squat \(Barbell\)'
+    index: 0
+- extendedWaitUntil:
+    visible: "Sets"
+    timeout: 20000
+- takeScreenshot: ${SHOTS}/06-workout-detail
+- back
+- runFlow:
+    file: ../shared/tab.yaml
+    env:
+      TAB: Exercises
+- extendedWaitUntil:
+    visible: "Search exercises"
+    timeout: 20000
+- takeScreenshot: ${SHOTS}/07-exercises
+- tapOn: "Search exercises"
+- inputText: "Bench Press"
+- extendedWaitUntil:
+    visible: 'Bench Press \(Barbell\)'
+    timeout: 20000
+- hideKeyboard
+- tapOn: 'Bench Press \(Barbell\)'
+- extendedWaitUntil:
+    visible: "Summary"
+    timeout: 20000
+- takeScreenshot: ${SHOTS}/08-exercise-summary
+- tapOn: "History"
+- extendedWaitUntil:
+    visible: '.* kg × .*'
+    timeout: 20000
+- takeScreenshot: ${SHOTS}/09-exercise-history
+- tapOn: "Records"
+- extendedWaitUntil:
+    visible: "Max weight"
+    timeout: 20000
+- takeScreenshot: ${SHOTS}/10-exercise-records
+- back
+- runFlow:
+    file: ../shared/tab.yaml
+    env:
+      TAB: Profile
+- extendedWaitUntil:
+    visible: "All time"
+    timeout: 20000
+- takeScreenshot: ${SHOTS}/11-profile
+- tapOn: "Body weight"
+- extendedWaitUntil:
+    visible: "Trend"
+    timeout: 20000
+- takeScreenshot: ${SHOTS}/12-body
+- back
+- scrollUntilVisible:
+    element: "Plate calculator"
+    direction: DOWN
+    timeout: 30000
+- tapOn: "Plate calculator"
+- extendedWaitUntil:
+    visible: 'Bar .*'
+    timeout: 20000
+- takeScreenshot: ${SHOTS}/13-plate-calculator
+- tapOn: "Done"

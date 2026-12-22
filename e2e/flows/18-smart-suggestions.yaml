@@ -1,0 +1,54 @@
+# 18. Smart suggestions on the home screen.
+# With weeks of history loaded, the home screen says what to train next and what you've been
+# skipping. These cards only show up with real history, so they could vanish without anyone
+# noticing.
+#
+# seed: suggestions
+# A steady Push/Pull rotation and no legs for 11 days with six workouts since. Expect "Up next" on
+# the right template (Push A, done longest ago) and a "No legs in 11 days" card. Dismiss the card,
+# relaunch, and check it stays away.
+appId: ${APP_ID}
+---
+- runFlow: ../shared/launch.yaml
+- runFlow: ../shared/restore-seed.yaml
+- back
+- runFlow:
+    file: ../shared/tab.yaml
+    env:
+      TAB: Workout
+- extendedWaitUntil:
+    visible: "Up next"
+    timeout: 30000
+# Which template is up next: the order sheet says so in words.
+- tapOn: "How templates are ordered"
+- extendedWaitUntil:
+    visible: 'Right now: Push A is up next\.'
+    timeout: 20000
+- back
+- extendedWaitUntil:
+    visible: "No legs in 11 days"
+    timeout: 30000
+- assertVisible: "Push A"
+
+# Early in the month last month's recap card (also with a Dismiss button) can sit above it.
+- runFlow:
+    when:
+      visible: '.* in review'
+    commands:
+      - tapOn: "Dismiss"
+      - extendedWaitUntil:
+          notVisible: '.* in review'
+          timeout: 10000
+- tapOn: "Dismiss"
+- extendedWaitUntil:
+    notVisible: "No legs in 11 days"
+    timeout: 10000
+
+# Still gone after the app is closed and reopened.
+- killApp
+- launchApp
+- extendedWaitUntil:
+    visible: "Up next"
+    timeout: 60000
+- assertVisible: "Push A"
+- assertNotVisible: "No legs in 11 days"

@@ -1,0 +1,122 @@
+# 16. Switching to pounds.
+# You flip to lbs and back, and log your body weight. It makes sure your real numbers never drift
+# or get mislabelled, because everything is stored in kg underneath.
+#
+# seed: base
+# Seeded history (newest bench: 100 kg x 5, newest weigh-in 81.6 kg). Switch to lbs: the bench
+# shows as 220.46, the Body page in lbs, the plate calculator has a 45 lb bar. Log a set of
+# 225 lbs and a body weight of 200 lbs. Switch back: the originals are exactly as before.
+appId: ${APP_ID}
+---
+- runFlow: ../shared/launch.yaml
+- runFlow: ../shared/restore-seed.yaml
+- scrollUntilVisible:
+    element: "lbs"
+    direction: UP
+    timeout: 30000
+- tapOn: "lbs"
+- back
+- runFlow:
+    file: ../shared/tab.yaml
+    env:
+      TAB: History
+- extendedWaitUntil:
+    visible: "220.46 lbs × 5"
+    timeout: 30000
+- assertNotVisible: "100 kg × 5"
+
+# Body page, in pounds.
+- runFlow:
+    file: ../shared/tab.yaml
+    env:
+      TAB: Profile
+- tapOn: "Body weight"
+- extendedWaitUntil:
+    visible: "179.9 lbs"
+    timeout: 20000
+- hideKeyboard
+- tapOn:
+    point: "80%,92%"
+- extendedWaitUntil:
+    visible: "Log measurement"
+    timeout: 20000
+- inputText: "200"
+- hideKeyboard
+- tapOn: "Save"
+- extendedWaitUntil:
+    visible: "200 lbs"
+    timeout: 20000
+- back
+- scrollUntilVisible:
+    element: "Plate calculator"
+    direction: DOWN
+    timeout: 30000
+
+# Plate calculator: a 45 lb bar, so 225 lbs is a 45 lb plate each side.
+- tapOn: "Plate calculator"
+- extendedWaitUntil:
+    visible: 'Bar 45 lbs\..*'
+    timeout: 20000
+- tapOn: "Target weight \\(lbs\\)"
+- inputText: "225"
+- extendedWaitUntil:
+    visible: '2 × 45'
+    timeout: 20000
+- hideKeyboard
+- tapOn: "Done"
+
+# Log a set of 225 lbs.
+- runFlow:
+    file: ../shared/tab.yaml
+    env:
+      TAB: Workout
+- runFlow: ../shared/start-empty.yaml
+- runFlow:
+    file: ../shared/name-workout.yaml
+    env:
+      WORKOUT_NAME: "Pound day"
+- runFlow:
+    file: ../shared/add-exercise.yaml
+    env:
+      EXERCISE: 'Bench Press \(Barbell\)'
+      SEARCH: "Bench Press"
+- runFlow:
+    file: ../shared/log-set.yaml
+    env:
+      EXERCISE: 'Bench Press \(Barbell\)'
+      SET: 1
+      WEIGHT: 225
+      REPS: 5
+- runFlow: ../shared/finish-workout.yaml
+- runFlow: ../shared/done.yaml
+- runFlow:
+    file: ../shared/tab.yaml
+    env:
+      TAB: History
+- extendedWaitUntil:
+    visible: "Pound day"
+    timeout: 20000
+- assertVisible: "225 lbs × 5"
+
+# Switch back: the originals are exactly as before, and the new numbers are their kg selves.
+- runFlow: ../shared/go-to-settings.yaml
+- tapOn: "kg"
+- back
+- runFlow:
+    file: ../shared/tab.yaml
+    env:
+      TAB: History
+- extendedWaitUntil:
+    visible: "100 kg × 5"
+    timeout: 30000
+- assertVisible: "102.06 kg × 5"
+- assertNotVisible: "220.46 lbs × 5"
+- runFlow:
+    file: ../shared/tab.yaml
+    env:
+      TAB: Profile
+- tapOn: "Body weight"
+- extendedWaitUntil:
+    visible: "81.6 kg"
+    timeout: 20000
+- assertVisible: "90.7 kg"

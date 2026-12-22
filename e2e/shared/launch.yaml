@@ -9,6 +9,15 @@ appId: ${APP_ID}
       visible: "Allow"
     commands:
       - tapOn: "Allow"
+# A slow emulator sometimes shows "Pixel Launcher isn't responding" over the app; keep waiting.
 - extendedWaitUntil:
-    visible: "Start an empty workout|Resume"
+    visible: "Start an empty workout|Resume|.* isn't responding"
     timeout: 60000
+- runFlow:
+    when:
+      visible: ".* isn't responding"
+    commands:
+      - tapOn: "Wait"
+      - extendedWaitUntil:
+          visible: "Start an empty workout|Resume"
+          timeout: 60000

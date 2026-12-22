@@ -1,0 +1,65 @@
+# Test 07, second part: a freshly cleared app restores the backup file and everything is back.
+# env: RESTORED = the exact "N workouts, N templates and N exercises are back." text expected.
+appId: ${APP_ID}
+---
+- runFlow: launch.yaml
+# A cleared app has no history: nothing of the old phone is here yet.
+- runFlow:
+    file: tab.yaml
+    env:
+      TAB: History
+- extendedWaitUntil:
+    visible: "No workouts yet"
+    timeout: 20000
+- runFlow: restore-backup.yaml
+- assertVisible: "Restored"
+- assertVisible: ${RESTORED}
+- tapOn: "OK"
+- back
+# The newest workout, in the restored unit (pounds).
+- runFlow:
+    file: tab.yaml
+    env:
+      TAB: History
+- extendedWaitUntil:
+    visible: "Backup test"
+    timeout: 30000
+- assertVisible: "50 lbs × 5"
+- assertVisible: "220.46 lbs × 5"
+# Templates.
+- runFlow:
+    file: tab.yaml
+    env:
+      TAB: Workout
+- extendedWaitUntil:
+    visible: "Push A"
+    timeout: 30000
+- assertVisible: "Pull A"
+- assertVisible: "Legs A"
+# Body weight (this morning's weigh-in, 81.6 kg).
+- runFlow:
+    file: tab.yaml
+    env:
+      TAB: Profile
+- tapOn: "Body weight"
+- extendedWaitUntil:
+    visible: "179.9 lbs"
+    timeout: 20000
+- back
+# A progression step: Plank is on its second step.
+- runFlow:
+    file: tab.yaml
+    env:
+      TAB: Exercises
+- tapOn: "Search exercises"
+- inputText: "Plank"
+- extendedWaitUntil:
+    visible: "Plank"
+    timeout: 20000
+- tapOn:
+    text: "Plank"
+    index: 0
+- extendedWaitUntil:
+    visible: "Full plank \\(now\\)"
+    timeout: 20000
+- assertVisible: "Knee plank"

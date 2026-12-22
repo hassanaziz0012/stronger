@@ -59,7 +59,7 @@ appId: ${APP_ID}
     env:
       TAB: Exercises
 - tapOn: "Search exercises"
-- inputText: "Plank"
+- inputText: "Plan"
 - extendedWaitUntil:
     visible: "Plank"
     timeout: 20000

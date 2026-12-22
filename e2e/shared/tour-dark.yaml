@@ -9,7 +9,7 @@ appId: ${APP_ID}
 - extendedWaitUntil:
     visible: "Start an empty workout"
     timeout: 30000
-- takeScreenshot: ${SHOTS}/30-dark-workout
+- takeScreenshot: 30-dark-workout
 - runFlow:
     file: tab.yaml
     env:
@@ -17,14 +17,14 @@ appId: ${APP_ID}
 - extendedWaitUntil:
     visible: '.* × Squat \(Barbell\)'
     timeout: 30000
-- takeScreenshot: ${SHOTS}/31-dark-history
+- takeScreenshot: 31-dark-history
 - tapOn:
     text: '.* × Squat \(Barbell\)'
     index: 0
 - extendedWaitUntil:
     visible: "Sets"
     timeout: 20000
-- takeScreenshot: ${SHOTS}/32-dark-workout-detail
+- takeScreenshot: 32-dark-workout-detail
 - back
 - runFlow:
     file: tab.yaml
@@ -33,4 +33,4 @@ appId: ${APP_ID}
 - extendedWaitUntil:
     visible: "All time"
     timeout: 20000
-- takeScreenshot: ${SHOTS}/33-dark-profile
+- takeScreenshot: 33-dark-profile

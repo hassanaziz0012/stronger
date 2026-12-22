@@ -9,7 +9,7 @@ appId: ${APP_ID}
 - extendedWaitUntil:
     visible: "Start an empty workout"
     timeout: 30000
-- takeScreenshot: ${SHOTS}/20-landscape-workout
+- takeScreenshot: 20-landscape-workout
 - runFlow:
     file: tab.yaml
     env:
@@ -17,7 +17,7 @@ appId: ${APP_ID}
 - extendedWaitUntil:
     visible: '.* × Squat \(Barbell\)'
     timeout: 30000
-- takeScreenshot: ${SHOTS}/21-landscape-history
+- takeScreenshot: 21-landscape-history
 - runFlow:
     file: tab.yaml
     env:
@@ -25,4 +25,4 @@ appId: ${APP_ID}
 - extendedWaitUntil:
     visible: "All time"
     timeout: 20000
-- takeScreenshot: ${SHOTS}/22-landscape-profile
+- takeScreenshot: 22-landscape-profile

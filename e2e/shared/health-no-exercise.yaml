@@ -6,15 +6,20 @@ appId: ${APP_ID}
     timeout: 60000
 - tapOn: "Data and access"
 - extendedWaitUntil:
-    visible: "Weight"
+    visible: "Body measurements"
     timeout: 30000
-# With no exercise data left, Health Connect no longer lists Exercise.
+# With no exercise data left, Health Connect no longer lists Activity (or shows it empty).
 - runFlow:
     when:
-      visible: "Exercise"
+      visible: "Activity"
     commands:
-      - tapOn: "Exercise"
-      - extendedWaitUntil:
-          visible: "No data|Entries"
-          timeout: 30000
+      - tapOn: "Activity"
+      - runFlow:
+          when:
+            visible: "Exercise"
+          commands:
+            - tapOn: "Exercise"
+            - extendedWaitUntil:
+                visible: "No data|Entries"
+                timeout: 30000
 - assertNotVisible: ${GONE}

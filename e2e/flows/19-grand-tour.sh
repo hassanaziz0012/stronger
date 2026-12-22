@@ -11,14 +11,17 @@ tour_reset() {
 }
 trap tour_reset EXIT
 
-flow "$E2E_DIR/flows/19-grand-tour.yaml" -e "SHOTS=$SHOTS"
+flow "$E2E_DIR/flows/19-grand-tour.yaml"
 
 adb_ shell settings put system accelerometer_rotation 0
 adb_ shell settings put system user_rotation 1
-flow "$E2E_DIR/shared/tour-landscape.yaml" -e "SHOTS=$SHOTS"
+flow "$E2E_DIR/shared/tour-landscape.yaml"
 adb_ shell settings put system user_rotation 0
 
 adb_ shell cmd uimode night yes
-flow "$E2E_DIR/shared/tour-dark.yaml" -e "SHOTS=$SHOTS"
+flow "$E2E_DIR/shared/tour-dark.yaml"
 tour_reset
+# Maestro only writes screenshots inside its own output folder; gather them in one place.
+find "$E2E_TEST_OUT/maestro" -path '*takeScreenshot*' -name '*.png' -exec cp {} "$SHOTS/" \;
 ls "$SHOTS"
+[ "$(ls "$SHOTS" | wc -l)" -ge 13 ] || fail "expected at least 13 screenshots, one per screen"

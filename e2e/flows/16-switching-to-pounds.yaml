@@ -123,7 +123,7 @@ appId: ${APP_ID}
       TAB: Profile
 # Profile is still scrolled down to the plate calculator.
 - scrollUntilVisible:
-    element: "Log body weight"
+    element: "All time"
     direction: UP
     timeout: 30000
 - tapOn: "Body weight"

@@ -30,7 +30,9 @@ appId: ${APP_ID}
     file: tab.yaml
     env:
       TAB: Profile
-- extendedWaitUntil:
-    visible: "All time"
-    timeout: 20000
+# Profile stays scrolled to where the tour left it.
+- scrollUntilVisible:
+    element: "All time"
+    direction: UP
+    timeout: 40000
 - takeScreenshot: 33-dark-profile

@@ -146,6 +146,10 @@ run_one() {
     # shellcheck source=e2e/lib.sh
     source "$E2E_DIR/lib.sh"
     echo "test $id: $name at $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+    # Whatever the test before left open: the notification shade, a system screen.
+    adb_ shell cmd statusbar collapse >/dev/null 2>&1 || true
+    adb_ shell input keyevent KEYCODE_HOME >/dev/null 2>&1 || true
+    adb_ uninstall app.stronger >/dev/null 2>&1 || true # tests 8 and 23
     fresh_app
     logcat_clear
     if [ -n "$seed" ]; then

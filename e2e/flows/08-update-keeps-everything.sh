@@ -13,7 +13,6 @@ APP_ID=app.stronger
 SH="$E2E_DIR/shared"
 NEW_APK="${E2E_RELEASE_APK:-$ROOT/app/build/outputs/apk/release/app-release.apk}"
 [ -f "$NEW_APK" ] || fail "no release APK at $NEW_APK (./gradlew assembleRelease)"
-trap 'adb_ uninstall app.stronger >/dev/null 2>&1 || true' EXIT
 
 WORK="$E2E_TEST_OUT/apks"
 download_release latest "$WORK/old"

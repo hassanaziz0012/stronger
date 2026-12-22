@@ -6,7 +6,6 @@
 # Uses the real app id (app.stronger); run.sh refuses anything that is not an emulator.
 APP_ID=app.stronger
 SH="$E2E_DIR/shared"
-trap 'adb_ uninstall app.stronger >/dev/null 2>&1 || true' EXIT
 installed_version() { adb_ shell dumpsys package "$APP_ID" | tr -d '\r' | sed -n 's/^ *versionName=//p' | head -1; }
 updated() { [ "$(installed_version)" = "$NEW_VERSION" ]; }
 

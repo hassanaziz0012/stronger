@@ -22,7 +22,7 @@ appId: ${APP_ID}
     file: add-exercise.yaml
     env:
       EXERCISE: 'Squat \(Barbell\)'
-      SEARCH: "Squat"
+      SEARCH: "Squat (Barbel"
 - tapOn:
     text: 'Complete (.* )?set.*'
     index: 0

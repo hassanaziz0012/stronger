@@ -8,15 +8,7 @@ appId: ${APP_ID}
     direction: DOWN
     timeout: 30000
 - tapOn: "Back up"
-- extendedWaitUntil:
-    visible: "Show roots|Downloads"
-    timeout: 30000
-- runFlow:
-    when:
-      visible: "Show roots"
-    commands:
-      - tapOn: "Show roots"
-- tapOn: "Downloads"
+- runFlow: pick-downloads.yaml
 - extendedWaitUntil:
     visible: "(?i)save"
     timeout: 20000

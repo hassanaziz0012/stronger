@@ -1,6 +1,9 @@
 # Test 24: Profile > Connect Health Connect, then allow everything on Android's permission screens.
 appId: ${APP_ID}
 ---
+- extendedWaitUntil:
+    visible: "Start an empty workout"
+    timeout: 60000
 - runFlow:
     file: tab.yaml
     env:

@@ -29,12 +29,22 @@ appId: ${APP_ID}
       WEIGHT: 62.5
       REPS: 8
 - runFlow:
+    file: ../shared/add-set.yaml
+    env:
+      EXERCISE: 'Bench Press \(Barbell\)'
+      SET: 2
+- runFlow:
     file: ../shared/log-set.yaml
     env:
       EXERCISE: 'Bench Press \(Barbell\)'
       SET: 2
       WEIGHT: 62.5
       REPS: 8
+- runFlow:
+    file: ../shared/add-set.yaml
+    env:
+      EXERCISE: 'Bench Press \(Barbell\)'
+      SET: 3
 - runFlow:
     file: ../shared/log-set.yaml
     env:

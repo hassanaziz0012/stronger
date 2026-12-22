@@ -10,7 +10,8 @@ open_health_connect() {
   adb_ shell am start -W --activity-clear-task -a android.health.connect.action.HEALTH_HOME_SETTINGS >/dev/null || fail "Health Connect doesn't open"
 }
 
-flow "$SH/launch.yaml"
+# Not launch.yaml: Maestro's launchApp grants every permission, and Health Connect would never ask.
+app_start
 flow "$SH/health-connect-allow.yaml"
 flow "$SH/health-log.yaml" -e "WORKOUT_NAME=$NAME" -e WEIGHT=82.5
 

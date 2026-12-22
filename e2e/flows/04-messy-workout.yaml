@@ -84,6 +84,14 @@ appId: ${APP_ID}
 - tapOn: "Note for this workout"
 - inputText: "Pause every rep"
 - hideKeyboard
+# Type Squat's second set but never tick it. Before any rest starts: its toolbar covers the bottom.
+- scrollUntilVisible:
+    element: 'Squat \(Barbell\) set 2 weight'
+- tapOn: 'Squat \(Barbell\) set 2 weight'
+- inputText: 90
+- tapOn: 'Squat \(Barbell\) set 2 reps'
+- inputText: 5
+- hideKeyboard
 # The first superset member starts no rest.
 - scrollUntilVisible:
     element: 'Bench Press \(Barbell\) set 1 weight'
@@ -109,7 +117,7 @@ appId: ${APP_ID}
 - extendedWaitUntil:
     visible: "\\+15"
     timeout: 15000
-# Squat last: tick set 1, type set 2 but leave it unticked.
+# Squat last: only set 1.
 - scrollUntilVisible:
     element: 'Squat \(Barbell\) set 1 weight'
 - runFlow:
@@ -119,11 +127,6 @@ appId: ${APP_ID}
       SET: 1
       WEIGHT: 100
       REPS: 5
-- tapOn: 'Squat \(Barbell\) set 2 weight'
-- inputText: 90
-- tapOn: 'Squat \(Barbell\) set 2 reps'
-- inputText: 5
-- hideKeyboard
 # Finish: the unticked set is left out.
 - scrollUntilVisible:
     element: "Finish"

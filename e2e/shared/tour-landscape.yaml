@@ -1,5 +1,4 @@
 # Test 19, rotated: the same app, sideways. The phone is already rotated by 19-grand-tour.sh.
-# env: SHOTS = absolute folder for the screenshots.
 appId: ${APP_ID}
 ---
 - runFlow:
@@ -14,9 +13,10 @@ appId: ${APP_ID}
     file: tab.yaml
     env:
       TAB: History
-- extendedWaitUntil:
-    visible: '.* × Squat \(Barbell\)'
-    timeout: 30000
+- scrollUntilVisible:
+    element: '.* × Squat \(Barbell\)'
+    direction: DOWN
+    timeout: 40000
 - takeScreenshot: 21-landscape-history
 - runFlow:
     file: tab.yaml

@@ -1,5 +1,4 @@
 # Test 19, dark mode: the phone is already in dark mode (set by 19-grand-tour.sh).
-# env: SHOTS = absolute folder for the screenshots.
 appId: ${APP_ID}
 ---
 - runFlow:
@@ -14,9 +13,10 @@ appId: ${APP_ID}
     file: tab.yaml
     env:
       TAB: History
-- extendedWaitUntil:
-    visible: '.* × Squat \(Barbell\)'
-    timeout: 30000
+- scrollUntilVisible:
+    element: '.* × Squat \(Barbell\)'
+    direction: DOWN
+    timeout: 40000
 - takeScreenshot: 31-dark-history
 - tapOn:
     text: '.* × Squat \(Barbell\)'

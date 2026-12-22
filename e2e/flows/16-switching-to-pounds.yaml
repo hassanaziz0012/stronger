@@ -121,6 +121,11 @@ appId: ${APP_ID}
     file: ../shared/tab.yaml
     env:
       TAB: Profile
+# Profile is still scrolled down to the plate calculator.
+- scrollUntilVisible:
+    element: "Log body weight"
+    direction: UP
+    timeout: 30000
 - tapOn: "Body weight"
 - extendedWaitUntil:
     visible: "81.6 kg"

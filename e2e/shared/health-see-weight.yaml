@@ -13,6 +13,11 @@ appId: ${APP_ID}
     visible: "Weight"
     timeout: 30000
 - tapOn: "Weight"
+- scrollUntilVisible:
+    element: "See all entries"
+    direction: DOWN
+    timeout: 30000
+- tapOn: "See all entries"
 - extendedWaitUntil:
     visible: ${EXPECT}
     timeout: 30000

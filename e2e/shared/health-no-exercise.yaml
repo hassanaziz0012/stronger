@@ -19,7 +19,12 @@ appId: ${APP_ID}
             visible: "Exercise"
           commands:
             - tapOn: "Exercise"
+            - scrollUntilVisible:
+                element: "See all entries"
+                direction: DOWN
+                timeout: 30000
+            - tapOn: "See all entries"
             - extendedWaitUntil:
-                visible: "No data|Entries"
+                visible: "No data.*|No entries.*"
                 timeout: 30000
 - assertNotVisible: ${GONE}

@@ -1,4 +1,4 @@
-# Test 24, in Health Connect: home > Data and access > Activity > Exercise.
+# Test 24, in Health Connect: home > Data and access > Activity > Exercise > See all entries.
 appId: ${APP_ID}
 ---
 - extendedWaitUntil:
@@ -13,3 +13,8 @@ appId: ${APP_ID}
     visible: "Exercise"
     timeout: 30000
 - tapOn: "Exercise"
+- scrollUntilVisible:
+    element: "See all entries"
+    direction: DOWN
+    timeout: 30000
+- tapOn: "See all entries"

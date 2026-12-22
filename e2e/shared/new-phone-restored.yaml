@@ -70,3 +70,4 @@ appId: ${APP_ID}
     visible: "Full plank \\(now\\)"
     timeout: 20000
 - assertVisible: "Knee plank"
+- back

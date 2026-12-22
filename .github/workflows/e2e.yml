@@ -149,6 +149,18 @@ jobs:
         with:
           path: ~/.android/avd
           key: avd-api35-google_apis-x86_64-e2e
+      # Tests 9, 20 and 25 run the real Worker locally (wrangler dev), which needs the cloud/ dependencies.
+      - name: Set up Node for the local Worker
+        if: contains(matrix.tests, '09') || contains(matrix.tests, '20') || contains(matrix.tests, '25')
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: cloud/package-lock.json
+      - name: Install the Worker's dependencies
+        if: contains(matrix.tests, '09') || contains(matrix.tests, '20') || contains(matrix.tests, '25')
+        working-directory: cloud
+        run: npm ci
       - name: Install Maestro
         env:
           MAESTRO_VERSION: 2.14.0

@@ -1,0 +1,15 @@
+# Deletes the workout whose detail screen is open: More > Delete > confirm. Ends back on History.
+appId: ${APP_ID}
+---
+- tapOn: "More"
+- tapOn: "Delete"
+- extendedWaitUntil:
+    visible: 'Delete this workout\?'
+    timeout: 10000
+- tapOn:
+    text: "Delete"
+    below:
+      text: 'Delete this workout\?'
+- extendedWaitUntil:
+    visible: "History"
+    timeout: 20000

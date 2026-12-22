@@ -1,0 +1,7 @@
+# Leaves a workout's detail screen for the History tab (back once) and waits for the tab bar.
+appId: ${APP_ID}
+---
+- back
+- extendedWaitUntil:
+    visible: "Profile"
+    timeout: 20000

@@ -1,0 +1,15 @@
+# Opens a finished workout from History and waits for one of its sets to show. Starts on any tab screen.
+# env:
+#   WORKOUT_NAME  the workout's name in History
+#   SET_TEXT      what its set shows, e.g. '50 kg × 5' (a Maestro regex)
+# Ends on the workout's detail screen.
+appId: ${APP_ID}
+---
+- tapOn: "History"
+- extendedWaitUntil:
+    visible: ${WORKOUT_NAME}
+    timeout: 30000
+- tapOn: ${WORKOUT_NAME}
+- extendedWaitUntil:
+    visible: ${SET_TEXT}
+    timeout: 60000

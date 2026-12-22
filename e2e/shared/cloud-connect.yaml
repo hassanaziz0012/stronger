@@ -1,0 +1,28 @@
+# Restores the seed on the phone, then connects Settings > Cloud sync to a server.
+# env:
+#   SERVER_URL  e.g. http://10.0.2.2:8787 (the e2e build allows plain http to 10.0.2.2 only)
+#   SYNC_TOKEN  the Worker's sync token
+# Needs the seed file on the phone (run.sh or put_seed). Starts from a fresh install; launches the app.
+# Ends on the Cloud sync screen once the first upload has finished ("Synced just now").
+appId: ${APP_ID}
+---
+- runFlow: launch.yaml
+- runFlow: restore-seed.yaml
+# restore-seed.yaml ends on Settings.
+- scrollUntilVisible:
+    element: "Cloud sync"
+    direction: DOWN
+    timeout: 30000
+- tapOn: "Cloud sync"
+- extendedWaitUntil:
+    visible: "Keep a copy in the cloud"
+    timeout: 20000
+- tapOn: "Server address"
+- inputText: ${SERVER_URL}
+- tapOn: "Sync token"
+- inputText: ${SYNC_TOKEN}
+- hideKeyboard
+- tapOn: "Connect"
+- extendedWaitUntil:
+    visible: "Synced just now"
+    timeout: 90000

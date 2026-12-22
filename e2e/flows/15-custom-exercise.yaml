@@ -53,6 +53,7 @@ appId: ${APP_ID}
 # The line under the name says what the app guessed.
 - assertVisible: "Chest · Cable"
 - tapOn: "Clear search"
+- hideKeyboard
 - tapOn: "Chest"
 - scrollUntilVisible:
     element: "Cable Zebra Fly"
@@ -131,6 +132,7 @@ appId: ${APP_ID}
     timeout: 20000
 - assertNotVisible: "Cable Zebra Fly"
 - tapOn: "Clear search"
+- hideKeyboard
 
 # --- ... and from the picker ---
 - runFlow:

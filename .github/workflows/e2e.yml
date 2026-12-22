@@ -6,6 +6,7 @@
 #   catalogue.
 # - phone runs the shards on API 35 emulators (the API 36 google_apis image lacks
 #   Notification.Builder.setRequestPromotedOngoing, which crashes the app on start).
+# - unit runs the Kotlin unit tests.
 # - cloud runs cloud/e2e (tests 21 and 22) with no emulator, when that folder exists.
 # - e2e is the single status check to require for merges: red if anything above failed.
 #
@@ -201,6 +202,21 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
+  unit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Run the unit tests
+        run: |
+          scripts/schema-guard.sh
+          ./gradlew testDebugUnitTest --no-daemon
+
   cloud:
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -214,13 +230,14 @@ jobs:
           fi
           cd cloud
           npm ci
+          npm test
           npx playwright install --with-deps chromium
           npm run test:e2e
 
   e2e:
     name: e2e
     if: always()
-    needs: [plan, build, phone, cloud]
+    needs: [plan, build, phone, unit, cloud]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

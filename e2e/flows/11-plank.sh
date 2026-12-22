@@ -32,32 +32,32 @@ tap() { flow "$E2E_TEST_OUT/tap.yaml" -e "WHAT=$1"; }
 
 echo "-- start"
 tap 'Plank set 1 timer'
-screen_has 'text="Plank · set 1"' 20 || fail "the timer toolbar never appeared" || return 1
+screen_has 'text="Plank · set 1"' 20 || fail "the timer toolbar never appeared"
 c1=""; for _ in $(seq 1 15); do c1=$(toolbar_clock); [ -n "$c1" ] && [ "$(to_secs "$c1")" -ge 2 ] && break; sleep 1; done
-[ -n "$c1" ] || fail "no clock in the timer toolbar" || return 1
+[ -n "$c1" ] || fail "no clock in the timer toolbar"
 echo "running clock: $c1"
 
 echo "-- pause"
 tap 'Pause'
-screen_has 'text="Paused · Plank · set 1"' 20 || fail "never showed Paused" || return 1
+screen_has 'text="Paused · Plank · set 1"' 20 || fail "never showed Paused"
 p1=$(toolbar_clock); echo "paused at: $p1"
 # Watch it for a few real seconds: a paused clock must not move.
 until_ts=$(( $(date +%s) + 4 )); while [ "$(date +%s)" -lt "$until_ts" ]; do :; done
 p2=$(toolbar_clock); echo "still at: $p2"
-expect_eq "$p2" "$p1" "paused clock" || return 1
+expect_eq "$p2" "$p1" "paused clock"
 
 echo "-- resume"
 tap 'Resume'
 r=""; for _ in $(seq 1 15); do r=$(toolbar_clock); [ -n "$r" ] && [ "$(to_secs "$r")" -gt "$(to_secs "$p1")" ] && break; sleep 1; done
-[ "$(to_secs "$r")" -gt "$(to_secs "$p1")" ] || fail "clock did not move after resume (paused $p1, now ${r:-none})" || return 1
+[ "$(to_secs "$r")" -gt "$(to_secs "$p1")" ] || fail "clock did not move after resume (paused $p1, now ${r:-none})"
 
 echo "-- done"
 tap 'Done'
-screen_has 'desc="Mark Plank set 1 not done"' 20 || fail "Done did not tick the set" || return 1
-t=$(hierarchy_text | grep -B1 -A1 'desc="Plank set 1 time"' | sed -n 's/.*text="\([0-9]*:[0-9][0-9]\)".*/\1/p' | head -1)
+screen_has 'desc="Mark Plank set 1 not done"' 20 || fail "Done did not tick the set"
+t=$(hierarchy_text | grep -B1 -A1 'desc="Plank set 1 time"' | sed -n 's/.*text="\([0-9]*:[0-9][0-9]\)".*/\1/p' | head -1 || true)
 echo "logged time: ${t:-none}"
-[ -n "$t" ] || fail "no time on the ticked set" || { hierarchy_text; return 1; }
+[ -n "$t" ] || fail "no time on the ticked set"
 secs=$(to_secs "$t")
-[ "$secs" -ge 4 ] && [ "$secs" -le 300 ] || fail "logged $t, expected between 0:04 and 5:00" || return 1
+[ "$secs" -ge 4 ] && [ "$secs" -le 300 ] || fail "logged $t, expected between 0:04 and 5:00"
 # the rest timer started
-screen_has 'text="Skip"' 20 && screen_has 'text="\+15"' 5 || fail "rest timer is not running after Done" || return 1
+screen_has 'text="Skip"' 20 && screen_has 'text="\+15"' 5 || fail "rest timer is not running after Done"

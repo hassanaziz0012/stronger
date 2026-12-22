@@ -186,6 +186,41 @@ class TwoWaySyncTest {
         assertTrue(server.pushed.isEmpty())
     }
 
+    @Test fun recordsAreWorkedOutAgainEvenWhenThePushAfterThePullFails() = runBlocking {
+        val (ex, _) = workoutWithSets(1)
+        val later = db.workouts().insertWithSets(
+            WorkoutEntity(name = "Push", startedAt = 10_000, endedAt = 11_000),
+            listOf(SetEntity(workoutId = 0, exerciseId = ex, exerciseIndex = 0, setIndex = 0, weightKg = 70.0, reps = 5)),
+        )
+        env.repo.refreshRecords(listOf(ex))
+        val set = db.workouts().sets(later).single()
+        assertTrue("70 kg after 60 kg is a record", set.prMask != 0)
+
+        val server = Server()
+        var down = false
+        val flaky = CloudTransport { base, token, method, path, body ->
+            if (down && path == "/api/sync") throw CloudException("no signal", retry = true, code = 503)
+            server.send(base, token, method, path, body)
+        }
+        val sync = CloudSync(env.context, db, env.settings, flaky, onPulled = { env.repo.afterCloudChanges(it) })
+        val config = CloudConfig("https://example.test", "token")
+        sync.syncLocked(config, verify = false, gen = 0)
+
+        server.rev = 1
+        server.changes = """{"sets": [{"id": ${set.id}, "t": ${System.currentTimeMillis()}, "deleted": false, "row": ${set.copy(weightKg = 50.0).cloudRow()}}]}"""
+        down = true
+        assertTrue(runCatching { sync.syncLocked(config, verify = false, gen = 0) }.isFailure)
+        assertEquals(50.0, db.workouts().sets(later).single().weightKg)
+        assertEquals("50 kg after 60 kg is no record", 0, db.workouts().sets(later).single().prMask)
+
+        // Back online: the corrected trophy reaches the server.
+        down = false
+        server.pushed.clear()
+        sync.syncLocked(config, verify = false, gen = 0)
+        val sent = server.pushed.single()["upserts"]!!.jsonObject["sets"] as JsonArray
+        assertEquals(0L, sent.single { it.jsonObject["id"]!!.jsonPrimitive.long == set.id }.jsonObject["pr_mask"]!!.jsonPrimitive.long)
+    }
+
     @Test fun aServerWithoutTwoWaySyncStillTakesPushes() = runBlocking {
         workoutWithSets()
         val pushed = mutableListOf<String>()

@@ -2,10 +2,8 @@
 # A cloud edit arrives just before an upload fails. After the connection comes back, the trophies
 # must match the edit.
 #
-# EXPECTED RED TODAY: CloudSync.sync() only runs the trophy recompute (onPulled) when the whole
-# sync succeeds. The failed sync applied the edit and moved the "pulled" marker on, so the next
-# sync pulls nothing and the recompute never happens. The set keeps a trophy it no longer earns.
-# This test asserts the correct behaviour; do not weaken it.
+# This was red until CloudSync recomputed trophies right after the pull instead of after a whole
+# successful sync.
 #
 # Steps: log "Gym workout" (bench 70 x 5, a trophy over the seeded 60 x 5), let it reach the server.
 # The proxy starts refusing syncs. Through /api/edit the set becomes 50 x 5 (no longer a record).

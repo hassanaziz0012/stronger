@@ -35,7 +35,7 @@ tap_action() {
       match($0, /\[\[[0-9]+,[0-9]+\]\[[0-9]+,[0-9]+\]\]/)
       b = substr($0, RSTART + 2, RLENGTH - 4); gsub(/\]\[|,/, " ", b); split(b, a, " ")
       print int((a[1] + a[3]) / 2), int((a[2] + a[4]) / 2); exit }')
-  [ -n "$xy" ] || { fail "no '$1' button in the shade"; return 1; }
+  [ -n "$xy" ] || fail "no '$1' button in the shade"
   echo "tapping '$1' at $xy"
   adb_ shell input tap $xy
 }
@@ -49,36 +49,37 @@ flow "$S/tick-set.yaml" -e "EXERCISE=$BENCH" -e SET=1
 
 echo "-- the shade says Resting"
 shade
-screen_has 'text="Resting"' 20 || fail "shade never showed Resting" || return 1
+screen_has 'text="Resting"' 20 || fail "shade never showed Resting"
 
 echo "-- +15s"
 before=$(chrono); echo "rest left before: ${before:-?}"
-[ -n "$before" ] || fail "no countdown in the notification" || return 1
-tap_action '+15s' || return 1
+[ -n "$before" ] || fail "no countdown in the notification"
+tap_action '+15s'
 after=$(chrono); echo "rest left after: ${after:-?}"
 # Without the extra 15 s it could only have gone down in the few seconds between the two reads.
 [ -n "$after" ] && [ "$after" -gt "$before" ] || { shade; sleep 1; after=$(chrono); }
-[ -n "$after" ] && [ "$after" -gt "$before" ] || fail "+15s: rest went from ${before}s to ${after:-nothing}s" || return 1
+[ -n "$after" ] && [ "$after" -gt "$before" ] || fail "+15s: rest went from ${before}s to ${after:-nothing}s"
 
 echo "-- Skip"
 shade
-tap_action 'Skip' || return 1
-screen_lacks 'text="Resting"' 20 || fail "still Resting after Skip" || return 1
-screen_has 'text="Complete set"' 15 || fail "no Complete set button after Skip" || return 1
+tap_action 'Skip'
+screen_lacks 'text="Resting"' 20 || fail "still Resting after Skip"
+screen_has 'text="Complete set"' 15 || fail "no Complete set button after Skip"
 
 echo "-- Complete set"
-tap_action 'Complete set' || return 1
+tap_action 'Complete set'
 adb_ shell cmd statusbar collapse
-screen_has "desc=\"Mark Bench Press \(Barbell\) set 2 not done\"" 20 || fail "Complete set did not tick set 2" || return 1
+screen_has "desc=\"Mark Bench Press \(Barbell\) set 2 not done\"" 20 || fail "Complete set did not tick set 2"
 # set 3 is still open
-hierarchy_text | grep -q 'desc="Complete Bench Press (Barbell) set 3"' || fail "set 3 should still be open" || return 1
+hierarchy_text | grep -q 'desc="Complete Bench Press (Barbell) set 3"' || fail "set 3 should still be open"
 
 echo "-- Rest over"
 shade
-screen_has 'text="Rest over"' 60 || fail "no Rest over after the rest ran out" || return 1
+screen_has 'text="Rest over"' 60 || fail "no Rest over after the rest ran out"
 adb_ shell cmd statusbar collapse
 
 echo "-- finishing removes the notification"
-[ "$(ours)" -ge 1 ] || fail "expected our notification before finishing" || return 1
+[ "$(ours)" -ge 1 ] || fail "expected our notification before finishing"
 flow "$S/finish-workout.yaml"
-wait_until 20 test "$(ours)" = 0 || { fail "notification still posted after finishing"; adb_ shell dumpsys notification --noredact | grep "pkg=$APP_ID" ; return 1; }
+notification_gone() { [ "$(ours)" = 0 ]; }
+wait_until 20 notification_gone || fail "notification still posted after finishing"

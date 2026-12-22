@@ -14,4 +14,4 @@ PY
 DAYS_BEFORE=${DAYS_BEFORE//-/ }
 DAYS_AFTER=${DAYS_AFTER//-/ }
 echo "calendar: before='$DAYS_BEFORE' after='$DAYS_AFTER'"
-flow "$E2E_DIR/flows/06-fixing-old-mistake.yaml" -e "DAYS_BEFORE=$DAYS_BEFORE" -e "DAYS_AFTER=$DAYS_AFTER" || exit 1
+flow "$E2E_DIR/flows/06-fixing-old-mistake.yaml" -e "DAYS_BEFORE=$DAYS_BEFORE" -e "DAYS_AFTER=$DAYS_AFTER"

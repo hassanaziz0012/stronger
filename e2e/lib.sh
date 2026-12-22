@@ -79,7 +79,7 @@ put_seed() {
 
 # flow <yaml> [-e K=V ...]
 # Runs one Maestro flow on the emulator. The flow gets APP_ID plus the -e pairs.
-# The exit status is Maestro's; its debug output and JUnit report land in $E2E_TEST_OUT.
+# A flow that doesn't pass ends the test; its debug output and JUnit report land in $E2E_TEST_OUT.
 flow() {
   local file=$1; shift
   [ -f "$file" ] || die "flow not found: $file"
@@ -95,7 +95,7 @@ flow() {
   maestro test --device "$E2E_SERIAL" --no-ansi --flatten-debug-output \
     --debug-output "$E2E_TEST_OUT/maestro" \
     --format JUNIT --output "$E2E_TEST_OUT/maestro-junit.xml" \
-    "${args[@]}" "$file"
+    "${args[@]}" "$file" || fail "flow did not pass: $(basename "$file")"
 }
 
 # The current screen as one line per node that has text, a description or a resource id:
@@ -264,7 +264,8 @@ wait_until() {
   done
 }
 
-fail() { echo "FAIL: $*" >&2; return 1; }
+# Ends the test (each test runs in its own subshell).
+fail() { echo "FAIL: $*" >&2; exit 1; }
 
 # expect_eq <actual> <expected> [what]
 expect_eq() {
@@ -282,7 +283,7 @@ expect_contains() {
 # expect_file_contains <file> <regex> [what]
 expect_file_contains() {
   [ -f "$1" ] || fail "${3:-$1}: no such file"
-  rg -q -- "$2" "$1" || fail "${3:-$1}: nothing matches /$2/"
+  grep -Eq -- "$2" "$1" || fail "${3:-$1}: nothing matches /$2/"
 }
 
 # expect_json <json> <python expression over d>  e.g. expect_json "$out" 'd["scope"] == "write"' "scope"
@@ -301,11 +302,10 @@ expect_screen() {
   local deadline=$(( $(date +%s) + timeout )) txt
   while :; do
     txt=$(hierarchy_text 2>/dev/null || true)
-    if printf '%s\n' "$txt" | rg -q -- "$pattern"; then return 0; fi
+    if printf '%s\n' "$txt" | grep -Eq -- "$pattern"; then return 0; fi
     if [ "$(date +%s)" -ge "$deadline" ]; then
-      fail "$what: /$pattern/ never appeared on screen. Screen was:"
       printf '%s\n' "$txt" | sed -n '1,40p' >&2
-      return 1
+      fail "$what: /$pattern/ never appeared on screen (shown above)"
     fi
     sleep 1
   done

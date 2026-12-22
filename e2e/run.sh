@@ -53,6 +53,9 @@ source "$E2E_DIR/lib.sh"
 adb -s "$E2E_SERIAL" shell settings put global window_animation_scale 0 >/dev/null 2>&1 || true
 adb -s "$E2E_SERIAL" shell settings put global transition_animation_scale 0 >/dev/null 2>&1 || true
 adb -s "$E2E_SERIAL" shell settings put global animator_duration_scale 0 >/dev/null 2>&1 || true
+# No "Pixel Launcher isn't responding" pop-ups over the app. Crashes and ANRs of the app itself are
+# still caught, from logcat.
+adb -s "$E2E_SERIAL" shell settings put global hide_error_dialogs 1 >/dev/null 2>&1 || true
 
 # --- choose the tests ---------------------------------------------------------------------------
 
@@ -78,7 +81,7 @@ if [ $# -gt 0 ]; then
   ids=()
   for arg in "$@"; do ids+=("$(normalize_id "$arg")"); done
 else
-  mapfile -t ids < <(all_ids | rg -v '^(23|24)$')
+  mapfile -t ids < <(all_ids | grep -Ev '^(23|24)$')
 fi
 [ "${#ids[@]}" -gt 0 ] || die "no tests to run (looked in $E2E_DIR/flows)"
 mkdir -p "$E2E_OUT"
@@ -171,7 +174,7 @@ run_one() {
 
   if [ "$status" -ne 0 ]; then
     if [ -z "$reason" ]; then
-      reason=$(rg -o -- '^\[Failed\].*' "$log" 2>/dev/null | tail -1 || true)
+      reason=$(grep -Eo -- '^(\[Failed\]|FAIL:).*' "$log" 2>/dev/null | tail -1 || true)
       [ -n "$reason" ] || reason="exit $status"
     fi
     screenshot "$out/screen.png"
@@ -198,8 +201,11 @@ run_one() {
 }
 
 failed=0
+# Not `run_one ... || ...`: that would switch `set -e` off inside the test, so a failed step in a
+# .sh test would be ignored.
 for id in "${ids[@]}"; do
-  run_one "$id" || failed=$((failed + 1))
+  run_one "$id"
+  [ $? -eq 0 ] || failed=$((failed + 1))
 done
 
 # --- summary ------------------------------------------------------------------------------------

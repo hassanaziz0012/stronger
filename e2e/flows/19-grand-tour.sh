@@ -11,14 +11,14 @@ tour_reset() {
 }
 trap tour_reset EXIT
 
-flow "$E2E_DIR/flows/19-grand-tour.yaml" -e "SHOTS=$SHOTS" || exit 1
+flow "$E2E_DIR/flows/19-grand-tour.yaml" -e "SHOTS=$SHOTS"
 
 adb_ shell settings put system accelerometer_rotation 0
 adb_ shell settings put system user_rotation 1
-flow "$E2E_DIR/shared/tour-landscape.yaml" -e "SHOTS=$SHOTS" || exit 1
+flow "$E2E_DIR/shared/tour-landscape.yaml" -e "SHOTS=$SHOTS"
 adb_ shell settings put system user_rotation 0
 
 adb_ shell cmd uimode night yes
-flow "$E2E_DIR/shared/tour-dark.yaml" -e "SHOTS=$SHOTS" || exit 1
+flow "$E2E_DIR/shared/tour-dark.yaml" -e "SHOTS=$SHOTS"
 tour_reset
 ls "$SHOTS"

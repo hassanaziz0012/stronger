@@ -75,4 +75,8 @@ appId: ${APP_ID}
 - extendedWaitUntil:
     visible: "Max weight"
     timeout: 20000
-- assertVisible: "102.5 kg"
+# On the Max weight card itself: "Rep records" further down shows 102.5 kg too.
+- assertVisible:
+    text: "102.5 kg"
+    below: "Max weight"
+    above: "Best set"

@@ -34,15 +34,21 @@ appId: ${APP_ID}
 - extendedWaitUntil:
     visible: "179.9 lbs"
     timeout: 20000
-- hideKeyboard
-- tapOn:
-    point: "80%,92%"
+- back
 - extendedWaitUntil:
-    visible: "Log measurement"
+    visible: "Log body weight"
+    timeout: 20000
+- tapOn: "Log body weight"
+- extendedWaitUntil:
+    visible: "Save"
     timeout: 20000
 - inputText: "200"
 - hideKeyboard
 - tapOn: "Save"
+- extendedWaitUntil:
+    notVisible: "Save"
+    timeout: 20000
+- tapOn: "Body weight"
 - extendedWaitUntil:
     visible: "200 lbs"
     timeout: 20000

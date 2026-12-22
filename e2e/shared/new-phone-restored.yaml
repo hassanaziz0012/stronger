@@ -31,11 +31,18 @@ appId: ${APP_ID}
     file: tab.yaml
     env:
       TAB: Workout
-- extendedWaitUntil:
-    visible: "Push A"
+- scrollUntilVisible:
+    element: "Push A"
+    direction: DOWN
     timeout: 30000
-- assertVisible: "Pull A"
-- assertVisible: "Legs A"
+- scrollUntilVisible:
+    element: "Pull A"
+    direction: DOWN
+    timeout: 30000
+- scrollUntilVisible:
+    element: "Legs A"
+    direction: DOWN
+    timeout: 30000
 # Body weight (this morning's weigh-in, 81.6 kg).
 - runFlow:
     file: tab.yaml

@@ -26,18 +26,17 @@ appId: ${APP_ID}
           timeout: 30000
 - tapOn: "Allow all"
 - tapOn: "Allow"
-# Past data and background access come on a screen of their own.
-- repeat:
-    times: 3
-    while:
-      visible: "Allow all|Allow"
+# Past data and background access come on a screen of their own, each with a switch.
+- extendedWaitUntil:
+    visible: "Access past data|Last 7 days"
+    timeout: 60000
+- runFlow:
+    when:
+      visible: "Access past data"
     commands:
-      - tapOn:
-          text: "Allow all"
-          optional: true
-      - tapOn:
-          text: "Allow"
-          optional: true
+      - tapOn: "Access past data"
+      - tapOn: "Access data in the background"
+      - tapOn: "Allow"
 - extendedWaitUntil:
     visible: "Last 7 days"
     timeout: 60000

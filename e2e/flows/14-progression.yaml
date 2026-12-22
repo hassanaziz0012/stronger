@@ -21,9 +21,11 @@ appId: ${APP_ID}
       - tapOn: "Clear search"
 - tapOn: "Search exercises"
 - inputText: "Push"
-- extendedWaitUntil:
-    visible: 'Push Up'
-    timeout: 20000
+- hideKeyboard
+- scrollUntilVisible:
+    element: 'Push Up'
+    direction: DOWN
+    timeout: 30000
 - tapOn: 'Push Up'
 - scrollUntilVisible:
     element: "Add step"
@@ -117,9 +119,11 @@ appId: ${APP_ID}
       - tapOn: "Clear search"
 - tapOn: "Search exercises"
 - inputText: "Push"
-- extendedWaitUntil:
-    visible: 'Push Up'
-    timeout: 20000
+- hideKeyboard
+- scrollUntilVisible:
+    element: 'Push Up'
+    direction: DOWN
+    timeout: 30000
 - tapOn: 'Push Up'
 - extendedWaitUntil:
     visible: "Records"

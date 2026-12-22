@@ -29,22 +29,16 @@ appId: ${APP_ID}
     env:
       TAB: Profile
 - scrollUntilVisible:
-    element: "Body weight"
+    element: "Log body weight"
     direction: UP
     timeout: 30000
-- tapOn: "Body weight"
+- tapOn: "Log body weight"
 - extendedWaitUntil:
-    visible: "Back"
-    timeout: 20000
-- tapOn:
-    point: "80%,92%"
-- extendedWaitUntil:
-    visible: "Log measurement"
+    visible: "Save"
     timeout: 20000
 - inputText: ${WEIGHT}
 - hideKeyboard
 - tapOn: "Save"
 - extendedWaitUntil:
-    visible: "${WEIGHT} kg"
+    visible: ".*${WEIGHT} kg.*"
     timeout: 20000
-- back

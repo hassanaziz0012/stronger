@@ -12,11 +12,13 @@ appId: ${APP_ID}
     timeout: 20000
 - tapOn: "Search exercises"
 - inputText: ${SEARCH}
-- extendedWaitUntil:
-    visible: '${EXERCISE}'
-    timeout: 20000
-- tapOn: '${EXERCISE}'
+# The keyboard covers half the list, and names sort before the one wanted ("Decline Push Up").
 - hideKeyboard
+- scrollUntilVisible:
+    element: '${EXERCISE}'
+    direction: DOWN
+    timeout: 30000
+- tapOn: '${EXERCISE}'
 - tapOn:
     point: "76%,92%"
 - extendedWaitUntil:

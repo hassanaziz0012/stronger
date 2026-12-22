@@ -8,7 +8,8 @@ is [`E2E_tests.md`](../E2E_tests.md).
 
 - **On GitHub:** Actions → **E2E** → *Run workflow*, type the test number in `tests` (`05`, or
   `05 13`), set `repeat` to run the whole selection several times. Leave `tests` empty for every
-  test except 23 and 24. The workflow also runs on every pull request and on pushes to `master`.
+  test except 23 and 24. The workflow also runs on every pull request, on pushes to `master` and
+  before a release. Test 23 runs after a release is published and test 24 every night.
   The **e2e** job is the single check to require for merges.
 - **Locally:** you can only do this on a machine with an emulator that has KVM (never the Pixel;
   `run.sh` refuses any serial that is not `emulator-*` with `ro.kernel.qemu=1`).
@@ -63,6 +64,9 @@ e2e/
 | `shared/log-set.yaml` | `EXERCISE`, `SET`, `WEIGHT`, `REPS` | types the weight and reps of set `SET` and ticks it |
 | `shared/finish-workout.yaml` | — | *Finish*, confirms the dialog, waits for *Workout complete* / *New records!* |
 | `shared/done.yaml` | — | taps *Done* on the finished screen, waits for the Workout tab |
+| `shared/add-set.yaml` | `EXERCISE`, `SET` | adds one more set; an exercise added by hand starts with one |
+| `shared/pick-downloads.yaml` | — | opens the Downloads folder in Android's file picker |
+| `shared/restore-and-go-home.yaml` | — | launch, `restore-seed.yaml`, back to the Workout tab |
 | `shared/tab.yaml` | `TAB` | taps a bottom tab: `Profile`, `History`, `Workout`, `Exercises` |
 | `shared/go-to-settings.yaml` | — | Profile → Settings |
 | `shared/restore-seed.yaml` | — | Settings → *Restore a backup* → the real file picker → *Downloads* → `stronger-seed.json` → confirm → waits for *Restored* |
@@ -97,11 +101,26 @@ For `.sh` tests (all shell helpers run against `adb -s "$E2E_SERIAL"` only):
   `E2E_API_TOKEN=$E2E_READ_TOKEN` (or the edit token) for other scopes.
 - `wait_until <seconds> <command...>` — retry a command once a second until it succeeds.
 - `expect_eq`, `expect_contains`, `expect_file_contains`, `expect_json`, `expect_screen <regex>
-  [timeout]`, `fail` — assertions that print what was expected and return non-zero.
+  [timeout]`, `fail` — assertions that print what was expected and end the test. So does a `flow`
+  that doesn't pass.
+- `check_backup <scenario> [workout...]` — checks the backup the app saved in Downloads against the
+  seed, set for set, plus the named workouts.
+- `download_release latest|previous <dir>`, `resign_apks <dir> <apk...>` — published APKs, for tests
+  8 and 23. Those two use the real id `app.stronger`.
 - `rx '<text>'` — escape text for a Maestro selector; `hierarchy_text`, `screenshot <file>`,
   `logcat_save <file>`, `logcat_clear`, `logcat_crash <file>`, `app_stop`, `app_start`.
 
 ## Gotchas
+
+- Maestro's `launchApp` grants every permission. A test about a permission prompt starts the app
+  with `app_start` instead (test 24).
+- When a picker search equals the exercise's full name, `tapOn` hits the search box, not the row.
+  Search for part of it, e.g. `Bench Press (Barbel`.
+- After a tick, the rest toolbar covers the bottom of the live workout. Fill in lower sets first.
+  "Skip" is on it and on the effort row, so detect a rest by `\+15`.
+- `restore-seed.yaml` ends on Settings, which has no tab bar: go `back` first.
+- The CI runner has no `rg`; use `grep` in scripts that run there.
+- The text of an extended floating button isn't in the hierarchy; tap it by position.
 
 - Only emulators. `run.sh` aborts unless the serial starts with `emulator-` and
   `ro.kernel.qemu` is 1. Never run any of this against the Pixel.

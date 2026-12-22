@@ -16,7 +16,10 @@ appId: ${APP_ID}
 - runFlow: ../shared/restore-seed.yaml
 
 # Settings, Cloud sync, About.
-- assertVisible: "Weight unit"
+- scrollUntilVisible:
+    element: "Weight unit"
+    direction: UP
+    timeout: 30000
 - takeScreenshot: ${SHOTS}/01-settings
 - scrollUntilVisible:
     element: "Cloud sync"
@@ -44,6 +47,10 @@ appId: ${APP_ID}
 - back
 
 # The four tabs.
+- runFlow:
+    file: ../shared/tab.yaml
+    env:
+      TAB: Workout
 - extendedWaitUntil:
     visible: "Start an empty workout"
     timeout: 30000

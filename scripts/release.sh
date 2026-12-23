@@ -116,9 +116,12 @@ tasks=(assembleRelease)
 [ $tests = 1 ] && tasks=(testDebugUnitTest "${tasks[@]}")
 say "gradle ${tasks[*]}"
 log=$(mktemp)
+# One Gradle build at a time on this machine, whichever app it's for.
+lock=$HOME/.cache/phantom-android-gradle.lock
+mkdir -p "$(dirname "$lock")"
 # Low-memory settings come from gradle.properties; --no-daemon is a harmless belt and braces.
 # R8 needs more heap than the default: 2g for this run.
-if ! ./gradlew "${tasks[@]}" --no-daemon -Dorg.gradle.jvmargs=-Xmx2g -q >"$log" 2>&1; then
+if ! flock "$lock" ./gradlew "${tasks[@]}" --no-daemon -Dorg.gradle.jvmargs=-Xmx2g -q >"$log" 2>&1; then
   grep -v '^w: ' "$log" | tail -40
   rm -f "$log"
   die "build failed"

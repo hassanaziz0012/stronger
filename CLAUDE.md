@@ -8,6 +8,7 @@ Low-RAM machine (flags live in gradle.properties). Never run an emulator: it can
 
 ```bash
 scripts/check.sh            # schema guard, unit tests, debug build
+scripts/screenshot.sh --help # a PNG of any screen on made-up data, no phone needed (works in cloud sessions)
 scripts/release.sh --help   # tests, release build, install and launch on the phone; --publish bumps the version, commits, tags, pushes and creates the GitHub release (needs a clean tree, so commit first)
 scripts/ship.sh "Title" # ships a finished branch (check, push, PR against `master`, wait about 20 min for GitHub's checks, squash-merge)
 ```

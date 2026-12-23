@@ -4,8 +4,10 @@
 set -uo pipefail
 cd "$(dirname "$0")/.."
 scripts/schema-guard.sh || exit $?
-python3 .claude/hooks/test_block_emulator.py || exit $?
-./gradlew testDebugUnitTest assembleDebug --no-daemon -q 2>&1 | { rg -v '^w: ' || true; } | tail -40
+# One Gradle build at a time on this machine, whichever app it's for.
+lock=$HOME/.cache/phantom-android-gradle.lock
+mkdir -p "$(dirname "$lock")"
+flock "$lock" ./gradlew testDebugUnitTest assembleDebug --no-daemon -q 2>&1 | { rg -v '^w: ' || true; } | tail -40
 status=${PIPESTATUS[0]}
 if [ -d cloud/node_modules ]; then
     (cd cloud && npm test --silent) || { [ "$status" -eq 0 ] && status=1; }

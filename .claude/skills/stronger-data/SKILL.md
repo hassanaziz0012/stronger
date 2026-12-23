@@ -6,7 +6,7 @@ allowed-tools: Bash(python3 .claude/skills/stronger-data/scripts/stronger.py:*)
 
 # Stronger data
 
-All data comes from one script. Run it from the repo root (`/home/hassan/Desktop/programming/stronger`); if the shell is elsewhere, use the absolute path `/home/hassan/Desktop/programming/stronger/.claude/skills/stronger-data/scripts/stronger.py`.
+All data comes from one script. Run it from the repo root (`/home/hassan/Desktop/programming/android/stronger`); if the shell is elsewhere, use the absolute path `/home/hassan/Desktop/programming/android/stronger/.claude/skills/stronger-data/scripts/stronger.py`.
 
 ```bash
 python3 .claude/skills/stronger-data/scripts/stronger.py <command> [options]

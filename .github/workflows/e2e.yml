@@ -2,8 +2,8 @@
 #
 # - plan works out which tests exist, turns the `tests` input into a list and spreads it over at
 #   most 12 emulator shards of about equal length (each repeat is a separate full pass), using the
-#   times in e2e/durations.txt. It leaves everything out when a push to master has exactly the files
-#   its pull request already passed with, and the phone tests when only documents changed.
+#   times in e2e/durations.txt. It leaves everything out when a push to master (or a release on top of
+#   it) has exactly the files its pull request already passed with, and the phone tests when only documents changed.
 # - build builds the R8-shrunk e2e and release APKs once, cached on app/**, the gradle files and the version
 #   catalogue.
 # - phone runs the shards on API 35 emulators (the API 36 google_apis image lacks
@@ -70,12 +70,19 @@ jobs:
         id: known
         env:
           GH_TOKEN: ${{ github.token }}
-          FULL: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || inputs.tests != '' || startsWith(github.ref, 'refs/tags/') }}
+          FULL: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || inputs.tests != '' }}
         run: |
           [ "$FULL" = true ] && exit 0
           if [ "$GITHUB_EVENT_NAME" = push ]; then
-            tree=$(git rev-parse 'HEAD^{tree}')
-            for head in $(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" --jq '.[] | select(.merged_at != null) | .head.sha' || true); do
+            commit=$(git rev-parse HEAD)
+            # release.sh's commit changes only the version and the changelog: go by the one before it.
+            if git rev-parse -q --verify HEAD^1 >/dev/null &&
+              [ "$(git diff --name-only HEAD^1 HEAD | LC_ALL=C sort | tr '\n' ' ')" = "CHANGELOG.md app/build.gradle.kts " ] &&
+              ! git diff -U0 HEAD^1 HEAD -- app/build.gradle.kts | grep -E '^[-+] ' | grep -qvE '^[-+] *version(Code = [0-9]+|Name = "[0-9.]+")$'; then
+              commit=$(git rev-parse HEAD^1)
+            fi
+            tree=$(git rev-parse "$commit^{tree}")
+            for head in $(gh api "repos/$GITHUB_REPOSITORY/commits/$commit/pulls" --jq '.[] | select(.merged_at != null) | .head.sha' || true); do
               [ "$(gh api "repos/$GITHUB_REPOSITORY/git/commits/$head" --jq .tree.sha || true)" = "$tree" ] || continue
               run=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/e2e.yml/runs?head_sha=$head&event=pull_request&status=success" --jq '.workflow_runs[0].html_url // empty' || true)
               if [ -n "$run" ]; then

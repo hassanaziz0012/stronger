@@ -21,6 +21,8 @@ on:
 
 permissions:
   contents: write
+  actions: read # e2e.yml looks up the pull request's run
+  pull-requests: read
 
 concurrency:
   group: release-${{ github.ref_name }}

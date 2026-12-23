@@ -11,7 +11,7 @@ is [`E2E_tests.md`](../E2E_tests.md).
   test except 23 and 24. The workflow also runs on every pull request, on pushes to `master` and
   before a release. Test 23 runs after a release is published and test 24 every night.
   The tests are spread over up to 12 emulators by the times in `durations.txt`. A push to `master`
-  with exactly the files its pull request passed with isn't tested again, and changes to documents
+  with exactly the files its pull request passed with isn't tested again (nor is the release commit on top), and changes to documents
   alone skip the phone tests.
   The **e2e** job is the single check to require for merges.
 - **Locally:** you can only do this on a machine with an emulator that has KVM (never the Pixel;

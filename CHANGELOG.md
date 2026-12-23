@@ -2,6 +2,11 @@
 
 What changed in each release. `scripts/release.sh --publish` adds a section here and puts the same notes in the GitHub release, which the app's Settings > Changelog shows.
 
+## 1.0.9 (2026-12-24)
+
+- While you reorder an exercise, only the names show, so the whole workout fits on the screen (#12)
+- The app looks for a new version once a day and offers it with its changelog, never during a workout (#12)
+
 ## 1.0.8 (2026-12-22)
 
 - Drag exercises to reorder them, across sections (#9)

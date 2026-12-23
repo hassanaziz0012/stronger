@@ -23,6 +23,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.fadeIn
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
@@ -40,12 +41,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.gestures.scrollBy
-import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.zIndex
-import kotlinx.coroutines.delay
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -83,11 +78,14 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalView
@@ -139,11 +137,13 @@ import app.stronger.ui.rememberNow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.text.input.TextFieldValue
 
@@ -226,7 +226,7 @@ fun SessionEditorRoute(mode: EditorMode, nav: Nav) {
     val s = session ?: return
     SessionEditorScreen(
         mode = mode,
-        savedSession = s,
+        session = s,
         store = store,
         exercises = exercises,
         previous = previous,
@@ -254,7 +254,7 @@ fun SessionEditorRoute(mode: EditorMode, nav: Nav) {
 @Composable
 fun SessionEditorScreen(
     mode: EditorMode,
-    savedSession: Session,
+    session: Session,
     store: SessionStore,
     exercises: Map<Long, ExerciseEntity>,
     previous: Map<Long, List<SetEntity>>,
@@ -270,14 +270,11 @@ fun SessionEditorScreen(
     val listState = rememberLazyListState()
     val haptic = LocalHapticFeedback.current
     val density = LocalDensity.current
-    // Drag-to-reorder: the exercise being dragged, the top of its card and the finger's height in the
-    // list, and how the session looks with it dropped where it is now. The edit itself is applied on release.
-    var dragKey by remember { mutableStateOf<Long?>(null) }
-    var dragTop by remember { mutableFloatStateOf(0f) }
-    var fingerY by remember { mutableFloatStateOf(0f) }
-    var preview by remember { mutableStateOf<Session?>(null) }
-    var dropAt by remember { mutableStateOf<DropSpot?>(null) }
-    val session = preview ?: savedSession
+    val focus = LocalFocusManager.current
+    // The exercise being dragged, while the names-only list covers the workout. The list below stays
+    // as it is until the release, because the card being held is what receives the finger's moves.
+    var reordering by remember { mutableStateOf<ReorderState?>(null) }
+    val latest by rememberUpdatedState(session)
     var picking by rememberSaveable { mutableStateOf(false) }
     // The section that picked exercises join; null: the default (the last section).
     var pickSection by rememberSaveable { mutableStateOf<Long?>(null) }
@@ -285,43 +282,6 @@ fun SessionEditorScreen(
     var naming by rememberSaveable { mutableStateOf<Long?>(null) }
     var deletingSection by rememberSaveable { mutableStateOf<Long?>(null) }
     val sectionsEditable = mode is EditorMode.Template && session.canHaveSections
-    fun resolveDrop() {
-        val k = dragKey ?: return
-        val items = listState.layoutInfo.visibleItemsInfo
-        val rows = sectionRows(session, showEmpty = sectionsEditable)
-        val hit = items.firstOrNull { it.key != k && fingerY >= it.offset && fingerY < it.offset + it.size && rows.any { r -> r.key == it.key } } ?: return
-        val mine = rows.indexOfFirst { it.key == k }
-        val target = rows.indexOfFirst { it.key == hit.key }
-        val spot = dropSpot(rows, k, target, below = target > mine) ?: return
-        val next = session.moveExerciseTo(k, spot.sectionKey, spot.index)
-        if (next != session) { preview = next; dropAt = spot; haptic.performHapticFeedback(HapticFeedbackType.SegmentFrequentTick) }
-    }
-    // Near the top or bottom of the list, dragging scrolls it.
-    LaunchedEffect(dragKey) {
-        if (dragKey == null) return@LaunchedEffect
-        val edge = with(density) { 96.dp.toPx() }
-        while (true) {
-            val info = listState.layoutInfo
-            val dy = when {
-                fingerY < info.viewportStartOffset + edge -> -18f
-                fingerY > info.viewportEndOffset - edge -> 18f
-                else -> 0f
-            }
-            if (dy != 0f) {
-                val used = listState.scrollBy(dy)
-                if (used != 0f) resolveDrop()
-            }
-            delay(16)
-        }
-    }
-    val finishDrag = {
-        val k = dragKey
-        val spot = dropAt
-        if (k != null && spot != null && preview != null) store.update { it.moveExerciseTo(k, spot.sectionKey, spot.index) }
-        dragKey = null; dropAt = null
-        scope.launch { delay(400); if (dragKey == null) preview = null }
-        Unit
-    }
     var replacing by rememberSaveable { mutableStateOf<Long?>(null) }
     var timerSheet by rememberSaveable { mutableStateOf(false) }
     var confirmFinish by rememberSaveable { mutableStateOf(false) }
@@ -336,6 +296,24 @@ fun SessionEditorScreen(
     val finishing by (if (live) c.active.finishing else remember { MutableStateFlow(false) }).collectAsStateWithLifecycle()
     val saveFailed by (if (live) c.active.saveFailed else remember { MutableStateFlow(false) }).collectAsStateWithLifecycle()
     val now = rememberNow()
+    val finishDrag: (ReorderState) -> Unit = { r ->
+        if (r.slot == r.startSlot) reordering = null
+        else {
+            val spot = dropSpot(r.rows, r.slot)
+            val move = { s: Session -> s.moveExerciseTo(r.dragged.key, spot.sectionKey, spot.index) }
+            val order = { s: Session -> s.exercises.map { it.key to it.sectionKey } }
+            val moved = order(move(latest))
+            store.update(move)
+            // The names stay up until the full list has the new order and shows the exercise where it was dropped.
+            scope.launch {
+                withTimeoutOrNull(500) { snapshotFlow { order(latest) }.first { it == moved } }
+                val row = sectionRows(latest, showEmpty = sectionsEditable).indexOfFirst { it.key == r.dragged.key }
+                val above = (r.fingerY - r.pitch / 2).coerceIn(0f, listState.layoutInfo.viewportSize.height / 3f)
+                if (row >= 0) listState.scrollToItem(row + (if (saveFailed) 2 else 1), -above.toInt())
+                if (reordering === r) reordering = null
+            }
+        }
+    }
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
     val snackbar = remember { SnackbarHostState() }
 
@@ -450,23 +428,23 @@ fun SessionEditorScreen(
                                         else -> effortKey
                                     }
                                 },
-                                modifier = if (dragKey == ex.key) {
-                                    Modifier.zIndex(1f).graphicsLayer {
-                                        val top = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == ex.key }?.offset ?: dragTop.toInt()
-                                        translationY = dragTop - top
-                                        shadowElevation = 24.dp.toPx()
-                                        shape = RoundedCornerShape(20.dp)
-                                        scaleX = 1.02f; scaleY = 1.02f
-                                    }
-                                } else Modifier.animateItem(),
+                                modifier = Modifier.animateItem(),
                                 reorder = Reorder(
                                     onStart = { grabY ->
-                                        val top = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == ex.key }?.offset ?: return@Reorder
-                                        dragKey = ex.key; dragTop = top.toFloat(); fingerY = top + grabY; dropAt = null
-                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        val top = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == ex.key }?.offset
+                                        if (reordering == null && top != null) {
+                                            // Closes the keyboard, for room.
+                                            focus.clearFocus()
+                                            reordering = ReorderState(ex, sectionRows(latest, showEmpty = sectionsEditable), top + grabY, with(density) { 20.dp.toPx() })
+                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        }
                                     },
-                                    onDrag = { dy -> dragTop += dy; fingerY += dy; resolveDrop() },
-                                    onEnd = finishDrag,
+                                    onDrag = { dy ->
+                                        reordering?.takeIf { it.dragged.key == ex.key }?.let {
+                                            if (it.drag(dy)) haptic.performHapticFeedback(HapticFeedbackType.SegmentFrequentTick)
+                                        }
+                                    },
+                                    onEnd = { reordering?.takeIf { it.dragged.key == ex.key }?.let(finishDrag) },
                                 ),
                                 onTimeSet = { e, st ->
                                     if (session.setTimer?.setKey == st) c.active.cancelSetTimer() else c.active.startSetTimer(e, st)
@@ -551,6 +529,12 @@ fun SessionEditorScreen(
                     }
                 }
             }
+            }
+            // Holds the last drag while fading away.
+            var shownDrag by remember { mutableStateOf<ReorderState?>(null) }
+            reordering?.let { shownDrag = it }
+            AnimatedVisibility(reordering != null, enter = fadeIn(tween(120)), exit = fadeOut(tween(180))) {
+                shownDrag?.let { ReorderList(it, nameOf = { ex -> exercises[ex.exerciseId]?.name ?: "Exercise" }) }
             }
         }
     }

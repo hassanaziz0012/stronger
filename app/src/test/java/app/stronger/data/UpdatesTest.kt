@@ -69,6 +69,13 @@ class UpdatesTest {
         assertTrue(log.all { it.date != null })
     }
 
+    @Test fun thePromptListsEveryVersionSinceTheInstalledOne() {
+        val releases = listOf(release("1.1.0"), release("1.0.9"), release("1.0.8"), release("1.0.7"), release("1.0.10", pre = true), release("1.2.0", draft = true))
+        val newest = newerRelease(releases, "1.0.7")!!
+        assertEquals(listOf("1.1.0", "1.0.9", "1.0.8"), changesSince(releases, "1.0.7", newest).map { it.version })
+        assertEquals(listOf("1.1.0"), changesSince(releases, "1.0.9", newest).map { it.version })
+    }
+
     @Test fun parsesTheGitHubApiShape() {
         val json = """[{"tag_name":"v1.0.4","name":"Stronger 1.0.4","draft":false,"prerelease":false,"published_at":"2026-12-12T09:52:42Z",
             "body":"- x","assets":[{"name":"stronger-1.0.4.apk","size":5522463,"browser_download_url":"https://github.com/hassanaziz0012/stronger/releases/download/v1.0.4/stronger-1.0.4.apk","extra":1}],"author":{}}]"""

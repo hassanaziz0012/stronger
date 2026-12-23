@@ -50,6 +50,7 @@ import app.stronger.data.SessionSection
 import app.stronger.data.exercisesIn
 import app.stronger.ui.components.TextInputSheet
 import app.stronger.ui.components.VSpace
+import kotlin.math.abs
 
 /** What a section header's menu asks for. */
 enum class SectionAction { ADD_EXERCISES, RENAME, MOVE_UP, MOVE_DOWN, DELETE }
@@ -231,25 +232,20 @@ fun sectionRows(session: Session, showEmpty: Boolean): List<SectionRow> = buildL
 /** Where a dragged exercise lands: [index] among the exercises of [sectionKey] (null: those without a section). */
 data class DropSpot(val sectionKey: Long?, val index: Int)
 
-/**
- * Where exercise [dragKey] goes once its centre reaches row [target] of [rows], moving [below] or
- * above where it was. It lands just after the target when moving down, just before it when moving up;
- * a superset it doesn't belong to counts as one block, so it never lands in the middle of it.
- */
-fun dropSpot(rows: List<SectionRow>, dragKey: Long, target: Int, below: Boolean): DropSpot? {
-    val without = rows.filterNot { it is SectionRow.Exercise && it.ex.key == dragKey }
-    val dragged = (rows.firstOrNull { it is SectionRow.Exercise && it.ex.key == dragKey } as? SectionRow.Exercise)?.ex ?: return null
-    var t = without.indexOfFirst { it.key == rows.getOrNull(target)?.key }
-    if (t < 0) return null
-    val hit = without[t]
-    if (hit is SectionRow.Exercise && hit.ex.supersetId != null && hit.ex.supersetId != dragged.supersetId) {
-        val group = without.indices.filter { (without[it] as? SectionRow.Exercise)?.ex?.supersetId == hit.ex.supersetId }
-        t = if (below) group.last() else group.first()
-    }
-    // The slot is just before row [slot] of [without]; its section is the nearest header above it.
-    val slot = if (below) t + 1 else t
-    val above = without.take(slot)
+/** What dropping an exercise at [slot] of [rows] (the list without it) means: the section of the nearest header above, and the place in it. */
+fun dropSpot(rows: List<SectionRow>, slot: Int): DropSpot {
+    val above = rows.take(slot)
     val header = above.lastOrNull { it is SectionRow.Header } as? SectionRow.Header
-    val index = above.takeLastWhile { it !is SectionRow.Header }.count { it is SectionRow.Exercise }
-    return DropSpot(header?.section?.key, index)
+    return DropSpot(header?.section?.key, above.takeLastWhile { it !is SectionRow.Header }.count { it is SectionRow.Exercise })
+}
+
+/**
+ * The slot of [rows] (the list without [dragged]) closest to [wanted], which can fall between two.
+ * A superset it doesn't belong to counts as one block, so it never lands in the middle of it.
+ */
+fun nearestSlot(rows: List<SectionRow>, dragged: SessionExercise, wanted: Float): Int {
+    fun supersetAt(i: Int) = (rows.getOrNull(i) as? SectionRow.Exercise)?.ex?.supersetId
+    return (0..rows.size)
+        .filter { slot -> supersetAt(slot).let { it == null || it == dragged.supersetId || it != supersetAt(slot - 1) } }
+        .minBy { abs(it - wanted) }
 }

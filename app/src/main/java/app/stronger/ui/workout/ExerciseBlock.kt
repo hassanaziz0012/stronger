@@ -303,6 +303,8 @@ fun ExerciseBlock(
     val stepScope = rememberCoroutineScope()
     // A long press that turned into a drag shouldn't also open the exercise when the finger lifts.
     var justDragged by remember { mutableStateOf(false) }
+    // The gesture outlives recompositions, so it must not hold on to the first one's callbacks.
+    val currentReorder by rememberUpdatedState(reorder)
     val releaseClick = { stepScope.launch { delay(300); justDragged = false }; Unit }
     val allSteps by app.repo.progressions.collectAsState(initial = emptyList())
     val steps = allSteps.filter { it.exerciseId == ex.exerciseId }
@@ -336,10 +338,10 @@ fun ExerciseBlock(
                                 if (reorder == null) Modifier else Modifier.pointerInput(Unit) {
                                     // The grab point is the card's padding plus where the finger is in the name.
                                     detectDragGesturesAfterLongPress(
-                                        onDragStart = { at -> justDragged = true; reorder.onStart(at.y + 8.dp.toPx()) },
-                                        onDrag = { change, delta -> change.consume(); reorder.onDrag(delta.y) },
-                                        onDragEnd = { reorder.onEnd(); releaseClick() },
-                                        onDragCancel = { reorder.onEnd(); releaseClick() },
+                                        onDragStart = { at -> justDragged = true; currentReorder?.onStart(at.y + 8.dp.toPx()) },
+                                        onDrag = { change, delta -> change.consume(); currentReorder?.onDrag(delta.y) },
+                                        onDragEnd = { currentReorder?.onEnd(); releaseClick() },
+                                        onDragCancel = { currentReorder?.onEnd(); releaseClick() },
                                     )
                                 }
                             )

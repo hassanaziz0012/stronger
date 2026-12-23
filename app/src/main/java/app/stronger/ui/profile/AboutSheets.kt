@@ -65,7 +65,7 @@ internal fun AboutSheet(version: String, onDismiss: () -> Unit) {
                 modifier = Modifier.fillMaxWidth(),
             )
             Text(
-                "Free and open source. New versions arrive through Check for updates.",
+                "Free and open source. It looks for a new version once a day and asks before installing it.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.fillMaxWidth(),
@@ -119,7 +119,7 @@ internal fun ChangelogSheet(currentVersion: String, onDismiss: () -> Unit) {
     }
 }
 
-private val dateFormat = DateTimeFormatter.ofPattern("MMM d, yyyy")
+internal val dateFormat = DateTimeFormatter.ofPattern("MMM d, yyyy")
 
 @Composable
 private fun ChangelogCard(entry: ChangelogEntry, current: Boolean) {

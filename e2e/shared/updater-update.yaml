@@ -4,6 +4,18 @@
 # after 20 seconds.
 appId: ${APP_ID}
 ---
+# From 1.0.9 on, the app looks for updates by itself on opening and offers this one. Say "Later" and
+# go through Settings; older versions never ask.
+- launchApp
+- extendedWaitUntil:
+    visible: "Later"
+    timeout: 30000
+    optional: true
+- runFlow:
+    when:
+      visible: "Later"
+    commands:
+      - tapOn: "Later"
 - runFlow: launch.yaml
 - runFlow: restore-seed.yaml
 - scrollUntilVisible:

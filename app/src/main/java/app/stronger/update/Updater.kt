@@ -16,9 +16,11 @@ import androidx.compose.material.icons.filled.SystemUpdate
 import app.stronger.R
 import app.stronger.container
 import app.stronger.data.AppJson
+import app.stronger.data.ChangelogEntry
 import app.stronger.data.GitHubAsset
 import app.stronger.data.GitHubRelease
 import app.stronger.data.ReleaseSource
+import app.stronger.data.changesSince
 import app.stronger.data.newerRelease
 import app.stronger.data.updateApk
 import app.stronger.ui.components.Toast
@@ -28,6 +30,7 @@ import java.io.File
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URI
+import java.time.LocalDate
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -49,6 +52,9 @@ sealed interface UpdateState {
     data class Failed(val message: String) : UpdateState
 }
 
+/** A newer version to offer: what changed since the installed one, newest first. */
+data class UpdatePrompt(val version: String, val changes: List<ChangelogEntry>)
+
 /**
  * Checks this repo's GitHub releases for a newer version, downloads its APK in the background and
  * hands it to Android's package installer. Android always asks the user to confirm the install.
@@ -56,6 +62,13 @@ sealed interface UpdateState {
 class Updater(private val app: Context, private val scope: CoroutineScope, private val toaster: Toaster) {
     private val _state = MutableStateFlow<UpdateState>(UpdateState.Idle)
     val state: StateFlow<UpdateState> = _state.asStateFlow()
+
+    private val _prompt = MutableStateFlow<UpdatePrompt?>(null)
+    /** The update the daily check found, until it's answered. */
+    val prompt: StateFlow<UpdatePrompt?> = _prompt.asStateFlow()
+    private var checkingDaily = false
+    private val prefs = app.getSharedPreferences("updates", Context.MODE_PRIVATE)
+    private val today get() = LocalDate.now().toString()
 
     val currentVersion: String = runCatching { installedInfo(0).versionName }.getOrNull() ?: "?"
     private val currentCode: Long = runCatching { installedInfo(0).longVersionCode }.getOrDefault(0)
@@ -72,14 +85,56 @@ class Updater(private val app: Context, private val scope: CoroutineScope, priva
         val text = get(ReleaseSource.API_URL)
         val releases = AppJson.decodeFromString<List<GitHubRelease>>(text)
         runCatching { cacheFile.writeText(text) }
+        prefs.edit().putString(CHECKED_ON, today).apply()
         releases
+    }
+
+    /**
+     * Run whenever the app opens: asks GitHub once a day, and sets [prompt] when there's a newer
+     * version that wasn't already put off today. Quiet when offline; the next opening tries again.
+     */
+    fun checkDaily() {
+        val s = _state.value
+        if (app.packageName != ReleaseSource.APP_ID || checkingDaily || _prompt.value != null) return
+        if (s is UpdateState.Checking || s is UpdateState.Downloading) return
+        checkingDaily = true
+        scope.launch {
+            try {
+                if (prefs.getString(CHECKED_ON, null) != today) {
+                    try {
+                        fetchReleases()
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        Log.w("Updater", "Daily check failed", e)
+                    }
+                }
+                val releases = withContext(Dispatchers.IO) { cachedReleases() }
+                val release = newerRelease(releases, currentVersion) ?: return@launch
+                val version = release.tag.removePrefix("v")
+                if (prefs.getString(ANSWERED, null) == "$version@$today") return@launch
+                // Someone pressed "Check for updates" meanwhile: that already installs it.
+                if (_state.value is UpdateState.Checking || _state.value is UpdateState.Downloading) return@launch
+                _prompt.value = UpdatePrompt(version, changesSince(releases, currentVersion, release))
+            } finally {
+                checkingDaily = false
+            }
+        }
+    }
+
+    /** Closes [prompt]. It comes back tomorrow if the update still isn't installed. */
+    fun closePrompt() {
+        _prompt.value?.let { prefs.edit().putString(ANSWERED, "${it.version}@$today").apply() }
+        _prompt.value = null
     }
 
     /** Checks for a newer release and, if there is one, downloads and installs it. Does nothing while a check or download runs. */
     fun checkAndUpdate() {
         val s = _state.value
         if (s is UpdateState.Checking || s is UpdateState.Downloading) return
-        if (s is UpdateState.ReadyToInstall && s.file.exists()) { install(s); return }
+        // An older download is no use once a newer version is on offer.
+        val wanted = _prompt.value?.version
+        if (s is UpdateState.ReadyToInstall && s.file.exists() && (wanted == null || s.version == wanted)) { install(s); return }
         _state.value = UpdateState.Checking
         scope.launch {
             try {
@@ -287,6 +342,9 @@ class Updater(private val app: Context, private val scope: CoroutineScope, priva
     companion object {
         private const val CHANNEL = "updates"
         private const val NOTIFICATION_ID = 40
+        /** The day of the last successful check, and the "version@day" prompt last answered. */
+        private const val CHECKED_ON = "checked_on"
+        private const val ANSWERED = "answered"
         private const val MAX_APK_BYTES = 200L * 1024 * 1024
 
         fun createChannel(context: Context) {

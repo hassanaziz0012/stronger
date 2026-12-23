@@ -62,6 +62,7 @@ import app.stronger.ui.profile.CloudSyncScreen
 import app.stronger.ui.profile.HealthScreen
 import app.stronger.ui.profile.ProfileScreen
 import app.stronger.ui.profile.SettingsScreen
+import app.stronger.ui.profile.UpdateDialog
 import app.stronger.ui.workout.EditorMode
 import app.stronger.ui.workout.FinishedScreen
 import app.stronger.ui.workout.SessionEditorRoute
@@ -126,6 +127,9 @@ fun StrongerNav(openWorkoutRequests: StateFlow<Int>) {
     val entry by controller.currentBackStackEntryAsState()
     val dest = entry?.destination
     val onTab = tabs.any { t -> dest?.hasRoute(t.route::class) == true }
+
+    // Never over a workout or its results: updating closes the app.
+    if (onTab && session == null) UpdateDialog(LocalContext.current.container.updater)
 
     Scaffold(
         snackbarHost = { ToastHost(LocalContext.current.container.toaster) },

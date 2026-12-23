@@ -22,7 +22,7 @@ A workout tracker for Android in the spirit of Strong, built with Jetpack Compos
 - "Previous" column with last time's matching set (warm-ups pair with warm-ups). Tap it to copy; blank fields are filled from it when you tick the set.
 - Set types: warm-up, drop set, failure. Swipe a set left to delete it (Undo brings it back).
 - Rest timer starts automatically when you complete a set (per-exercise or default rest, off per exercise). ±15 s and skip in-app and from the notification.
-- Supersets (rest starts after the last exercise in the round), exercise notes (one-time for this workout, or sticky so they show every time; past notes appear in the exercise history), reorder, replace, remove. Hold an exercise's name and drag it anywhere, in the live workout, a template or a past workout, including into another section.
+- Supersets (rest starts after the last exercise in the round), exercise notes (one-time for this workout, or sticky so they show every time; past notes appear in the exercise history), reorder, replace, remove. Hold an exercise's name and drag it anywhere, in the live workout, a template or a past workout, including into another section; while you drag, only the names show, so the whole workout fits on the screen.
 - Live PR detection: a trophy appears on the set the moment you beat a record. Before you lift, an outlined trophy marks sets whose numbers would set one, and "+1 rep" marks sets one rep short of one.
 - Typo check: finishing with a set far beyond your best (225 kg for 22.5, 100 reps for 10) asks whether it's right before it becomes an unbeatable record. Editing or deleting an old workout re-awards trophies on the workouts after it.
 - Estimated finish time ("done ~7:40 PM") from your usual pace per set, in the workout header and notification.
@@ -60,6 +60,7 @@ A workout tracker for Android in the spirit of Strong, built with Jetpack Compos
 **About and updates** (Settings → About)
 - About Stronger, with a link to stronger.hassandev.me, and the app's version at the bottom of Settings.
 - Changelog: each version's notes from this repo's GitHub releases (saved for offline viewing). `scripts/release.sh --publish` writes them to `CHANGELOG.md` and the release.
+- Looks for a new version once a day, when you open it, and offers it with its changelog (never during a workout). "Later" asks again the next day.
 - Check for updates: if a newer GitHub release exists, its APK downloads in the background (progress in the row and a notification, so you can keep using the app), is checked to be Stronger, newer and signed with the same key, then handed to Android, which asks you to confirm the install. APKs are only taken from this repo's releases over https.
 
 ## Build

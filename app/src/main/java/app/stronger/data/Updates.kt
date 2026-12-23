@@ -13,6 +13,8 @@ import kotlinx.serialization.Serializable
 object ReleaseSource {
     const val OWNER = "hassanaziz0012"
     const val REPO = "stronger"
+    /** The id the released APKs install as; other builds (e2e) can't be updated from here. */
+    const val APP_ID = "app.stronger"
     const val API_URL = "https://api.github.com/repos/$OWNER/$REPO/releases?per_page=50"
     const val RELEASES_PAGE = "https://github.com/$OWNER/$REPO/releases"
     const val LANDING_PAGE = "https://stronger.hassandev.me"
@@ -73,6 +75,13 @@ fun newerRelease(releases: List<GitHubRelease>, current: String): GitHubRelease?
         .filter { it.first > now }
         .maxByOrNull { it.first }
         ?.second
+}
+
+/** The changelog of every version after [current] up to [newest], newest first, for the update prompt. */
+fun changesSince(releases: List<GitHubRelease>, current: String, newest: GitHubRelease): List<ChangelogEntry> {
+    val from = AppVersion.parse(current) ?: return emptyList()
+    val to = AppVersion.parse(newest.tag) ?: return emptyList()
+    return changelog(releases.filter { r -> !r.prerelease && AppVersion.parse(r.tag)?.let { it > from && it <= to } == true })
 }
 
 /** The release's APK, only when it's served from this repo's releases over https. */

@@ -32,6 +32,7 @@ class MainActivity : ComponentActivity() {
         container.health.onForeground()
         // Brings in changes made in the cloud while the app was closed.
         container.cloud.syncOnOpen()
+        container.updater.checkDaily()
     }
 
     override fun onNewIntent(intent: Intent) {

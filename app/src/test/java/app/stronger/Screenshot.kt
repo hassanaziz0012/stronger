@@ -1,6 +1,7 @@
 package app.stronger
 
 import android.os.Looper
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
@@ -21,6 +22,7 @@ import com.github.takahirom.roborazzi.RoborazziOptions
 import com.github.takahirom.roborazzi.RoborazziTaskType
 import com.github.takahirom.roborazzi.captureScreenRoboImage
 import java.io.File
+import java.time.Duration
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -59,16 +61,24 @@ class Screenshot {
         while (!seeded) settle(1)
 
         ActivityScenario.launch(MainActivity::class.java)
-        settle()
+        load()
         System.getenv("SHOT_TAPS").orEmpty().split('\n').filter { it.isNotBlank() }.forEach(::tap)
         captureScreenRoboImage(File(out!!), RoborazziOptions(taskType = RoborazziTaskType.Record))
     }
 
-    /** Lets coroutines, the database and animations finish: real time for the first two, the test clock for the last. */
+    /** Lets coroutines, the database and animations finish: some real time, and as much on Android's and the test's clocks. */
     private fun settle(rounds: Int = 25) = repeat(rounds) {
         Thread.sleep(20)
-        shadowOf(Looper.getMainLooper()).idle()
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(100))
         compose.mainClock.advanceTimeBy(100)
+    }
+
+    /** Settles, then waits for loading spinners to go, for up to about 10 seconds. */
+    private fun load() {
+        settle()
+        val spinner = SemanticsMatcher.expectValue(SemanticsProperties.ProgressBarRangeInfo, ProgressBarRangeInfo.Indeterminate)
+        var tries = 0
+        while (tries++ < 20 && compose.onAllNodes(spinner).fetchSemanticsNodes().isNotEmpty()) settle()
     }
 
     private fun tap(label: String) {
@@ -79,7 +89,7 @@ class Screenshot {
             else compose.onAllNodes(clickable and (hasText(label, substring = true) or hasContentDescription(label, substring = true)))
         if (nodes.fetchSemanticsNodes().isEmpty()) error("nothing to tap named \"$label\". On screen: ${labels()}")
         nodes[0].performSemanticsAction(SemanticsActions.OnClick)
-        settle()
+        load()
     }
 
     private fun labels(): List<String> = compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsActions.OnClick) and !isRoot())

@@ -90,6 +90,7 @@ if [ $publish = 1 ]; then
   [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "version must look like 1.2.3"
   git rev-parse -q --verify "refs/tags/v$version" >/dev/null && die "tag v$version already exists"
   # The end-to-end tests must have passed on this commit. With --ci the Release workflow runs them itself.
+  # That run takes a minute when the merged pull request already passed with the same files.
   if [ $e2e = 1 ] && [ $ci = 0 ] && [ $dry = 0 ]; then
     sha=$(git rev-parse HEAD)
     run=$(gh run list --workflow e2e.yml --commit "$sha" --event push --limit 1 --json databaseId -q '.[0].databaseId // empty')

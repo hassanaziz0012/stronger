@@ -1,7 +1,9 @@
 # End-to-end tests. See e2e/README.md.
 #
 # - plan works out which tests exist, turns the `tests` input into a list and spreads it over at
-#   most 6 emulator shards (each repeat is a separate full pass).
+#   most 12 emulator shards of about equal length (each repeat is a separate full pass), using the
+#   times in e2e/durations.txt. It leaves everything out when a push to master (or a release on top of
+#   it) has exactly the files its pull request already passed with, and the phone tests when only documents changed.
 # - build builds the R8-shrunk e2e and release APKs once, cached on app/**, the gradle files and the version
 #   catalogue.
 # - phone runs the shards on API 35 emulators (the API 36 google_apis image lacks
@@ -44,6 +46,8 @@ on:
 
 permissions:
   contents: read
+  actions: read # plan looks up the pull request's run
+  pull-requests: read
 
 concurrency:
   group: e2e-${{ github.ref }}-${{ inputs.tests || '' }}
@@ -56,13 +60,51 @@ jobs:
     outputs:
       matrix: ${{ steps.plan.outputs.matrix }}
       count: ${{ steps.plan.outputs.count }}
+      tested: ${{ steps.known.outputs.tested }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2 # the parent, to see what changed
+      # When in doubt (an API error, a direct push, a branch that was behind) everything runs.
+      - name: See what's already tested
+        id: known
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FULL: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || inputs.tests != '' }}
+        run: |
+          [ "$FULL" = true ] && exit 0
+          if [ "$GITHUB_EVENT_NAME" = push ]; then
+            commit=$(git rev-parse HEAD)
+            # release.sh's commit changes only the version and the changelog: go by the one before it.
+            if git rev-parse -q --verify HEAD^1 >/dev/null &&
+              [ "$(git diff --name-only HEAD^1 HEAD | LC_ALL=C sort | tr '\n' ' ')" = "CHANGELOG.md app/build.gradle.kts " ] &&
+              ! git diff -U0 HEAD^1 HEAD -- app/build.gradle.kts | grep -E '^[-+] ' | grep -qvE '^[-+] *version(Code = [0-9]+|Name = "[0-9.]+")$'; then
+              commit=$(git rev-parse HEAD^1)
+            fi
+            tree=$(git rev-parse "$commit^{tree}")
+            for head in $(gh api "repos/$GITHUB_REPOSITORY/commits/$commit/pulls" --jq '.[] | select(.merged_at != null) | .head.sha' || true); do
+              [ "$(gh api "repos/$GITHUB_REPOSITORY/git/commits/$head" --jq .tree.sha || true)" = "$tree" ] || continue
+              run=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/e2e.yml/runs?head_sha=$head&event=pull_request&status=success" --jq '.workflow_runs[0].html_url // empty' || true)
+              if [ -n "$run" ]; then
+                echo "tested=true" >> "$GITHUB_OUTPUT"
+                echo "Exactly these files already passed in $run" | tee -a "$GITHUB_STEP_SUMMARY"
+                exit 0
+              fi
+            done
+          fi
+          # On a pull request HEAD is the merge commit, so this is the whole pull request.
+          changed=$(git diff --name-only HEAD^1 HEAD || echo unknown)
+          echo "$changed"
+          if [ -n "$changed" ] && ! grep -qvE '^(docs/.*|[^/]+\.md|e2e/README\.md)$' <<<"$changed"; then
+            echo "docs=true" >> "$GITHUB_OUTPUT"
+            echo "Only documents changed: no phone tests." | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
       - name: Work out the shards
         id: plan
         env:
           TESTS: ${{ inputs.tests || (github.event_name == 'schedule' && '24') || '' }}
           REPEAT: ${{ inputs.repeat || '1' }}
+          SKIP: ${{ steps.known.outputs.tested || steps.known.outputs.docs }}
         run: |
           python3 - <<'PY' >> "$GITHUB_OUTPUT"
           import glob, json, os, re, sys
@@ -83,19 +125,29 @@ jobs:
               repeat = max(1, int(os.environ.get("REPEAT", "1") or "1"))
           except ValueError:
               sys.exit("repeat must be a whole number")
-          shards = min(6, max(1, len(wanted)))
-          include = []
-          for p in range(1, repeat + 1):
-              for i in range(shards):
-                  part = wanted[i::shards]
-                  if part:
-                      include.append({"p": p, "of": repeat, "shard": i + 1, "shards": shards, "tests": " ".join(part)})
+          if os.environ.get("SKIP") == "true":
+              wanted = []
+          times = dict(l.split()[:2] for l in open("e2e/durations.txt") if l.strip() and not l.startswith("#"))
+          cost = lambda t: int(times.get(t, 200))
+          # Longest first, each to the shard with the least work so far.
+          parts = [[] for _ in range(min(12, len(wanted)))]
+          for t in sorted(wanted, key=cost, reverse=True):
+              min(parts, key=lambda p: sum(map(cost, p))).append(t)
+          shards = len(parts)
+          include = [
+              {"p": p, "of": repeat, "shard": i + 1, "shards": shards, "tests": " ".join(sorted(part))}
+              for p in range(1, repeat + 1) for i, part in enumerate(parts)
+          ]
+          for i, part in enumerate(parts):
+              print(f"shard {i + 1}: {' '.join(sorted(part))} ({sum(map(cost, part))}s)", file=sys.stderr)
           print("matrix=" + json.dumps({"include": include}))
           print(f"count={len(include)}")
           print(f"tests: {' '.join(wanted) or '(none)'}; {repeat} pass(es) over {shards} shard(s)", file=sys.stderr)
           PY
 
   build:
+    needs: plan
+    if: needs.plan.outputs.tested != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
@@ -186,6 +238,7 @@ jobs:
           api-level: 35
           target: google_apis
           arch: x86_64
+          cores: 4 # all the runner has; the default is 2
           profile: pixel_7
           avd-name: e2e
           force-avd-creation: false
@@ -212,6 +265,8 @@ jobs:
           retention-days: 7
 
   unit:
+    needs: plan
+    if: needs.plan.outputs.tested != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -227,6 +282,8 @@ jobs:
           ./gradlew testDebugUnitTest --no-daemon --no-configuration-cache
 
   cloud:
+    needs: plan
+    if: needs.plan.outputs.tested != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:

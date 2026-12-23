@@ -57,6 +57,26 @@ adb -s "$E2E_SERIAL" shell settings put global animator_duration_scale 0 >/dev/n
 # still caught, from logcat.
 adb -s "$E2E_SERIAL" shell settings put global hide_error_dialogs 1 >/dev/null 2>&1 || true
 
+# Right after booting, Android is still busy setting itself up and now and then kills Maestro's helper
+# app before a flow's first step. Get that over with on a flow that tests nothing. The tests
+# themselves are still never retried.
+warm_up() {
+  local dir n
+  dir=$(mktemp -d)
+  printf 'appId: com.android.settings\n---\n- launchApp\n' > "$dir/warm-up.yaml"
+  for n in 1 2 3 4; do
+    if timeout 120 maestro --device "$E2E_SERIAL" test "$dir/warm-up.yaml" > "$dir/log" 2>&1; then
+      echo "e2e: Maestro is ready (try $n)"
+      break
+    fi
+    echo "e2e: Maestro isn't ready yet (try $n)"
+    tail -5 "$dir/log"
+    sleep 5
+  done
+  adb -s "$E2E_SERIAL" shell am force-stop com.android.settings >/dev/null 2>&1 || true
+  rm -rf "$dir"
+}
+
 # --- choose the tests ---------------------------------------------------------------------------
 
 all_ids() {
@@ -203,6 +223,8 @@ run_one() {
   results+=("$id|$name|PASS|$secs|")
   return 0
 }
+
+warm_up
 
 failed=0
 # Not `run_one ... || ...`: that would switch `set -e` off inside the test, so a failed step in a

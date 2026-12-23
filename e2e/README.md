@@ -10,6 +10,9 @@ is [`E2E_tests.md`](../E2E_tests.md).
   `05 13`), set `repeat` to run the whole selection several times. Leave `tests` empty for every
   test except 23 and 24. The workflow also runs on every pull request, on pushes to `master` and
   before a release. Test 23 runs after a release is published and test 24 every night.
+  The tests are spread over up to 12 emulators by the times in `durations.txt`. A push to `master`
+  with exactly the files its pull request passed with isn't tested again (nor is the release commit on top), and changes to documents
+  alone skip the phone tests.
   The **e2e** job is the single check to require for merges.
 - **Locally:** you can only do this on a machine with an emulator that has KVM (never the Pixel;
   `run.sh` refuses any serial that is not `emulator-*` with `ro.kernel.qemu=1`).
@@ -38,6 +41,7 @@ e2e/
   lib.sh      adb_, fresh_app, put_seed, flow, worker_start/stop, api, wait_until, expect_*
   shared/     the repeated steps, as sub-flows
   flows/      NN-name.yaml (Maestro) and optionally NN-name.sh
+  durations.txt  how long each test takes, to share them out evenly
   seed.py     writes a version 3 backup; scenarios in seeds/
 ```
 
@@ -51,7 +55,8 @@ e2e/
    `runFlow: ../shared/restore-seed.yaml`.
 3. Prefer the shared flows below. Use `extendedWaitUntil` on specific text instead of sleeps:
    the app has endless clocks, so `waitForAnimationToEnd` never returns.
-4. Check the syntax without a device: `maestro check-syntax e2e/flows/*.yaml e2e/shared/*.yaml`.
+4. Add its time to `durations.txt` once it has run on GitHub.
+5. Check the syntax without a device: `maestro check-syntax e2e/flows/*.yaml e2e/shared/*.yaml`.
 
 ### Shared flows and their parameters
 

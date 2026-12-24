@@ -2,6 +2,12 @@
 
 What changed in each release. `scripts/release.sh --publish` adds a section here and puts the same notes in the GitHub release, which the app's Settings > Changelog shows.
 
+## 1.0.11 (2026-12-24)
+
+- Count plates on machines with no weights written on them. Choose "Count plates" in the exercise's menu, name the machine once, then log "7 plates × 10". Records, targets and progress are kept per machine, apart from your sets in kg.
+- When you find out what a plate weighs, enter it: every set done on that machine, past ones too, shows its kg and counts towards your volume.
+- Cloud sync: update your server too (`npm run deploy` in `cloud/`). Until then, sync stops at the first machine you add, and nothing is lost.
+
 ## 1.0.10 (2026-12-24)
 
 - Pause and resume a workout. The time you're paused doesn't count towards its duration.

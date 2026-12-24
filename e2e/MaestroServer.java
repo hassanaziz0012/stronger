@@ -174,10 +174,11 @@ public class MaestroServer {
         return Boolean.TRUE.equals(node.getFocused()) ? node : null;
     }
 
+    // Not its text, which can still be changing.
     static String label(TreeNode node) {
         if (node == null) return "nothing";
         Map<String, String> a = node.getAttributes();
-        return a.get("accessibilityText") + "/" + a.get("text") + "/" + a.get("hintText") + "/" + a.get("resource-id");
+        return a.get("accessibilityText") + "/" + a.get("hintText") + "/" + a.get("resource-id");
     }
 
     static final Pattern BOUNDS = Pattern.compile("\\[(-?\\d+),(-?\\d+)]\\[(-?\\d+),(-?\\d+)]");

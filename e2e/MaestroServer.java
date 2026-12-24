@@ -21,9 +21,12 @@ import maestro.orchestra.yaml.YamlCommandReader;
  * up to 30 times a test. This keeps one going and runs the same flow files with Maestro's own code
  * (its jars, unchanged), so a flow passes or fails exactly as under `maestro test`.
  *
- * One thing differs. Before a tap Maestro waits for the screen to be still by asking Android for window
- * updates for at least 0.75 s, even when nothing moves. It has a second way, which it always uses after a
- * tap: read the screen until two readings are the same. This uses that one for both.
+ * Two things differ:
+ * - Before a tap Maestro waits for the screen to be still by asking Android for window updates for at least
+ *   0.75 s, even when nothing moves. It has a second way, which it always uses after a tap: read the screen
+ *   until two readings are the same. This uses that one for both.
+ * - Maestro types by pressing one key at a time and waiting in between, up to 0.4 s a letter. This has
+ *   Android press the same keys in one go (`input text`, `input keyevent`).
  *
  * It uses parts of Maestro that aren't a public API: when changing MAESTRO_VERSION in e2e.yml, run the
  * phone tests; anything that no longer fits fails at the start of the run.
@@ -45,7 +48,7 @@ public class MaestroServer {
 
     static void serve(String serial, Path socket) throws Exception {
         Driver android = connect(serial);
-        Maestro maestro = Maestro.Companion.android(adaptiveSettle(android), true);
+        Maestro maestro = Maestro.Companion.android(faster(android, serial), true);
         Files.deleteIfExists(socket);
         try (ServerSocketChannel server = ServerSocketChannel.open(StandardProtocolFamily.UNIX)) {
             server.bind(UnixDomainSocketAddress.of(socket));
@@ -85,16 +88,31 @@ public class MaestroServer {
         throw new IllegalStateException("AndroidDriver has changed");
     }
 
-    static Driver adaptiveSettle(Driver android) {
+    static Driver faster(Driver android, String serial) {
         return (Driver) Proxy.newProxyInstance(Driver.class.getClassLoader(), new Class<?>[] {Driver.class}, (proxy, method, a) -> {
             // waitForAppToSettle(screen, appId, timeout): without an app id it compares screens.
             if (method.getName().startsWith("waitForAppToSettle")) a[1] = null;
+            // Anything but plain text goes Maestro's way (its own keyboard).
+            if (method.getName().equals("inputText") && ((String) a[0]).matches("[ -$&-~]+")) { // no %: `input` takes %s for a space
+                adb(serial, "input text '" + ((String) a[0]).replace("'", "'\\''") + "'");
+                return null;
+            }
+            if (method.getName().equals("eraseText")) {
+                adb(serial, "input keyevent" + " KEYCODE_DEL".repeat((int) a[0]));
+                return null;
+            }
             try {
                 return method.invoke(android, a);
             } catch (InvocationTargetException e) {
                 throw e.getCause();
             }
         });
+    }
+
+    static void adb(String serial, String command) throws Exception {
+        Process p = new ProcessBuilder("adb", "-s", serial, "shell", command).redirectErrorStream(true).start();
+        String said = new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+        if (p.waitFor() != 0 || said.contains("Error")) throw new IllegalStateException("adb shell " + command + ": " + said);
     }
 
     static String flow(Maestro maestro, String[] request) throws Throwable {

@@ -90,11 +90,6 @@ appId: ${APP_ID}
     file: ../shared/tab.yaml
     env:
       TAB: Exercises
-- runFlow:
-    when:
-      visible: "Clear search"
-    commands:
-      - tapOn: "Clear search"
 - tapOn: "Search exercises"
 - inputText: "Zebra"
 - extendedWaitUntil:

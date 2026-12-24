@@ -8,8 +8,12 @@ The Release workflow (`.github/workflows/release.yml`) signs with a key kept in 
 Actions secrets, so a machine without the key, like a cloud agent, can ship a release:
 
 ```bash
-scripts/release.sh --publish --ci     # bump, commit, tag, push; GitHub builds and publishes
+scripts/release.sh --publish --ci     # bump, commit, push master; GitHub builds, tags and publishes
 ```
+
+The new version number reaching `master` starts the workflow, and the tag is created with the release.
+Claude cloud sessions can't push tags, so don't add a tag push to this path. It also means a pull
+request that changes `versionName` releases when it's merged: leave the version to `release.sh`.
 
 The workflow checks that the new APK's certificate matches the previous release's and refuses to
 publish otherwise. On arch, `scripts/release.sh --publish` still works as before; the workflow then
@@ -46,8 +50,8 @@ into GitHub, so it never appears in a terminal, a file or a chat.
 
 ## Who can use the key
 
-Secrets are not given to pull requests from forks, and the workflow only runs when a `v*` tag is
-pushed, which needs write access to the repository. Anyone with write access could still change a
+Secrets are not given to pull requests from forks, and the workflow only runs when `master` or a
+`v*` tag is pushed, which needs write access to the repository. Anyone with write access could still change a
 workflow to read the secrets, so keep write access to people you trust.
 
 To stop cloud builds, delete the secrets: `gh secret delete STRONGER_KEYSTORE_BASE64` (and the

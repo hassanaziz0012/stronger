@@ -1,0 +1,10 @@
+// Swaps Maven Central for Google's mirror of it: Central rate-limits cloud machines (HTTP 429).
+// Copied to ~/.gradle/init.d by scripts/cloud-setup.sh and the GitHub workflows; local builds don't use it.
+def mirror = System.getenv('STRONGER_MAVEN_MIRROR') ?: 'https://maven-central.storage-download.googleapis.com/maven2/'
+settingsEvaluated { s ->
+    def swap = { repos -> repos.all { r ->
+        if (r instanceof MavenArtifactRepository && r.url.host == 'repo.maven.apache.org') r.url = uri(mirror)
+    } }
+    swap(s.pluginManagement.repositories)
+    swap(s.dependencyResolutionManagement.repositories)
+}

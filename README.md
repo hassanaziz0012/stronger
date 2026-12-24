@@ -105,7 +105,8 @@ Three secrets: `SYNC_TOKEN` (the phone; reads and writes), `EDIT_TOKEN` (the str
 ```bash
 cd cloud
 npm install
-npm run deploy                                    # build, apply migrations, deploy
+npm run deploy                                    # build, apply migrations, deploy (needs CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID, or wrangler login)
+gh workflow run deploy-cloud.yml --ref master     # the same on GitHub, from any machine or cloud session
 npx wrangler secret put SYNC_TOKEN                # once, and again to rotate
 npx wrangler secret put READ_TOKEN
 npx wrangler secret put EDIT_TOKEN

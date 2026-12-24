@@ -1,0 +1,61 @@
+# Tests and deploys the cloud Worker and web app (cloud/), applying new migrations to the live database.
+# Never starts by itself. Start it from Actions > Deploy cloud > Run workflow, or from any session:
+#
+#   gh workflow run deploy-cloud.yml --ref master
+#
+# Needs two repository secrets: CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID.
+name: Deploy cloud
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-cloud # one at a time, and never cut off halfway through a migration
+
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: cloud
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: cloud/package-lock.json
+      - run: npm ci
+      - run: npm test
+      - name: Deploy
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          WRANGLER_SEND_METRICS: 'false'
+        run: |
+          for v in CLOUDFLARE_API_TOKEN CLOUDFLARE_ACCOUNT_ID; do
+            [ -n "${!v}" ] || { echo "::error::repository secret $v is not set"; exit 1; }
+          done
+          # This repository's logs are public: keep the server's address out of them.
+          log="$RUNNER_TEMP/deploy.log"
+          status=0
+          npm run deploy >"$log" 2>&1 || status=$?
+          sed -E 's#https://[A-Za-z0-9.-]+\.workers\.dev#https://<server>#g' "$log"
+          exit "$status"
+      - name: Check the web app loads
+        run: |
+          url=$(grep -oE 'https://[A-Za-z0-9.-]+\.workers\.dev' "$RUNNER_TEMP/deploy.log" | tail -1)
+          [ -n "$url" ] || { echo "::error::no address in the deploy output"; exit 1; }
+          asset=$(grep -oE '/assets/[^"]+\.js' dist/index.html | head -1)
+          for _ in 1 2 3 4 5 6; do
+            page=$(curl -fsS --max-time 20 "$url" 2>/dev/null || true)
+            [[ "$page" == *"$asset"* ]] && { echo "The live page is this build."; exit 0; }
+            sleep 5
+          done
+          echo "::error::deployed, but the live page isn't this build"
+          exit 1

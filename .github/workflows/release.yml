@@ -1,8 +1,10 @@
-# Builds, signs and publishes a release when a version tag (v1.2.3) is pushed.
+# Builds, signs and publishes a release when a new version reaches master, or a version tag (v1.2.3) is pushed.
 #
-# `scripts/release.sh --publish --ci` bumps the version, commits, tags and pushes; this workflow
-# does the rest (end-to-end tests first), so a machine without the signing key (a cloud agent) can ship a release.
-# When arch runs `scripts/release.sh --publish` itself, it publishes first and this run skips.
+# `scripts/release.sh --publish --ci` bumps the version, commits and pushes master; this workflow does
+# the rest (end-to-end tests first) and creates the tag along with the release. So a machine without
+# the signing key can ship a release, and so can a Claude cloud session, which can't push tags.
+# When arch runs `scripts/release.sh --publish` itself, it pushes master and the tag together: the
+# master run sees the tag and stops, and the tag run skips publishing if arch has already done it.
 #
 # Afterwards test 23 has the previous release update itself to this one through the app.
 #
@@ -18,6 +20,7 @@ name: Release
 on:
   push:
     tags: ['v*']
+    branches: [master]
 
 permissions:
   contents: read # the release job alone gets write
@@ -25,28 +28,39 @@ permissions:
   pull-requests: read
 
 concurrency:
-  group: release-${{ github.ref_name }}
+  group: release-${{ github.ref_name }}-${{ github.sha }}
 
 jobs:
   check:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
-      skip: ${{ steps.existing.outputs.skip }}
+      new: ${{ steps.version.outputs.new }} # this push is a release
+      tag: ${{ steps.version.outputs.tag }}
+      skip: ${{ steps.existing.outputs.skip }} # already published
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
+      - uses: actions/checkout@v4
+      - name: See if this push is a new version
+        id: version
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: scripts/ci-release-version.sh >> "$GITHUB_OUTPUT"
       - name: Skip if already released
         id: existing
+        if: steps.version.outputs.new == 'true'
+        env:
+          TAG: ${{ steps.version.outputs.tag }}
         run: |
-          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             echo "skip=true" >> "$GITHUB_OUTPUT"
-            echo "::notice::$GITHUB_REF_NAME is already released; nothing to do."
+            echo "::notice::$TAG is already released; nothing to do."
           fi
 
   e2e:
     needs: check
-    if: needs.check.outputs.skip != 'true'
+    if: needs.check.outputs.new == 'true' && needs.check.outputs.skip != 'true'
     uses: ./.github/workflows/e2e.yml
 
   # Whether this run or scripts/release.sh published it.
@@ -59,13 +73,13 @@ jobs:
 
   release:
     needs: [check, e2e]
-    if: needs.check.outputs.skip != 'true'
+    if: needs.check.outputs.new == 'true' && needs.check.outputs.skip != 'true'
     permissions:
       contents: write
     runs-on: ubuntu-latest
     timeout-minutes: 40
     env:
-      TAG: ${{ github.ref_name }}
+      TAG: ${{ needs.check.outputs.tag }}
       GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4
@@ -93,6 +107,10 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
         if: steps.existing.outputs.skip != 'true'
+
+      - name: Use the Maven Central mirror
+        if: steps.existing.outputs.skip != 'true'
+        run: mkdir -p ~/.gradle/init.d && cp gradle/maven-mirror.init.gradle ~/.gradle/init.d/
 
       - name: Write the signing config
         if: steps.existing.outputs.skip != 'true'
@@ -153,7 +171,10 @@ jobs:
           notes=$(awk -v v="$VERSION" '$0 ~ "^## "v" " { on = 1; next } on && /^## / { exit } on' CHANGELOG.md | sed '/./,$!d')
           [ -n "$notes" ] || notes="- Small fixes and improvements."
           printf '%s\n\n<!-- changelog-end -->\n\nInstall `%s` on a phone running Android 13 or newer. The APK is not from the Play Store, so Android or Play Protect may ask you to confirm the install.\n' "$notes" "$asset" > "$RUNNER_TEMP/notes.md"
-          gh release create "$TAG" "$RUNNER_TEMP/$asset" --title "Stronger $VERSION" --notes-file "$RUNNER_TEMP/notes.md" --verify-tag
+          # On a master push there is no tag yet: --target creates it on this commit.
+          from=(--target "$GITHUB_SHA")
+          [ "$GITHUB_REF_TYPE" = tag ] && from=(--verify-tag)
+          gh release create "$TAG" "$RUNNER_TEMP/$asset" --title "Stronger $VERSION" --notes-file "$RUNNER_TEMP/notes.md" "${from[@]}"
 
       - name: Remove the signing files
         if: always()

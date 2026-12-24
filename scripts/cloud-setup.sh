@@ -11,7 +11,6 @@ say() { echo "$*" >&3; }
 set -x
 
 SDK="${ANDROID_HOME:-$HOME/android-sdk}"
-MIRROR="${STRONGER_MAVEN_MIRROR:-https://maven-central.storage-download.googleapis.com/maven2/}"
 CMDLINE_ZIP="commandlinetools-linux-11076708_latest.zip"
 
 if [ ! -x "$SDK/cmdline-tools/latest/bin/sdkmanager" ]; then
@@ -35,16 +34,8 @@ if [ -n "${CLAUDE_ENV_FILE:-}" ]; then
 fi
 
 mkdir -p ~/.gradle/init.d
-cat > ~/.gradle/init.d/mirror.gradle <<GRADLE
-// Swap Maven Central for a mirror (rate limits). Written by scripts/cloud-setup.sh.
-settingsEvaluated { s ->
-    def swap = { repos -> repos.all { r ->
-        if (r instanceof MavenArtifactRepository && r.url.host == 'repo.maven.apache.org') r.url = uri('$MIRROR')
-    } }
-    swap(s.pluginManagement.repositories)
-    swap(s.dependencyResolutionManagement.repositories)
-}
-GRADLE
+rm -f ~/.gradle/init.d/mirror.gradle # its old name
+cp gradle/maven-mirror.init.gradle ~/.gradle/init.d/
 
 (cd cloud && [ ! -d node_modules ] && npm ci --silent) || true
 

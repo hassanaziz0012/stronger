@@ -17,9 +17,10 @@
 #                        Settings > Changelog reads them (it shows the part above the changelog-end marker).
 #   --notes-file FILE    release notes from a file.
 #   --draft              create the GitHub release as a draft. Not with --ci.
-#   --ci                 with --publish: bump, commit, tag and push only. The tag starts the
-#                        Release workflow (.github/workflows/release.yml), which builds, signs and
-#                        publishes on GitHub. For machines without the signing key, like cloud agents.
+#   --ci                 with --publish: bump, commit and push the branch only. The new version starts
+#                        the Release workflow (.github/workflows/release.yml), which builds, signs, tags
+#                        and publishes on GitHub. For machines without the signing key, and for cloud
+#                        sessions, which can't push tags.
 #   --push               push the current branch without releasing.
 #   --no-install         skip the phone.
 #   --no-launch          install without opening the app.
@@ -220,15 +221,17 @@ $notes
   mv CHANGELOG.md.tmp CHANGELOG.md
   git commit -q -m "Release $new_name" -- "$gradle_file" CHANGELOG.md
   trap - EXIT
-  git tag "v$new_name"
-  say "pushing $branch and v$new_name"
-  # Atomic: a rejected branch must not leave the tag behind, since the tag alone starts the Release workflow.
-  git push -q --atomic origin "$branch" "v$new_name" || die "push failed, so nothing was pushed; the version commit and tag v$new_name are only local. If $branch moved on origin, undo them (git tag -d v$new_name && git reset --hard HEAD~1), pull and run again; otherwise fix the cause and run: git push --atomic origin $branch v$new_name$([ $ci = 1 ] || echo " && gh release create v$new_name <apk>")"
   if [ $ci = 1 ]; then
-    say "pushed v$new_name: the Release workflow on GitHub builds, signs and publishes stronger-$new_name.apk"
+    say "pushing $branch"
+    git push -q origin "$branch" || die "push failed, so nothing was pushed; the version commit is only local. If $branch moved on origin, undo it (git reset --hard HEAD~1), pull and run again; otherwise fix the cause and run: git push origin $branch"
+    say "pushed $new_name: the Release workflow on GitHub builds, signs, tags and publishes stronger-$new_name.apk"
     say "done: $new_name"
     exit 0
   fi
+  git tag "v$new_name"
+  say "pushing $branch and v$new_name"
+  # Atomic: a rejected branch must not leave the tag behind, since the tag alone starts the Release workflow.
+  git push -q --atomic origin "$branch" "v$new_name" || die "push failed, so nothing was pushed; the version commit and tag v$new_name are only local. If $branch moved on origin, undo them (git tag -d v$new_name && git reset --hard HEAD~1), pull and run again; otherwise fix the cause and run: git push --atomic origin $branch v$new_name && gh release create v$new_name <apk>"
   out=$(mktemp -d)
   cp "$apk" "$out/$asset"
   flags=()

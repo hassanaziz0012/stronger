@@ -6,6 +6,7 @@ import java.nio.channels.*;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.util.*;
+import java.util.regex.*;
 import kotlin.coroutines.EmptyCoroutineContext;
 import kotlinx.coroutines.BuildersKt;
 import maestro.*;
@@ -24,9 +25,11 @@ import maestro.orchestra.yaml.YamlCommandReader;
  * Two things differ:
  * - Before a tap Maestro waits for the screen to be still by asking Android for window updates for at least
  *   0.75 s, even when nothing moves. It has a second way, which it always uses after a tap: read the screen
- *   until two readings are the same. This uses that one for both.
+ *   until two readings are the same. This uses that one for both, and after a tap first gives the screen
+ *   half a second to start changing, so "still" can't mean "not started yet".
  * - Maestro types by pressing one key at a time and waiting in between, up to 0.4 s a letter. This has
- *   Android press the same keys in one go (`input text`, `input keyevent`).
+ *   Android press the same keys in one go (`input text`, `input keyevent`), once the field that was
+ *   tapped has the focus; without that wait, a number now and then lands in the field before it.
  *
  * It uses parts of Maestro that aren't a public API: when changing MAESTRO_VERSION in e2e.yml, run the
  * phone tests; anything that no longer fits fails at the start of the run.
@@ -89,24 +92,73 @@ public class MaestroServer {
     }
 
     static Driver faster(Driver android, String serial) {
-        return (Driver) Proxy.newProxyInstance(Driver.class.getClassLoader(), new Class<?>[] {Driver.class}, (proxy, method, a) -> {
-            // waitForAppToSettle(screen, appId, timeout): without an app id it compares screens.
-            if (method.getName().startsWith("waitForAppToSettle")) a[1] = null;
-            // Anything but plain text goes Maestro's way (its own keyboard).
-            if (method.getName().equals("inputText") && ((String) a[0]).matches("[ -$&-~]+")) { // no %: `input` takes %s for a space
-                adb(serial, "input text '" + ((String) a[0]).replace("'", "'\\''") + "'");
-                return null;
+        return (Driver) Proxy.newProxyInstance(Driver.class.getClassLoader(), new Class<?>[] {Driver.class}, new InvocationHandler() {
+            TreeNode screen; // as last read
+            Point tapped; // since the last typing
+            boolean justTapped;
+
+            @Override
+            public Object invoke(Object proxy, Method method, Object[] a) throws Throwable {
+                String name = method.getName();
+                if (name.equals("tap")) {
+                    tapped = (Point) a[0];
+                    justTapped = true;
+                }
+                if (name.startsWith("waitForAppToSettle")) {
+                    if (justTapped) waitForChange();
+                    justTapped = false;
+                    a[1] = null; // (screen, app id, timeout): without an app id it compares screens
+                }
+                // Anything but plain text goes Maestro's way (its own keyboard). `input` takes %s for a space.
+                if (name.equals("inputText") && ((String) a[0]).matches("[ -$&-~]+")) {
+                    waitForFocus();
+                    adb(serial, "input text '" + ((String) a[0]).replace("'", "'\\''") + "'");
+                    return null;
+                }
+                if (name.equals("eraseText")) {
+                    waitForFocus();
+                    adb(serial, "input keyevent" + " KEYCODE_DEL".repeat((int) a[0]));
+                    return null;
+                }
+                try {
+                    Object result = method.invoke(android, a);
+                    if (result instanceof TreeNode read) screen = read;
+                    return result;
+                } catch (InvocationTargetException e) {
+                    throw e.getCause();
+                }
             }
-            if (method.getName().equals("eraseText")) {
-                adb(serial, "input keyevent" + " KEYCODE_DEL".repeat((int) a[0]));
-                return null;
+
+            void waitForChange() throws InterruptedException {
+                for (long end = System.currentTimeMillis() + 500; System.currentTimeMillis() < end; Thread.sleep(30)) {
+                    if (!android.contentDescriptor(false).equals(screen)) return;
+                }
             }
-            try {
-                return method.invoke(android, a);
-            } catch (InvocationTargetException e) {
-                throw e.getCause();
+
+            void waitForFocus() throws InterruptedException {
+                if (tapped == null) return;
+                long start = System.currentTimeMillis();
+                while (!focused(android.contentDescriptor(false), tapped)) {
+                    if (System.currentTimeMillis() - start > 3000) {
+                        System.err.println("typing, though nothing at " + tapped + " has the focus");
+                        break;
+                    }
+                    Thread.sleep(30);
+                }
+                tapped = null;
             }
         });
+    }
+
+    static final Pattern BOUNDS = Pattern.compile("\\[(-?\\d+),(-?\\d+)]\\[(-?\\d+),(-?\\d+)]");
+
+    static boolean focused(TreeNode node, Point at) {
+        Matcher m = BOUNDS.matcher(node.getAttributes().getOrDefault("bounds", ""));
+        if (Boolean.TRUE.equals(node.getFocused()) && m.matches()
+            && Integer.parseInt(m.group(1)) <= at.getX() && at.getX() <= Integer.parseInt(m.group(3))
+            && Integer.parseInt(m.group(2)) <= at.getY() && at.getY() <= Integer.parseInt(m.group(4))) return true;
+        for (TreeNode child : node.getChildren()) if (focused(child, at)) return true;
+        return false;
     }
 
     static void adb(String serial, String command) throws Exception {

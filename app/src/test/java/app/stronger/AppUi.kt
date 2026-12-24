@@ -17,6 +17,11 @@ import androidx.test.core.app.ApplicationProvider
 import app.stronger.data.ReleaseSource
 import java.io.File
 import java.time.Duration
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
 import org.junit.Rule
 import org.robolectric.Shadows.shadowOf
 
@@ -29,6 +34,22 @@ abstract class AppUi {
         Thread.sleep(20)
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(100))
         compose.mainClock.advanceTimeBy(100)
+    }
+
+    /**
+     * Runs [block] on the main thread and waits for it, with that thread still doing its other work. Not runBlocking,
+     * which can wait forever: DataStore makes a change on the thread that asked for it, so while the app's startup is
+     * saving a setting from the main thread, blocking that thread blocks every later change too.
+     */
+    protected fun <T> await(block: suspend () -> T): T {
+        val result = CoroutineScope(Dispatchers.Main).async { block() }
+        val giveUp = System.nanoTime() + TimeUnit.SECONDS.toNanos(60)
+        while (!result.isCompleted) {
+            check(System.nanoTime() < giveUp) { "still not done after a minute" }
+            settle(1)
+        }
+        @OptIn(ExperimentalCoroutinesApi::class)
+        return result.getCompleted()
     }
 
     /** Settles, then waits for loading spinners to go, for up to about 10 seconds. */

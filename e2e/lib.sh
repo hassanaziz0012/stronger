@@ -79,6 +79,19 @@ app_start() {
 
 # --- seeds --------------------------------------------------------------------------------------
 
+# load_seed <scenario>
+# Starts the e2e build off with a seed scenario: the same as restoring it under Settings, without the
+# 20 s of tapping (app/src/e2e/.../SeedProvider.kt). Tests 7 and 8 go through the screens.
+load_seed() {
+  local tmp said uri="content://$APP_ID.seed"
+  tmp=$(mktemp -d)
+  python3 "$E2E_DIR/seed.py" "$1" -o "$tmp/seed.json" >/dev/null || { rm -rf "$tmp"; die "seed.py $1 failed"; }
+  adb_ shell content write --uri "$uri/seed" < "$tmp/seed.json" || { rm -rf "$tmp"; die "couldn't hand the app the $1 seed"; }
+  rm -rf "$tmp"
+  said=$(adb_ shell content call --uri "$uri" --method restore 2>&1 | tr -d '\r')
+  case "$said" in *restored=*) echo "seed $1: ${said#*restored=}" ;; *) fail "the app didn't take the $1 seed: $said" ;; esac
+}
+
 # Generates the seed scenario with e2e/seed.py and puts it where restore-seed.yaml looks for it.
 put_seed() {
   local scenario=$1 tmp

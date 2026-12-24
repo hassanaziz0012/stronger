@@ -18,8 +18,8 @@ toolbar_clock() {
 }
 to_secs() { awk -F: '{ print $1*60+$2 }' <<<"$1"; }
 
-put_seed plank
-flow "$S/restore-and-go-home.yaml"
+load_seed plank
+flow "$S/launch.yaml"
 flow "$S/start-empty.yaml"
 flow "$S/add-timed-exercise.yaml" -e 'EXERCISE=Plank' -e 'SEARCH=Plan'
 

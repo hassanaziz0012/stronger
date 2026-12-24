@@ -10,12 +10,6 @@
 appId: ${APP_ID}
 ---
 - runFlow: ../shared/launch.yaml
-- runFlow: ../shared/restore-seed.yaml
-- back
-- runFlow:
-    file: ../shared/tab.yaml
-    env:
-      TAB: Workout
 - extendedWaitUntil:
     visible: "Up next"
     timeout: 30000

@@ -13,7 +13,6 @@ import app.stronger.data.Session
 import app.stronger.data.SessionExercise
 import app.stronger.data.SessionSet
 import java.util.concurrent.TimeUnit
-import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -38,7 +37,7 @@ class PlatesUiTest : AppUi() {
         offline()
         compose.mainClock.autoAdvance = false
         val c = ApplicationProvider.getApplicationContext<StrongerApp>().container.also { settle() }
-        val id = runBlocking {
+        val id = await {
             if (c.db.exercises().all().isEmpty()) { c.settings.setSeedVersion(0); c.repo.seedIfNeeded() }
             c.db.exercises().all().first { it.name == lift }.id
         }
@@ -50,7 +49,7 @@ class PlatesUiTest : AppUi() {
         fun session(day: Long, vararg sets: SessionSet) = Session(
             name = "Legs", startedAt = System.currentTimeMillis() - TimeUnit.DAYS.toMillis(day), exercises = listOf(SessionExercise(key = 1, exerciseId = id, sets = sets.toList())),
         )
-        runBlocking { session(3, SessionSet(key = 2, weightKg = 40.0, reps = 10, done = true)).let { c.repo.finishWorkout(it, it.startedAt + 3_600_000) } }
+        await { session(3, SessionSet(key = 2, weightKg = 40.0, reps = 10, done = true)).let { c.repo.finishWorkout(it, it.startedAt + 3_600_000) } }
         c.active.start(session(0, SessionSet(key = 2)))
         ActivityScenario.launch(MainActivity::class.java)
         load()
@@ -63,7 +62,7 @@ class PlatesUiTest : AppUi() {
         type("Name", "Black machine")
         tap("Save")
         val ex = c.active.session.value!!.exercises.single()
-        val machine = runBlocking { c.db.machines().all().single() }
+        val machine = await { c.db.machines().all().single() }
         assertEquals("Black machine", machine.name)
         assertNull(machine.plateKg)
         assertEquals(machine.id, ex.machineId)
@@ -73,12 +72,12 @@ class PlatesUiTest : AppUi() {
 
         c.active.update { s -> s.copy(exercises = s.exercises.map { e -> e.copy(sets = listOf(e.sets.single().copy(plates = 7.0, reps = 10))) }) }
         tap("Complete $lift set 1")
-        runBlocking { c.active.finish() }
-        val saved = runBlocking { c.db.workouts().allSets().single { it.plates != null } }
+        await { c.active.finish() }
+        val saved = await { c.db.workouts().allSets().single { it.plates != null } }
         assertEquals(7.0, saved.plates!!, 0.0)
         assertEquals(machine.id, saved.machineId)
         assertNull(saved.weightKg)
-        assertEquals("the next workout starts there", machine.id, runBlocking { c.repo.getExercise(id)!!.currentMachineId })
+        assertEquals("the next workout starts there", machine.id, await { c.repo.getExercise(id)!!.currentMachineId })
     }
 
     @Test fun anExerciseThatNeverCountedPlatesShowsNoneOfIt() {

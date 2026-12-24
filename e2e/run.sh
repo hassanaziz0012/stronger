@@ -182,8 +182,7 @@ run_one() {
     fresh_app
     logcat_clear
     if [ -n "$seed" ]; then
-      put_seed "$seed"
-      echo "seed: $seed -> $SEED_DEVICE_PATH"
+      load_seed "$seed"
     fi
     if [ -n "$sh" ]; then
       echo "+ $sh"

@@ -95,7 +95,7 @@ jobs:
         run: |
           scripts/schema-guard.sh
           # No build cache: a cached KSP run doesn't write the schema files the guard looks at.
-          ./gradlew testDebugUnitTest lintVitalRelease --no-daemon --no-configuration-cache --no-build-cache -Dorg.gradle.workers.max=4 "-Dorg.gradle.jvmargs=-Xmx6g -XX:+UseParallelGC -XX:TieredStopAtLevel=1 -XX:ReservedCodeCacheSize=512m"
+          ./gradlew testDebugUnitTest lintVitalRelease -PtestForks=3 --no-daemon --no-configuration-cache --no-build-cache -Dorg.gradle.workers.max=4 "-Dorg.gradle.jvmargs=-Xmx6g -XX:+UseParallelGC -XX:TieredStopAtLevel=1 -XX:ReservedCodeCacheSize=512m"
           scripts/schema-guard.sh
 
   apk:

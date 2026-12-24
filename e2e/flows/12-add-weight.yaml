@@ -5,7 +5,7 @@
 # suggests 62.5 x 9 (same weight, one more rep) and no longer says "Ready to progress".
 appId: ${APP_ID}
 ---
-- runFlow: ../shared/restore-and-go-home.yaml
+- runFlow: ../shared/launch.yaml
 - runFlow: ../shared/start-empty.yaml
 - runFlow:
     file: ../shared/add-exercise.yaml

@@ -17,7 +17,6 @@ import app.stronger.data.SessionExercise
 import app.stronger.data.SessionSet
 import app.stronger.ui.workout.EditorMode
 import app.stronger.ui.workout.LocalEditor
-import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -48,7 +47,7 @@ class EditorSurvivalTest : AppUi() {
         offline()
         compose.mainClock.autoAdvance = false
         settle()
-        val id = runBlocking { c.repo.insertExercise(ExerciseEntity(name = "Side Plank", bodyPart = BodyPart.CORE, equipment = Equipment.DURATION)) }
+        val id = await { c.repo.insertExercise(ExerciseEntity(name = "Side Plank", bodyPart = BodyPart.CORE, equipment = Equipment.DURATION)) }
         c.active.start(Session(name = "Core", exercises = listOf(SessionExercise(key = 1, exerciseId = id, sets = listOf(SessionSet(key = 2, seconds = 60))))))
         ActivityScenario.launch(MainActivity::class.java).let { app ->
             load()

@@ -11,7 +11,6 @@ import app.stronger.StrongerApp
 import app.stronger.data.Session
 import app.stronger.data.SessionExercise
 import app.stronger.data.SessionSet
-import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -39,7 +38,7 @@ class ReorderAndUpdateUiTest : AppUi() {
     /** A live workout with [names], keyed 1.., three sets each. */
     private fun workout(c: AppContainer) {
         // Tests in one JVM share the settings, "already seeded" included, but each has a new database.
-        val ids = runBlocking {
+        val ids = await {
             if (c.db.exercises().all().isEmpty()) { c.settings.setSeedVersion(0); c.repo.seedIfNeeded() }
             c.db.exercises().all()
         }.associate { it.name to it.id }

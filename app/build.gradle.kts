@@ -166,6 +166,8 @@ dependencies {
 
 // Robolectric downloads its android-all jar from Maven Central, which rate-limits cloud IPs (429).
 tasks.withType<Test>().configureEach {
+    // -PtestForks=3 (the GitHub workflows): that many test classes at a time, each in its own JVM.
+    providers.gradleProperty("testForks").orNull?.let { maxParallelForks = it.toInt() }
     systemProperty(
         "robolectric.dependency.repo.url",
         "https://maven-central.storage-download.googleapis.com/maven2/",

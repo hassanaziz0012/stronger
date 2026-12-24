@@ -103,6 +103,7 @@ import app.stronger.data.DefaultWorkoutNames
 import app.stronger.data.monthRecap
 import app.stronger.data.nextTemplate
 import app.stronger.data.progressByExercise
+import app.stronger.data.machineInUse
 import app.stronger.data.isAssisted
 import app.stronger.data.latestBodyWeightKg
 import app.stronger.data.typicalDuration
@@ -166,6 +167,7 @@ fun WorkoutHomeScreen(nav: Nav) {
                 sets, workouts.associate { it.id to it.startedAt }, exercises.mapValues { it.value.tracking },
                 assisted = assisted, bodyKg = latestBodyWeightKg(measurements),
                 currentStep = exercises.mapNotNull { (id, ex) -> ex.currentProgressionId?.let { id to it } }.toMap(),
+                currentMachine = exercises.mapNotNull { (id, ex) -> ex.machineInUse?.let { id to it } }.toMap(),
             ).filterValues { it.trend != Trend.PROGRESSING }
         }
     }

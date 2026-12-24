@@ -45,16 +45,20 @@ import app.stronger.ui.toKg
 
 private val presets = listOf(3 to 5, 5 to 8, 8 to 12, 12 to 15, 15 to 20)
 
-/** Sets an exercise's rep range and weight increment for double-progression targets. */
+/**
+ * Sets an exercise's rep range and weight increment for double-progression targets. In
+ * [WeightUnit.PLATES] sets go up a plate at a time, so there's no increment to set.
+ */
 @Composable
 fun TargetsSheet(exercise: ExerciseEntity, unit: WeightUnit, onSave: (ExerciseEntity) -> Unit, onDismiss: () -> Unit) {
     val weighted = exercise.tracking == TrackingType.WEIGHT_REPS
+    val plates = unit == WeightUnit.PLATES
     val assisted = exercise.equipment == Equipment.ASSISTED_BODYWEIGHT
     var on by remember { mutableStateOf(exercise.repMin != null) }
     var min by remember { mutableIntStateOf(exercise.repMin ?: 8) }
     var max by remember { mutableIntStateOf(exercise.repMax ?: 12) }
     val defaultStep = unit.fromKg(defaultIncrementKg(exercise.equipment, unit)).clean(1)
-    var step by remember { mutableStateOf(exercise.incrementKg?.let { unit.fromKg(it).clean(2) } ?: "") }
+    var step by remember { mutableStateOf(exercise.incrementKg?.takeIf { !plates }?.let { unit.fromKg(it).clean(2) } ?: "") }
 
     TextInputSheet(onDismissRequest = onDismiss) {
         Column(Modifier.padding(horizontal = 24.dp).padding(bottom = 24.dp).navigationBarsPadding().animateContentSize()) {
@@ -82,7 +86,7 @@ fun TargetsSheet(exercise: ExerciseEntity, unit: WeightUnit, onSave: (ExerciseEn
                             FilterChip(selected = min == a && max == b, onClick = { min = a; max = b }, label = { Text("$a–$b") })
                         }
                     }
-                    if (weighted) {
+                    if (weighted && !plates) {
                         VSpace(16.dp)
                         OutlinedTextField(
                             value = step, onValueChange = { step = it.replace(',', '.') },
@@ -96,7 +100,7 @@ fun TargetsSheet(exercise: ExerciseEntity, unit: WeightUnit, onSave: (ExerciseEn
                         )
                     }
                     VSpace(16.dp)
-                    val amount = "${step.toDoubleOrNull()?.clean(2) ?: defaultStep} ${unit.label}"
+                    val amount = if (plates) "a plate" else "${step.toDoubleOrNull()?.clean(2) ?: defaultStep} ${unit.label}"
                     Text(
                         when {
                             !weighted -> "Each session, aim for one more rep per set than last time. Once every set reaches $max, you're ready for a harder variation or added weight."
@@ -120,7 +124,7 @@ fun TargetsSheet(exercise: ExerciseEntity, unit: WeightUnit, onSave: (ExerciseEn
                         if (!on) exercise.copy(repMin = null, repMax = null, incrementKg = null)
                         else exercise.copy(
                             repMin = min, repMax = max,
-                            incrementKg = step.toDoubleOrNull()?.takeIf { weighted && it > 0 }?.let(unit::toKg),
+                            incrementKg = if (plates) exercise.incrementKg else step.toDoubleOrNull()?.takeIf { weighted && it > 0 }?.let(unit::toKg),
                         )
                     )
                 }) { Text("Save") }

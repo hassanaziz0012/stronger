@@ -44,6 +44,8 @@ data class ExerciseEntity(
     val focusMetrics: String? = null,
     /** The [ProgressionEntity] you're on; null when the exercise has no progressions. */
     val currentProgressionId: Long? = null,
+    /** The [MachineEntity] it was last done on, for counting plates; null when it's logged in kg. */
+    val currentMachineId: Long? = null,
 ) {
     val tracking: TrackingType get() = equipment.tracking
 }
@@ -67,6 +69,21 @@ data class ProgressionEntity(
     val startGoal: Int? = null,
     /** Reps or seconds every working set has to reach before moving on to the next step. */
     val advanceGoal: Int? = null,
+    @ColumnInfo(defaultValue = "0") val isArchived: Boolean = false,
+)
+
+/**
+ * A machine whose sets are counted in plates, because what a plate weighs isn't known (or didn't
+ * use to be). One machine can serve several exercises, like a cable stack. Every exercise keeps
+ * separate history, records and targets per machine, since a plate on one isn't a plate on another.
+ */
+@Serializable
+@Entity(tableName = "machines")
+data class MachineEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val name: String,
+    /** What one plate weighs, once known: gives its sets a [SetEntity.weightKg], so they count towards volume. */
+    val plateKg: Double? = null,
     @ColumnInfo(defaultValue = "0") val isArchived: Boolean = false,
 )
 
@@ -104,6 +121,7 @@ data class SetEntity(
     val exerciseIndex: Int,
     val setIndex: Int,
     val type: SetType = SetType.NORMAL,
+    /** On a machine: [plates] times what one weighs, null until that's known. Kept up by [WorkoutDao.refreshPlateWeights]. */
     val weightKg: Double? = null,
     val reps: Int? = null,
     val seconds: Int? = null,
@@ -121,12 +139,24 @@ data class SetEntity(
     val goalKg: Double? = null,
     /** The [ProgressionEntity] the set was done at; null when the exercise had none. */
     val progressionId: Long? = null,
+    /** The [MachineEntity] the set was done on, measured in [plates]; null for a set in kg. */
+    val machineId: Long? = null,
+    val plates: Double? = null,
+    /** [goalKg] in plates. */
+    val goalPlates: Double? = null,
 ) {
+    /**
+     * What records and progress go by, in the set's own unit: plates on a machine, else kg. Only
+     * comparable between sets of one exercise on the same [machineId].
+     */
+    val load: Double? get() = if (machineId != null) plates else weightKg
     /** Reps before the first rest-pause. */
     val straightReps: Int get() = ((reps ?: 0) - pauseReps.sum()).coerceAtLeast(0)
     val volumeKg: Double get() = (weightKg ?: 0.0) * (reps ?: 0)
-    /** Goes by [straightReps]: reps squeezed out after a pause would overstate strength. */
-    val oneRm: Double get() = estimatedOneRepMax(weightKg ?: 0.0, straightReps)
+    /** [load] times reps. */
+    val loadVolume: Double get() = (load ?: 0.0) * (reps ?: 0)
+    /** Goes by [straightReps]: reps squeezed out after a pause would overstate strength. In the unit of [load]. */
+    val oneRm: Double get() = estimatedOneRepMax(load ?: 0.0, straightReps)
 }
 
 class Converters {
@@ -339,6 +369,33 @@ interface ProgressionDao {
 }
 
 @Dao
+interface MachineDao {
+    @Query("SELECT * FROM machines ORDER BY name COLLATE NOCASE")
+    fun observeAll(): Flow<List<MachineEntity>>
+
+    @Query("SELECT * FROM machines")
+    suspend fun all(): List<MachineEntity>
+
+    @Query("SELECT * FROM machines WHERE id = :id")
+    suspend fun get(id: Long): MachineEntity?
+
+    @Insert suspend fun insert(m: MachineEntity): Long
+    @Update suspend fun update(m: MachineEntity)
+
+    @Query("DELETE FROM machines WHERE id = :id")
+    suspend fun delete(id: Long)
+
+    @Query("SELECT COUNT(*) FROM sets WHERE machineId = :id")
+    suspend fun setCount(id: Long): Int
+
+    @Query("UPDATE exercises SET currentMachineId = :machineId WHERE id = :exerciseId")
+    suspend fun setCurrent(exerciseId: Long, machineId: Long?)
+
+    @Query("UPDATE exercises SET currentMachineId = NULL WHERE currentMachineId = :id")
+    suspend fun clearCurrent(id: Long)
+}
+
+@Dao
 interface ExerciseDao {
     @Query("SELECT * FROM exercises WHERE isArchived = 0 ORDER BY name COLLATE NOCASE")
     fun observeAll(): Flow<List<ExerciseEntity>>
@@ -449,6 +506,16 @@ interface WorkoutDao {
     @Query("DELETE FROM workouts WHERE id = :id")
     suspend fun delete(id: Long)
 
+    /**
+     * Brings the kg of every set done on a machine in line with its plates: plates times the
+     * machine's plate weight, or nothing while that's unknown. Sets in kg are never touched.
+     */
+    @Query(
+        """UPDATE sets SET weightKg = plates * (SELECT plateKg FROM machines m WHERE m.id = sets.machineId)
+           WHERE machineId IS NOT NULL AND weightKg IS NOT plates * (SELECT plateKg FROM machines m WHERE m.id = sets.machineId)"""
+    )
+    suspend fun refreshPlateWeights(): Int
+
     @Query("DELETE FROM sets WHERE workoutId = :workoutId")
     suspend fun deleteSets(workoutId: Long)
 
@@ -532,12 +599,14 @@ interface MaintenanceDao {
     @Query("DELETE FROM exercises") suspend fun clearExercises()
     @Query("DELETE FROM measurements") suspend fun clearMeasurements()
     @Query("DELETE FROM progressions") suspend fun clearProgressions()
+    @Query("DELETE FROM machines") suspend fun clearMachines()
     @Insert suspend fun insertExercises(e: List<ExerciseEntity>)
     @Insert suspend fun insertWorkouts(w: List<WorkoutEntity>)
     @Insert suspend fun insertSets(s: List<SetEntity>)
     @Insert suspend fun insertTemplates(t: List<TemplateEntity>)
     @Insert suspend fun insertMeasurements(m: List<MeasurementEntity>)
     @Insert suspend fun insertProgressions(p: List<ProgressionEntity>)
+    @Insert suspend fun insertMachines(m: List<MachineEntity>)
 }
 
 /**
@@ -560,6 +629,7 @@ interface SyncDao {
     @Query(
         """DELETE FROM sync_stamps WHERE changedAt < :before AND rowId NOT IN (
              SELECT id FROM exercises WHERE tableName = 'exercises' UNION ALL SELECT id FROM progressions WHERE tableName = 'progressions'
+             UNION ALL SELECT id FROM machines WHERE tableName = 'machines'
              UNION ALL SELECT id FROM workouts WHERE tableName = 'workouts' UNION ALL SELECT id FROM sets WHERE tableName = 'sets'
              UNION ALL SELECT id FROM templates WHERE tableName = 'templates' UNION ALL SELECT id FROM measurements WHERE tableName = 'measurements')"""
     )
@@ -567,6 +637,7 @@ interface SyncDao {
 
     @Upsert suspend fun upsertExercises(e: List<ExerciseEntity>)
     @Upsert suspend fun upsertProgressions(p: List<ProgressionEntity>)
+    @Upsert suspend fun upsertMachines(m: List<MachineEntity>)
     @Upsert suspend fun upsertWorkouts(w: List<WorkoutEntity>)
     @Upsert suspend fun upsertSets(s: List<SetEntity>)
     @Upsert suspend fun upsertTemplates(t: List<TemplateEntity>)
@@ -574,6 +645,7 @@ interface SyncDao {
 
     @Query("DELETE FROM exercises WHERE id IN (:ids)") suspend fun deleteExercises(ids: List<Long>)
     @Query("DELETE FROM progressions WHERE id IN (:ids)") suspend fun deleteProgressions(ids: List<Long>)
+    @Query("DELETE FROM machines WHERE id IN (:ids)") suspend fun deleteMachines(ids: List<Long>)
     @Query("DELETE FROM workouts WHERE id IN (:ids)") suspend fun deleteWorkouts(ids: List<Long>)
     @Query("DELETE FROM sets WHERE id IN (:ids)") suspend fun deleteSets(ids: List<Long>)
     @Query("DELETE FROM templates WHERE id IN (:ids)") suspend fun deleteTemplates(ids: List<Long>)
@@ -590,7 +662,7 @@ interface SyncDao {
  * Room's and raw SQL alike, cascades included.
  */
 object StampTriggers : RoomDatabase.Callback() {
-    val tables = listOf("exercises", "progressions", "workouts", "sets", "templates", "measurements")
+    val tables = listOf("exercises", "progressions", "machines", "workouts", "sets", "templates", "measurements")
 
     /** Now in epoch milliseconds, in SQLite. */
     const val NOW = "CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)"
@@ -617,10 +689,11 @@ object StampTriggers : RoomDatabase.Callback() {
     entities = [
         ExerciseEntity::class, WorkoutEntity::class, SetEntity::class, TemplateEntity::class, MeasurementEntity::class,
         HealthDayEntity::class, HealthSessionEntity::class, ProgressionEntity::class, SyncStampEntity::class,
+        MachineEntity::class,
     ],
-    version = 13,
+    version = 14,
     exportSchema = true,
-    autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3), AutoMigration(from = 3, to = 4), AutoMigration(from = 4, to = 5), AutoMigration(from = 5, to = 6), AutoMigration(from = 6, to = 7), AutoMigration(from = 7, to = 8), AutoMigration(from = 8, to = 9), AutoMigration(from = 9, to = 10), AutoMigration(from = 10, to = 11), AutoMigration(from = 11, to = 12), AutoMigration(from = 12, to = 13)],
+    autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3), AutoMigration(from = 3, to = 4), AutoMigration(from = 4, to = 5), AutoMigration(from = 5, to = 6), AutoMigration(from = 6, to = 7), AutoMigration(from = 7, to = 8), AutoMigration(from = 8, to = 9), AutoMigration(from = 9, to = 10), AutoMigration(from = 10, to = 11), AutoMigration(from = 11, to = 12), AutoMigration(from = 12, to = 13), AutoMigration(from = 13, to = 14)],
 )
 @TypeConverters(Converters::class)
 abstract class AppDatabase : RoomDatabase() {
@@ -631,6 +704,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun maintenance(): MaintenanceDao
     abstract fun health(): HealthDao
     abstract fun progressions(): ProgressionDao
+    abstract fun machines(): MachineDao
     abstract fun sync(): SyncDao
 
     companion object {

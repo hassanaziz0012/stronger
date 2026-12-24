@@ -29,6 +29,7 @@ import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Calculate
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.FitnessCenter
 import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Link
@@ -169,6 +170,12 @@ import app.stronger.ui.clean
 import app.stronger.ui.formatClock
 import app.stronger.ui.formatSeconds
 import app.stronger.ui.formatWeight
+import app.stronger.ui.formatWeightWithUnit
+import app.stronger.data.WeightUnit
+import app.stronger.data.canCountPlates
+import app.stronger.data.loadUnit
+import app.stronger.data.numbers
+import app.stronger.data.relabelledTo
 import app.stronger.ui.toKg
 import kotlin.math.roundToInt
 import androidx.compose.runtime.collectAsState
@@ -295,7 +302,9 @@ fun ExerciseBlock(
     val flushSticky by rememberUpdatedState { if (onStickyNote != null && sticky != savedSticky) saveSticky(sticky) }
     DisposableEffect(Unit) { onDispose { flushSticky() } }
     var dialog by rememberSaveable { mutableStateOf<ExerciseDialog?>(null) }
-    val repTarget = info?.repTarget(settings.unit)
+    // Plates on a machine, else the unit from settings.
+    val unit = ex.loadUnit(settings.unit)
+    val repTarget = info?.repTarget(unit)
     val canTarget = info != null && mode !is EditorMode.History && (tracking == TrackingType.WEIGHT_REPS || tracking == TrackingType.REPS)
     val superset = ex.supersetId != null
     val restSeconds = ex.restSeconds ?: info?.restSeconds ?: settings.defaultRestSeconds
@@ -308,6 +317,7 @@ fun ExerciseBlock(
     val releaseClick = { stepScope.launch { delay(300); justDragged = false }; Unit }
     val allSteps by app.repo.progressions.collectAsState(initial = emptyList())
     val steps = allSteps.filter { it.exerciseId == ex.exerciseId }
+    val machines by app.repo.machineIndex.collectAsState(initial = emptyMap())
 
     Surface(
         shape = RoundedCornerShape(20.dp),
@@ -366,6 +376,11 @@ fun ExerciseBlock(
                             onMoveUpNextTime = { id -> stepScope.launch { app.repo.setCurrentProgression(ex.exerciseId, id) } },
                             modifier = Modifier.padding(top = 2.dp),
                         )
+                        if (ex.machineId != null) MachineRow(
+                            machines[ex.machineId]?.name ?: "a machine",
+                            onClick = if (mode is EditorMode.Template) null else ({ dialog = ExerciseDialog.MACHINE }),
+                            modifier = Modifier.padding(top = 2.dp),
+                        )
                         if (repTarget != null && mode !is EditorMode.History) {
                             Row(
                                 Modifier.padding(top = 2.dp).clip(RoundedCornerShape(8.dp)).clickable { dialog = ExerciseDialog.TARGETS },
@@ -383,12 +398,13 @@ fun ExerciseBlock(
                             val finished = ex.sets.any { it.type == SetType.NORMAL || it.type == SetType.FAILURE } &&
                                 ex.sets.none { !it.done && (it.type == SetType.NORMAL || it.type == SetType.FAILURE) }
                             val detail = when {
-                                finished -> "next time".takeIf { readyNextTime(ex, info, settings.unit) }
-                                !readyToProgress(previous, info, settings.unit, planned = ex.sets) -> null
+                                finished -> "next time".takeIf { readyNextTime(ex, info, unit) }
+                                !readyToProgress(previous, info, unit, planned = ex.sets) -> null
                                 tracking == TrackingType.DURATION -> "go longer or harder"
                                 tracking == TrackingType.REPS -> "add reps or load"
                                 info?.equipment == Equipment.ASSISTED_BODYWEIGHT -> "less assistance"
-                                repTarget != null -> "+${formatWeight(repTarget.incrementKg, settings.unit)} ${settings.unit.label}"
+                                repTarget != null -> "+${formatWeightWithUnit(repTarget.incrementKg, unit)}"
+                                ex.machineId != null -> "add a plate"
                                 else -> "add weight"
                             }
                             if (detail != null) ReadyBadge(detail, Modifier.padding(top = 4.dp))
@@ -396,7 +412,7 @@ fun ExerciseBlock(
                         if (info != null && mode !is EditorMode.Template) {
                             val now = ex.sets.filter { !live || it.done }.map { it.metricSet() }
                             FocusChips(
-                                focusReadings(info.focus, now, previous?.map { it.metricSet() }), settings.unit,
+                                focusReadings(info.focus, now, previous?.map { it.metricSet() }), unit,
                                 Modifier.padding(top = 6.dp), onClick = { dialog = ExerciseDialog.FOCUS },
                             )
                         }
@@ -417,6 +433,7 @@ fun ExerciseBlock(
                             expanded = menu, onDismiss = { menu = false },
                             ex = ex, index = index, session = session, info = info, store = store,
                             live = live, canTarget = canTarget,
+                            canPickMachine = mode !is EditorMode.Template && (canCountPlates(info) || ex.machineId != null),
                             hasSticky = sticky.isNotEmpty(), canSticky = onStickyNote != null,
                             onEditNote = { editingNote = true }, onEditSticky = { editingSticky = true },
                             onDialog = { dialog = it }, onReplace = onReplace, onOpenExercise = onOpenExercise,
@@ -458,19 +475,19 @@ fun ExerciseBlock(
                         }),
                     )
                 }
-                ColumnHeaders(tracking, info?.equipment, settings, live)
+                ColumnHeaders(tracking, info?.equipment, unit.label, live)
                 val labels = SetLabels()
                 val pauseFree = if (live) pauseFreeWins(ex, previous).map { it.key }.toSet() else emptySet()
-                val goal = pauseGoal(ex) { i -> (if (live) targetFor(ex, i, previous, info, settings.unit) else null) ?: hintFor(ex, i, previous) }
+                val goal = pauseGoal(ex) { i -> (if (live) targetFor(ex, i, previous, info, unit) else null) ?: hintFor(ex, i, previous) }
                 ex.sets.forEachIndexed { i, set ->
                     val label = labels.next(set.type)
                     key(set.key) {
-                        val target = if (live) targetFor(ex, i, previous, info, settings.unit) else null
+                        val target = if (live) targetFor(ex, i, previous, info, unit) else null
                         val hint = target ?: hintFor(ex, i, previous)
                         val pausable = mode !is EditorMode.Template && canRestPause(set, tracking)
                         SetRow(
                             set = set, label = label, number = i + 1, exerciseName = exerciseName,
-                            tracking = tracking, settings = settings, mode = mode,
+                            tracking = tracking, unit = unit, mode = mode,
                             previous = previousFor(ex, i, previous),
                             hint = hint,
                             targeted = target != null,
@@ -533,12 +550,12 @@ fun ExerciseBlock(
 
     ExerciseDialogs(
         dialog = dialog, onDismiss = { dialog = null },
-        ex = ex, session = session, info = info, previous = previous, settings = settings, store = store, exerciseNames = exerciseNames,
+        ex = ex, session = session, info = info, previous = previous, settings = settings, store = store, mode = mode, exerciseNames = exerciseNames,
     )
 }
 
 /** Which of an exercise's sheets or dialogs is open. */
-private enum class ExerciseDialog { REST, TARGETS, FOCUS, PLATES, SUPERSET, SECTION }
+private enum class ExerciseDialog { REST, TARGETS, FOCUS, PLATES, MACHINE, SUPERSET, SECTION }
 
 /** The overflow menu on an exercise's header. */
 @Composable
@@ -552,6 +569,7 @@ private fun ExerciseMenu(
     store: SessionStore,
     live: Boolean,
     canTarget: Boolean,
+    canPickMachine: Boolean,
     hasSticky: Boolean,
     canSticky: Boolean,
     onEditNote: () -> Unit,
@@ -605,6 +623,10 @@ private fun ExerciseMenu(
             text = { Text("Plate calculator") }, leadingIcon = { Icon(Icons.Filled.Calculate, null) },
             onClick = { onDismiss(); onDialog(ExerciseDialog.PLATES) },
         )
+        if (canPickMachine) DropdownMenuItem(
+            text = { Text("Count plates") }, leadingIcon = { Icon(Icons.Filled.FitnessCenter, null) },
+            onClick = { onDismiss(); onDialog(ExerciseDialog.MACHINE) },
+        )
         if (canTarget) DropdownMenuItem(
             text = { Text("Rep targets") }, leadingIcon = { Icon(Icons.Filled.TrackChanges, null) },
             onClick = { onDismiss(); onDialog(ExerciseDialog.TARGETS) },
@@ -642,6 +664,7 @@ private fun ExerciseDialogs(
     previous: List<SetEntity>?,
     settings: AppSettings,
     store: SessionStore,
+    mode: EditorMode,
     exerciseNames: Map<Long, ExerciseEntity>,
 ) {
     when (dialog) {
@@ -656,7 +679,7 @@ private fun ExerciseDialogs(
             val c = LocalContext.current.container
             val scope = rememberCoroutineScope()
             TargetsSheet(
-                info, settings.unit,
+                info, ex.loadUnit(settings.unit),
                 onSave = { updated -> onDismiss(); scope.launch { c.repo.updateExercise(updated) } },
                 onDismiss = onDismiss,
             )
@@ -673,6 +696,22 @@ private fun ExerciseDialogs(
         ExerciseDialog.PLATES -> {
             val lastWeight = ex.sets.lastOrNull { it.weightKg != null }?.weightKg ?: previous?.lastOrNull()?.weightKg
             PlateCalculatorSheet(lastWeight, settings, onDismiss)
+        }
+        ExerciseDialog.MACHINE -> {
+            val c = LocalContext.current.container
+            MachineSheet(
+                info?.name ?: "This exercise", ex.machineId, settings.unit,
+                note = when {
+                    mode is EditorMode.History -> "The numbers stay as they are: 7 ${settings.unit.label} becomes 7 plates."
+                    ex.sets.any { it.done } -> "Sets you've ticked stay as they are. The rest move to the one you pick."
+                    else -> "Next time, this exercise starts on the one you pick."
+                },
+                onPick = { id ->
+                    if (mode == EditorMode.Live) c.active.setMachine(ex.key, id)
+                    else store.update { it.updateExercise(ex.key) { e -> e.relabelledTo(id, settings.unit) } }
+                },
+                onDismiss = onDismiss,
+            )
         }
         ExerciseDialog.SECTION -> MoveToSectionDialog(
             session, ex.sectionKey, onDismiss = onDismiss,
@@ -699,8 +738,7 @@ private fun ExerciseDialogs(
 }
 
 @Composable
-private fun ColumnHeaders(tracking: TrackingType, equipment: Equipment?, settings: AppSettings, live: Boolean) {
-    val unit = settings.unit.label
+private fun ColumnHeaders(tracking: TrackingType, equipment: Equipment?, unit: String, live: Boolean) {
     val weightLabel = when (equipment) {
         Equipment.ASSISTED_BODYWEIGHT -> "−$unit"
         Equipment.WEIGHTED_BODYWEIGHT -> "+$unit"
@@ -737,7 +775,7 @@ private fun SetRow(
     number: Int,
     exerciseName: String,
     tracking: TrackingType,
-    settings: AppSettings,
+    unit: WeightUnit,
     mode: EditorMode,
     previous: SetEntity?,
     hint: SessionSet?,
@@ -752,7 +790,7 @@ private fun SetRow(
     onRestPause: (() -> Unit)?,
 ) {
     val live = mode == EditorMode.Live
-    val unit = settings.unit
+    val inPlates = unit == WeightUnit.PLATES
     // Read out by screen readers and found by the e2e tests; set numbers repeat between exercises, so the name is in it.
     val spoken = "$exerciseName set $number"
     val haptics = LocalHapticFeedback.current
@@ -863,15 +901,16 @@ private fun SetRow(
                     textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1.3f).clip(RoundedCornerShape(10.dp))
                         .clickable(enabled = previous != null && !set.done) {
-                            previous?.let { p -> onChange { it.copy(weightKg = p.weightKg, reps = p.reps, seconds = p.seconds, distanceKm = p.distanceKm, pauseReps = emptyList()) } }
+                            previous?.numbers()?.let { p -> onChange { it.copy(weightKg = p.weightKg, plates = p.plates, reps = p.reps, seconds = p.seconds, distanceKm = p.distanceKm, pauseReps = emptyList()) } }
                         }
                         .padding(vertical = 8.dp),
                 )
             }
             when (tracking) {
                 TrackingType.WEIGHT_REPS -> {
-                    NumberCell(formatWeight(set.weightKg, unit), formatWeight(hint?.weightKg, unit), true, set.done && live, targeted, Modifier.weight(1f), label = "$spoken weight") { t ->
-                        onChange { it.copy(weightKg = t.toDoubleOrNull()?.let(unit::toKg)) }
+                    NumberCell(formatWeight(set.load, unit), formatWeight(hint?.load, unit), true, set.done && live, targeted, Modifier.weight(1f), label = if (inPlates) "$spoken plates" else "$spoken weight") { t ->
+                        val typed = t.toDoubleOrNull()
+                        onChange { if (inPlates) it.copy(plates = typed) else it.copy(weightKg = typed?.let(unit::toKg)) }
                     }
                     NumberCell(set.straightReps?.toString() ?: "", hint?.reps?.toString() ?: "", false, set.done && live, targeted, Modifier.weight(1f), label = "$spoken reps") { t ->
                         onChange { it.withStraightReps(t.toIntOrNull()) }
@@ -1027,8 +1066,8 @@ private fun PauseChip(reps: Int, onSet: (Int) -> Unit) {
     }
 }
 
-private fun previousText(p: SetEntity, tracking: TrackingType, unit: app.stronger.data.WeightUnit): String = when (tracking) {
-    TrackingType.WEIGHT_REPS -> "${formatWeight(p.weightKg ?: 0.0, unit)} × ${formatReps(p.reps, p.pauseReps)}"
+private fun previousText(p: SetEntity, tracking: TrackingType, unit: WeightUnit): String = when (tracking) {
+    TrackingType.WEIGHT_REPS -> "${formatWeight(p.load ?: 0.0, unit)} × ${formatReps(p.reps, p.pauseReps)}"
     TrackingType.REPS -> "× ${formatReps(p.reps, p.pauseReps)}"
     TrackingType.DURATION -> formatSeconds(p.seconds ?: 0)
     TrackingType.DISTANCE_DURATION -> "${(p.distanceKm ?: 0.0).clean()} km"

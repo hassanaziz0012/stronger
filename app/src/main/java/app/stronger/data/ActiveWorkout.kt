@@ -33,7 +33,7 @@ class ActiveWorkout(context: Context, private val repo: Repository, private val 
     val finishing: StateFlow<Boolean> = _finishing.asStateFlow()
 
     private val _previous = MutableStateFlow<Map<Long, List<SetEntity>>>(emptyMap())
-    /** Last workout's sets per exercise, for the "Previous" column. */
+    /** Last workout's sets per exercise and machine (see [of]), for the "Previous" column. */
     val previous: StateFlow<Map<Long, List<SetEntity>>> = _previous.asStateFlow()
 
     private val _bests = MutableStateFlow<Map<Long, Bests>>(emptyMap())
@@ -80,19 +80,20 @@ class ActiveWorkout(context: Context, private val repo: Repository, private val 
     override fun update(f: (Session) -> Session) {
         var withNewExercise: Session? = null
         var steppedKeys: Set<Long> = emptySet()
+        var freshKeys: Set<Long> = emptySet()
         _session.update { current ->
             withNewExercise = null // the lambda can run more than once
             steppedKeys = emptySet()
             current?.let { old ->
                 val new = f(old)
-                val known = old.exercises.map { it.exerciseId }.toSet()
-                val oldSteps = old.exercises.associate { it.key to it.progressionId }
-                steppedKeys = new.exercises.filter { it.key in oldSteps && oldSteps[it.key] != it.progressionId }.map { it.key }.toSet()
-                if (new.exercises.any { it.exerciseId !in known } || steppedKeys.isNotEmpty()) withNewExercise = new
+                val before = old.exercises.associateBy { it.key }
+                steppedKeys = new.exercises.filter { ex -> before[ex.key]?.let { it.progressionId != ex.progressionId || it.machineId != ex.machineId } == true }.map { it.key }.toSet()
+                freshKeys = new.exercises.filter { before[it.key]?.exerciseId != it.exerciseId }.map { it.key }.toSet()
+                if (freshKeys.isNotEmpty() || steppedKeys.isNotEmpty()) withNewExercise = new
                 withPrs(new).withoutStaleTimer()
             }
         }
-        withNewExercise?.let { refreshHistory(it, regoal = steppedKeys) }
+        withNewExercise?.let { refreshHistory(it, regoal = steppedKeys, fresh = freshKeys) }
     }
 
     /**
@@ -106,11 +107,24 @@ class ActiveWorkout(context: Context, private val repo: Repository, private val 
         update { s ->
             s.updateExercise(exKey) { e ->
                 e.copy(progressionId = stepId, sets = e.sets.map { x ->
-                    if (x.done) x else x.copy(weightKg = null, reps = null, seconds = null, distanceKm = null, goal = null, goalKg = null)
+                    if (x.done) x else x.copy(weightKg = null, plates = null, reps = null, seconds = null, distanceKm = null, goal = null, goalKg = null, goalPlates = null)
                 })
             }
         }
         scope.launch { repo.setCurrentProgression(ex.exerciseId, stepId) }
+    }
+
+    /**
+     * Moves an exercise of this workout to a machine, counting plates (null: back to kg), and makes it
+     * what the exercise is done on from now on. See [switchMachine] for what happens to its sets.
+     */
+    fun setMachine(exKey: Long, machineId: Long?) {
+        val ex = _session.value?.exercises?.firstOrNull { it.key == exKey } ?: return
+        scope.launch {
+            // Saved first: loading the machine's history below reads it back for a block split off here.
+            repo.setCurrentMachine(ex.exerciseId, machineId)
+            update { it.switchMachine(exKey, machineId) }
+        }
     }
 
     fun step(id: Long?): ProgressionEntity? = id?.let { _steps[it] }
@@ -126,12 +140,15 @@ class ActiveWorkout(context: Context, private val repo: Repository, private val 
         val bests = _bests.value
         return s.copy(exercises = s.exercises.map { ex ->
             val info = _exercises[ex.exerciseId] ?: return@map ex
-            ex.copy(sets = computePrMasks(ex.sets, info.tracking, bests[ex.exerciseId], info.isAssisted))
+            ex.copy(sets = computePrMasks(ex.sets, info.tracking, bests.of(ex), info.isAssisted))
         })
     }
 
-    /** Loads history for [s]; [regoal] holds exercises (by key) whose step just changed, to capture goals for afresh. */
-    private fun refreshHistory(s: Session, starting: Boolean = false, regoal: Set<Long> = emptySet()) {
+    /**
+     * Loads history for [s]; [regoal] holds exercises (by key) whose step or machine just changed, to
+     * capture goals for afresh, and [fresh] those just added, which start on their current machine.
+     */
+    private fun refreshHistory(s: Session, starting: Boolean = false, regoal: Set<Long> = emptySet(), fresh: Set<Long> = emptySet()) {
         val fromTemplate = starting && s.templateId != null
         scope.launch {
             val ids = s.exercises.map { it.exerciseId }.distinct()
@@ -149,12 +166,16 @@ class ActiveWorkout(context: Context, private val repo: Repository, private val 
             _bests.value = history.bests
             _pace.value = pace
             _session.update { current ->
-                val targeted = { id: Long -> _exercises[id]?.repTarget(unit) != null && !history.previous[id].isNullOrEmpty() }
                 val tracking = { id: Long -> _exercises[id]?.tracking }
-                if (current == null || current.startedAt != s.startedAt) current
-                else current.withSteps(currentStep)
-                    .let { if (fromTemplate) it.clearForTargets(s, targeted) else it }
-                    .withStartGoals(::step, tracking) { id -> !history.previous[id].isNullOrEmpty() }
+                val machine = { id: Long -> _exercises[id]?.machineInUse }
+                val toMachine = if (starting) s.exercises.map { it.key }.toSet() else fresh
+                if (current == null || current.startedAt != s.startedAt) return@update current
+                val placed = current.withSteps(currentStep).withMachines(toMachine, machine)
+                val hasHistory = { id: Long -> !placed.exercises.firstOrNull { it.exerciseId == id }?.let { history.previous.of(it) }.isNullOrEmpty() }
+                val targeted = { id: Long -> _exercises[id]?.repTarget(unit) != null && hasHistory(id) }
+                placed
+                    .let { if (fromTemplate) it.clearForTargets(s.withMachines(toMachine, machine), targeted) else it }
+                    .withStartGoals(::step, tracking, hasHistory)
                     .let { if (starting) it.withGoals(tracking) else it.withGoalsFor(regoal, tracking) }
                     .let(::withPrs)
             }
@@ -183,7 +204,7 @@ class ActiveWorkout(context: Context, private val repo: Repository, private val 
 
     /** Ticks a set, filling its blanks from its target or last time, and starts the rest unless a superset partner is still to come. A paused workout carries on. */
     private fun tickSet(s: Session, ex: SessionExercise, index: Int, set: SessionSet) {
-        val hint = suggestionFor(ex, index, _previous.value[ex.exerciseId], _exercises[ex.exerciseId], unit)
+        val hint = suggestionFor(ex, index, _previous.value.of(ex), _exercises[ex.exerciseId], ex.loadUnit(unit))
         // Nothing to fill it with (no target, no history): leave it for the lifter to enter numbers.
         if (set.applyHint(hint).isBlank) return
         val now = System.currentTimeMillis()
@@ -209,7 +230,7 @@ class ActiveWorkout(context: Context, private val repo: Repository, private val 
             val index = ex.sets.indexOfFirst { !it.done }
             if (index < 0) continue
             val set = ex.sets[index]
-            val hint = suggestionFor(ex, index, _previous.value[ex.exerciseId], _exercises[ex.exerciseId], unit)
+            val hint = suggestionFor(ex, index, _previous.value.of(ex), _exercises[ex.exerciseId], ex.loadUnit(unit))
             if (set.applyHint(hint).isBlank && s.setTimer?.setKey != set.key) continue
             toggleSet(ex.key, set.key)
             return
@@ -254,7 +275,7 @@ class ActiveWorkout(context: Context, private val repo: Repository, private val 
         val index = ex.sets.indexOfFirst { it.key == setKey }
         if (index < 0) return
         val set = ex.sets[index]
-        val previous = _previous.value[ex.exerciseId]
+        val previous = _previous.value.of(ex)
         val target = (set.seconds ?: set.goal ?: suggestionFor(ex, index, previous, _exercises[ex.exerciseId], unit)?.seconds)?.takeIf { it > 0 }
         val last = previousFor(ex, index, previous)?.seconds
         val timer = SetTimer(

@@ -128,7 +128,7 @@ describe('reads', () => {
   it('exports every table', async () => {
     await post({ upserts: { exercises: [exercise(1)] } });
     const body = (await (await call('/api/export', 'read')).json()) as { tables: Record<string, unknown[]> };
-    expect(Object.keys(body.tables).sort()).toEqual(['exercises', 'health_days', 'health_sessions', 'measurements', 'progressions', 'sets', 'templates', 'workouts']);
+    expect(Object.keys(body.tables).sort()).toEqual(['exercises', 'health_days', 'health_sessions', 'machines', 'measurements', 'progressions', 'sets', 'templates', 'workouts']);
     expect(body.tables.exercises).toHaveLength(1);
   });
 });

@@ -44,6 +44,16 @@ enum class SetType(val short: String, val label: String) {
 enum class WeightUnit(val label: String, val perKg: Double) {
     KG("kg", 1.0),
     LB("lbs", 2.2046226218),
+    /**
+     * What sets on a [MachineEntity] are counted in; [perKg] is 1 so a number of plates shows as it
+     * is. Never a setting: see [settable].
+     */
+    PLATES("plates", 1.0);
+
+    companion object {
+        /** The units weights can be shown and typed in. */
+        val settable = listOf(KG, LB)
+    }
 }
 
 /** Body measurements. Weight is stored in kg, body fat in %, and lengths in cm. */
@@ -171,6 +181,12 @@ data class SessionExercise(
     val sectionKey: Long? = null,
     /** That section's name, filled in when saved as a template, so the template keeps it (see [sectionsOf]). */
     val sectionName: String? = null,
+    /**
+     * The [MachineEntity] this exercise is done on, its sets counted in plates; null for sets in kg.
+     * A workout starts on the exercise's current machine (see [withMachines]); a template keeps the one
+     * its plate numbers belong to.
+     */
+    val machineId: Long? = null,
 )
 
 @Serializable
@@ -197,7 +213,13 @@ data class SessionSet(
     val goal: Int? = null,
     /** The weight [goal] was to be done at; lifting less (or with more assistance) doesn't meet it. */
     val goalKg: Double? = null,
+    /** Plates on the machine, when the exercise is done on one; [weightKg] is then null. */
+    val plates: Double? = null,
+    /** [goalKg] in plates. */
+    val goalPlates: Double? = null,
 ) {
+    /** What the set was done with, in its own unit: plates or kg. Only compare it within one [HistoryMap] entry. */
+    val load: Double? get() = plates ?: weightKg
     /** Reps before the first rest-pause: what records and progression go by. */
     val straightReps: Int? get() = reps?.let { (it - pauseReps.sum()).coerceAtLeast(0) }
 }

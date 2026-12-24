@@ -1,6 +1,6 @@
 import { createContext, type ComponentChildren } from 'preact';
 import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
-import { cached, load, Unauthorized, type Exercise, type Meta } from './api';
+import { cached, load, Unauthorized, type Exercise, type Machine, type Meta } from './api';
 import type { Unit } from './format';
 import { Icon } from './icons';
 
@@ -46,6 +46,7 @@ export interface AppState {
   setUnit: (u: Unit) => void;
   meta: Meta;
   exercises: Map<number, Exercise>;
+  machines: Map<number, Machine>;
   signOut: () => void;
   openSettings: () => void;
 }

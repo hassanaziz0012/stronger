@@ -125,6 +125,10 @@ import app.stronger.data.estimatedEnd
 import app.stronger.data.isPaused
 import app.stronger.data.pausedSince
 import app.stronger.data.replaceExercise
+import app.stronger.data.loadUnit
+import app.stronger.data.machineInUse
+import app.stronger.data.of
+import app.stronger.data.on
 import app.stronger.data.tracksEffort
 import app.stronger.data.updateSet
 import app.stronger.data.addPause
@@ -193,7 +197,7 @@ class LocalEditor(private val repo: Repository, private val mode: EditorMode) : 
             is EditorMode.History -> {
                 // Every set with something in it counts when fixing up history.
                 val done = s.copy(exercises = s.exercises.map { ex ->
-                    ex.copy(sets = ex.sets.map { it.copy(done = it.weightKg != null || it.reps != null || it.seconds != null || it.distanceKm != null) })
+                    ex.copy(sets = ex.sets.map { it.copy(done = it.load != null || it.reps != null || it.seconds != null || it.distanceKm != null) })
                 })
                 repo.updateWorkout(mode.id, done, _endedAt.value.coerceAtLeast(s.startedAt))
             }
@@ -413,8 +417,8 @@ fun SessionEditorScreen(
                                 index = session.exercises.indexOf(ex),
                                 session = session,
                                 info = info,
-                                previous = previous[ex.exerciseId],
-                                bests = bests[ex.exerciseId],
+                                previous = previous.of(ex),
+                                bests = bests.of(ex),
                                 effortKey = effortKey,
                                 onEffortKey = { effortKey = it },
                                 settings = settings,
@@ -560,7 +564,7 @@ fun SessionEditorScreen(
         ExercisePickerDialog(multi = true, title = "Add exercises", onDismiss = { picking = false }) { ids ->
             picking = false
             val target = pickSection
-            store.update { s -> s.addExercises(ids, { id -> if (live) previous[id]?.size ?: 1 else 3 }, sectionKey = target ?: s.lastSectionKey) }
+            store.update { s -> s.addExercises(ids, { id -> if (live) previous.on(id, exercises[id]?.machineInUse)?.size ?: 1 else 3 }, sectionKey = target ?: s.lastSectionKey) }
         }
     }
     naming?.let { key ->
@@ -674,7 +678,7 @@ private fun SuspectsDialog(
                 suspects.forEach { x ->
                     val name = exercises[x.exercise.exerciseId]?.name ?: "Exercise"
                     val (value, best) = when (x.field) {
-                        SuspectField.WEIGHT -> formatWeightWithUnit(x.set.weightKg ?: 0.0, settings.unit) to formatWeightWithUnit(x.best, settings.unit)
+                        SuspectField.WEIGHT -> x.exercise.loadUnit(settings.unit).let { u -> formatWeightWithUnit(x.set.load ?: 0.0, u) to formatWeightWithUnit(x.best, u) }
                         SuspectField.REPS -> "${x.set.reps} reps" to "${x.best.toInt()} reps"
                         SuspectField.TIME -> formatSeconds(x.set.seconds ?: 0) to formatSeconds(x.best.toInt())
                         SuspectField.DISTANCE -> "${(x.set.distanceKm ?: 0.0).clean()} km" to "${x.best.clean()} km"

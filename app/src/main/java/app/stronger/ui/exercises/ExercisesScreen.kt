@@ -86,7 +86,9 @@ import app.stronger.data.sessionScore
 import app.stronger.data.isAssisted
 import app.stronger.data.latestBodyWeightKg
 import app.stronger.data.strengthKg
-import app.stronger.data.volumeLiftedKg
+import app.stronger.data.canCountPlates
+import app.stronger.data.loadUnit
+import app.stronger.data.machineInUse
 import app.stronger.data.targetFor
 import app.stronger.ui.plural
 import app.stronger.ui.workout.TargetsSheet
@@ -110,7 +112,7 @@ import app.stronger.ui.components.VSpace
 import app.stronger.ui.formatDate
 import app.stronger.ui.formatSeconds
 import app.stronger.ui.formatSet
-import app.stronger.ui.formatWeight
+import app.stronger.ui.formatWeightWithUnit
 import app.stronger.ui.formatOneRm
 import app.stronger.ui.fromKg
 import app.stronger.ui.relativeDay
@@ -254,23 +256,43 @@ private fun StepFilterRow(steps: List<app.stronger.data.ProgressionEntity>, sele
     }
 }
 
+/** The machine filter's "in kg" choice; machine ids are never 0. */
+private const val IN_KG = 0L
+
+/** Chips to see the sets done on one machine, or those in kg: their numbers don't compare. */
+@Composable
+private fun MachineFilterRow(machines: List<app.stronger.data.MachineEntity>, showKg: Boolean, unit: WeightUnit, selected: Long, currentId: Long?, onPick: (Long) -> Unit) {
+    androidx.compose.foundation.lazy.LazyRow(
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        if (showKg) item { androidx.compose.material3.FilterChip(selected = selected == IN_KG, onClick = { onPick(IN_KG) }, label = { Text("In ${unit.label}") }) }
+        items(machines, key = { it.id }) { m ->
+            androidx.compose.material3.FilterChip(
+                selected = selected == m.id, onClick = { onPick(m.id) },
+                label = { Text(if (m.id == currentId) "${m.name} (now)" else m.name, maxLines = 1) },
+            )
+        }
+    }
+}
+
 private data class ExerciseSession(val workoutId: Long, val startedAt: Long, val name: String, val sets: List<app.stronger.data.SetEntity>)
 
 private enum class Metric(val label: String) {
     ONE_RM("Est. 1RM"), WEIGHT("Max weight"), ASSIST("Least assist"), VOLUME("Volume"), REPS("Max reps"),
     TOTAL_REPS("Total reps"), STRAIGHT("Unbroken reps"), TIME("Longest"), DISTANCE("Distance");
 
-    /** Charted in kg, so shown in the display unit. */
+    /** Charted in kg (or plates, on a machine), so shown in the display unit. */
     val isKg get() = this == ONE_RM || this == WEIGHT || this == ASSIST || this == VOLUME
 }
 
 /**
  * Unbroken reps shows once the exercise has been rest-paused, to track working toward no pauses.
  * Assisted lifts chart least assistance and reps (less help is progress), plus est. 1RM of the load
- * moved once there's a body weight (see [movedKg]); assistance isn't volume.
+ * moved once there's a body weight (see [movedKg]), which plates have no answer to; assistance isn't volume.
  */
-private fun metricsFor(e: ExerciseEntity, restPaused: Boolean, bodyKg: Double?) = when (e.tracking) {
-    TrackingType.WEIGHT_REPS if e.isAssisted -> listOfNotNull(Metric.ONE_RM.takeIf { bodyKg != null }, Metric.ASSIST, Metric.REPS)
+private fun metricsFor(e: ExerciseEntity, restPaused: Boolean, bodyKg: Double?, unit: WeightUnit) = when (e.tracking) {
+    TrackingType.WEIGHT_REPS if e.isAssisted -> listOfNotNull(Metric.ONE_RM.takeIf { bodyKg != null && unit != WeightUnit.PLATES }, Metric.ASSIST, Metric.REPS)
     TrackingType.WEIGHT_REPS -> listOf(Metric.ONE_RM, Metric.WEIGHT, Metric.VOLUME) + if (restPaused) listOf(Metric.STRAIGHT) else emptyList()
     TrackingType.REPS -> listOf(Metric.REPS, Metric.TOTAL_REPS)
     TrackingType.DURATION -> listOf(Metric.TIME)
@@ -281,10 +303,10 @@ private fun metricsFor(e: ExerciseEntity, restPaused: Boolean, bodyKg: Double?) 
 private fun ExerciseSession.value(m: Metric, assisted: Boolean = false, bodyKg: Double? = null): Double? {
     val working = sets.filter { it.type != SetType.WARMUP }.ifEmpty { sets }
     return when (m) {
-        Metric.ONE_RM -> working.maxOf { it.strengthKg(assisted, bodyKg) }
-        Metric.WEIGHT -> working.maxOf { it.weightKg ?: 0.0 }
-        Metric.ASSIST -> working.filter { (it.reps ?: 0) > 0 }.mapNotNull { it.weightKg }.minOrNull()
-        Metric.VOLUME -> volumeLiftedKg(working) { true }
+        Metric.ONE_RM -> working.maxOf { if (assisted) it.strengthKg(true, bodyKg) else it.oneRm }
+        Metric.WEIGHT -> working.maxOf { it.load ?: 0.0 }
+        Metric.ASSIST -> working.filter { (it.reps ?: 0) > 0 }.mapNotNull { it.load }.minOrNull()
+        Metric.VOLUME -> working.sumOf { if (it.type != SetType.WARMUP) it.loadVolume else 0.0 }
         Metric.TOTAL_REPS -> working.sumOf { it.reps ?: 0 }.toDouble()
         Metric.REPS, Metric.STRAIGHT -> working.maxOf { it.straightReps.toDouble() }
         Metric.TIME -> working.maxOf { (it.seconds ?: 0).toDouble() }
@@ -294,7 +316,7 @@ private fun ExerciseSession.value(m: Metric, assisted: Boolean = false, bodyKg: 
 
 private fun Metric.format(v: Double, unit: WeightUnit): String = when (this) {
     Metric.ONE_RM -> "${formatOneRm(v, unit)} ${unit.label}"
-    Metric.WEIGHT, Metric.ASSIST -> "${formatWeight(v, unit)} ${unit.label}"
+    Metric.WEIGHT, Metric.ASSIST -> formatWeightWithUnit(v, unit)
     Metric.VOLUME -> "${app.stronger.ui.formatCompact(unit.fromKg(v))} ${unit.label}"
     Metric.TOTAL_REPS -> "${v.toInt()} reps"
     Metric.REPS, Metric.STRAIGHT -> "${v.toInt()} reps"
@@ -330,9 +352,21 @@ fun ExerciseDetailScreen(id: Long, nav: Nav) {
     // Until you pick, history follows the step you're on: comparing across steps would look like a collapse.
     val stepFilter = chosenStep?.takeIf { it == ALL_STEPS || filterSteps.any { s -> s.id == it } }
         ?: e.currentProgressionId?.takeIf { cur -> filterSteps.any { it.id == cur } } ?: ALL_STEPS
-    val sessions = remember(allSessions, stepFilter) {
-        if (stepFilter == ALL_STEPS) allSessions
-        else allSessions.mapNotNull { s -> s.copy(sets = s.sets.filter { it.progressionId == stepFilter }).takeIf { it.sets.isNotEmpty() } }
+    val machineIndex by c.repo.machineIndex.collectAsStateWithLifecycle(emptyMap())
+    // Machines with sets of this exercise, and the one it's on now. Without any, everything is in kg as ever.
+    val filterMachines = remember(rows, machineIndex, e.machineInUse) {
+        (rows.mapNotNull { it.set.machineId } + listOfNotNull(e.machineInUse)).distinct().mapNotNull(machineIndex::get).sortedBy { it.name.lowercase() }
+    }
+    var chosenMachine by rememberSaveable(id) { mutableStateOf<Long?>(null) }
+    val machineFilter = chosenMachine?.takeIf { it == IN_KG || filterMachines.any { m -> m.id == it } }
+        ?: e.machineInUse?.takeIf { cur -> filterMachines.any { it.id == cur } } ?: IN_KG
+    // What the shown sets are measured in.
+    val unit = if (machineFilter == IN_KG) settings.unit else WeightUnit.PLATES
+    var machineSheet by remember { mutableStateOf(false) }
+    val sessions = remember(allSessions, stepFilter, machineFilter) {
+        val here = allSessions.mapNotNull { s -> s.copy(sets = s.sets.filter { (it.machineId ?: IN_KG) == machineFilter }).takeIf { it.sets.isNotEmpty() } }
+        if (stepFilter == ALL_STEPS) here
+        else here.mapNotNull { s -> s.copy(sets = s.sets.filter { it.progressionId == stepFilter }).takeIf { it.sets.isNotEmpty() } }
     }
     val unlabelled = remember(rows) { rows.filter { it.set.progressionId == null }.map { it.set.workoutId }.distinct().size }
 
@@ -346,6 +380,11 @@ fun ExerciseDetailScreen(id: Long, nav: Nav) {
                     Box {
                         IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, "More") }
                         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                            if (canCountPlates(e)) DropdownMenuItem(
+                                text = { Text("Count plates") },
+                                leadingIcon = { Icon(Icons.Outlined.FitnessCenter, null) },
+                                onClick = { menu = false; machineSheet = true },
+                            )
                             DropdownMenuItem(
                                 text = { Text("Delete exercise", color = MaterialTheme.colorScheme.error) },
                                 leadingIcon = { Icon(Icons.Filled.Delete, null, tint = MaterialTheme.colorScheme.error) },
@@ -366,9 +405,15 @@ fun ExerciseDetailScreen(id: Long, nav: Nav) {
             if (filterSteps.isNotEmpty()) {
                 StepFilterRow(filterSteps, stepFilter, currentId = e.currentProgressionId, onPick = { chosenStep = it })
             }
+            if (filterMachines.isNotEmpty()) {
+                MachineFilterRow(
+                    filterMachines, showKg = e.machineInUse == null || rows.any { it.set.machineId == null }, settings.unit, machineFilter,
+                    currentId = e.machineInUse, onPick = { chosenMachine = it },
+                )
+            }
             val stepNames = remember(steps) { steps.associate { it.id to it.name } }
             when (tab) {
-                0 -> SummaryTab(e, sessions, settings, bodyKg, onSaveExercise = { scope.launch { c.repo.updateExercise(it) } }) {
+                0 -> SummaryTab(e, sessions, unit, bodyKg, onSaveExercise = { scope.launch { c.repo.updateExercise(it) } }) {
                     ProgressionsCard(
                         e, steps, unlabelled,
                         onPick = { step -> chosenStep = null; scope.launch { c.repo.setCurrentProgression(e.id, step) } },
@@ -379,11 +424,16 @@ fun ExerciseDetailScreen(id: Long, nav: Nav) {
                     )
                 }
                 1 -> HistoryTab(e, sessions, settings, nav, stepNames.takeIf { stepFilter == ALL_STEPS }.orEmpty())
-                else -> RecordsTab(e, sessions, settings)
+                else -> RecordsTab(e, sessions, unit, settings)
             }
         }
     }
 
+    if (machineSheet) app.stronger.ui.workout.MachineSheet(
+        e.name, e.machineInUse, settings.unit, note = "Your next workout starts on the one you pick.",
+        onPick = { m -> chosenMachine = null; scope.launch { c.repo.setCurrentMachine(e.id, m) } },
+        onDismiss = { machineSheet = false },
+    )
     if (editing) {
         ExerciseEditorSheet(
             initial = e, hasHistory = rows.isNotEmpty(), onDismiss = { editing = false },
@@ -408,15 +458,15 @@ fun ExerciseDetailScreen(id: Long, nav: Nav) {
 
 @Composable
 private fun SummaryTab(
-    e: ExerciseEntity, sessions: List<ExerciseSession>, settings: AppSettings, bodyKg: Double?, onSaveExercise: (ExerciseEntity) -> Unit,
+    e: ExerciseEntity, sessions: List<ExerciseSession>, unit: WeightUnit, bodyKg: Double?, onSaveExercise: (ExerciseEntity) -> Unit,
     progression: @Composable () -> Unit,
 ) {
-    val metrics = metricsFor(e, sessions.any { s -> s.sets.any { it.pauseReps.isNotEmpty() } }, bodyKg)
+    val metrics = metricsFor(e, sessions.any { s -> s.sets.any { it.pauseReps.isNotEmpty() } }, bodyKg, unit)
     var targets by remember { mutableStateOf(false) }
-    if (targets) TargetsSheet(e, settings.unit, onSave = { targets = false; onSaveExercise(it) }, onDismiss = { targets = false })
+    if (targets) TargetsSheet(e, unit, onSave = { targets = false; onSaveExercise(it) }, onDismiss = { targets = false })
     var focusSheet by remember { mutableStateOf(false) }
     if (focusSheet) app.stronger.ui.components.FocusPickerSheet(e, onSave = { onSaveExercise(e.copy(focusMetrics = it)) }, onDismiss = { focusSheet = false })
-    var metric by remember(e.tracking, e.equipment, metrics.size) { mutableStateOf(metrics.first()) }
+    var metric by remember(e.tracking, e.equipment, metrics) { mutableStateOf(metrics.first()) }
     LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -450,11 +500,11 @@ private fun SummaryTab(
                         recent.getOrNull(1)?.sets?.map { it.metricSet() },
                     )
                     if (readings.isEmpty()) Text("None", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 6.dp))
-                    else app.stronger.ui.components.FocusChips(readings, settings.unit, Modifier.padding(top = 8.dp))
+                    else app.stronger.ui.components.FocusChips(readings, unit, Modifier.padding(top = 8.dp))
                 }
             }
         }
-        if (e.tracking != TrackingType.DISTANCE_DURATION) item { ProgressCard(e, sessions, settings, bodyKg) { targets = true } }
+        if (e.tracking != TrackingType.DISTANCE_DURATION) item { ProgressCard(e, sessions, unit, bodyKg) { targets = true } }
         if (sessions.isEmpty()) {
             item { EmptyState(Icons.Outlined.FitnessCenter, "Not done yet", "Log this exercise in a workout and your progress shows up here.") }
             return@LazyColumn
@@ -480,8 +530,8 @@ private fun SummaryTab(
                         VSpace(12.dp)
                     }
                     val asc = sessions.sortedBy { it.startedAt }.takeLast(40)
-                    val pts = asc.mapNotNull { s -> s.value(metric, e.isAssisted, bodyKg)?.let { v -> ChartPoint(s.startedAt, v, metric.format(v, settings.unit)) } }
-                    val toDisplay: (Double) -> Double = { if (metric.isKg) settings.unit.fromKg(it) else it }
+                    val pts = asc.mapNotNull { s -> s.value(metric, e.isAssisted, bodyKg)?.let { v -> ChartPoint(s.startedAt, v, metric.format(v, unit)) } }
+                    val toDisplay: (Double) -> Double = { if (metric.isKg) unit.fromKg(it) else it }
                     Text(metric.label, style = MaterialTheme.typography.titleMediumEmphasized)
                     Text("Last ${asc.size} workouts", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     VSpace(8.dp)
@@ -507,13 +557,12 @@ private fun SummaryTab(
 
 /** Plateau status, rep targets and what to aim for next time. */
 @Composable
-private fun ProgressCard(e: ExerciseEntity, sessions: List<ExerciseSession>, settings: AppSettings, bodyKg: Double?, onEditTargets: () -> Unit) {
-    val unit = settings.unit
+private fun ProgressCard(e: ExerciseEntity, sessions: List<ExerciseSession>, unit: WeightUnit, bodyKg: Double?, onEditTargets: () -> Unit) {
     val status = remember(sessions, e, bodyKg) { progressStatus(sessions.map { it.startedAt to sessionScore(it.sets, e.tracking, e.isAssisted, bodyKg) }) }
     val target = e.repTarget(unit)
     val next = remember(sessions, e, unit) {
         val last = sessions.firstOrNull() ?: return@remember null
-        val ex = SessionExercise(key = 0, exerciseId = e.id, sets = last.sets.map { SessionSet(key = 0, type = it.type) })
+        val ex = SessionExercise(key = 0, exerciseId = e.id, sets = last.sets.map { SessionSet(key = 0, type = it.type) }, machineId = last.sets.first().machineId)
         ex.sets.indices.mapNotNull { targetFor(ex, it, last.sets, e, unit) }.takeIf { it.isNotEmpty() }
     }
     val canTarget = e.tracking == TrackingType.WEIGHT_REPS || e.tracking == TrackingType.REPS
@@ -570,6 +619,7 @@ private fun ProgressCard(e: ExerciseEntity, sessions: List<ExerciseSession>, set
                         e.tracking == TrackingType.DURATION -> "You hit every goal last session. Aim longer next time, or move to a harder variation."
                         e.tracking == TrackingType.REPS -> "You hit every goal last session. Add reps or load next time, or move to a harder variation."
                         e.isAssisted -> "You hit every goal last session. Use less assistance next time."
+                        unit == WeightUnit.PLATES -> "You hit every goal last session. Add a plate next time."
                         else -> "You hit every goal last session. Go heavier next time."
                     },
                     style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -585,7 +635,7 @@ private fun ProgressCard(e: ExerciseEntity, sessions: List<ExerciseSession>, set
                             when {
                                 target == null -> "Off. Set a rep range and Stronger suggests the weight and reps for every set."
                                 e.tracking == TrackingType.REPS -> "${target.min}–${target.max} reps"
-                                else -> "${target.min}–${target.max} reps, then ${formatWeight(target.incrementKg, unit)} ${unit.label} ${if (e.equipment == Equipment.ASSISTED_BODYWEIGHT) "less assistance" else "more"}"
+                                else -> "${target.min}–${target.max} reps, then ${formatWeightWithUnit(target.incrementKg, unit)} ${if (e.equipment == Equipment.ASSISTED_BODYWEIGHT) "less assistance" else "more"}"
                             },
                             style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -640,7 +690,7 @@ private fun HistoryTab(e: ExerciseEntity, sessions: List<ExerciseSession>, setti
                         SetSummaryRow(
                             label = labels.next(set.type),
                             text = formatSet(set, e.tracking, settings.unit) + (set.rir?.let { " · ${rirLabel(it)}" } ?: ""),
-                            oneRm = if (e.tracking == TrackingType.WEIGHT_REPS && !e.isAssisted && set.oneRm > 0) formatOneRm(set.oneRm, settings.unit) else null,
+                            oneRm = if (e.tracking == TrackingType.WEIGHT_REPS && !e.isAssisted && set.oneRm > 0) formatOneRm(set.oneRm, set.loadUnit(settings.unit)) else null,
                             record = if (set.prMask != 0) "Record" else null,
                             verticalPadding = 2.dp,
                             labelModifier = Modifier.padding(end = 12.dp).size(width = 20.dp, height = 20.dp),
@@ -653,25 +703,25 @@ private fun HistoryTab(e: ExerciseEntity, sessions: List<ExerciseSession>, setti
 }
 
 @Composable
-private fun RecordsTab(e: ExerciseEntity, sessions: List<ExerciseSession>, settings: AppSettings) {
+private fun RecordsTab(e: ExerciseEntity, sessions: List<ExerciseSession>, unit: WeightUnit, settings: AppSettings) {
     val all = sessions.flatMap { s -> s.sets.map { s to it } }.filter { it.second.type != SetType.WARMUP }
     if (all.isEmpty()) {
         EmptyState(Icons.Filled.EmojiEvents, "No records yet", "Your personal bests for ${e.name} will show up after your first workout with it.")
         return
     }
-    val unit = settings.unit
+    val inPlates = unit == WeightUnit.PLATES
     data class Rec(val title: String, val value: String, val date: Long)
     val records = buildList {
         when (e.tracking) {
             TrackingType.WEIGHT_REPS if e.isAssisted -> {
-                all.filter { (it.second.reps ?: 0) > 0 && it.second.weightKg != null }.minByOrNull { it.second.weightKg!! }
-                    ?.let { (s, set) -> add(Rec("Least assistance", "${formatWeight(set.weightKg, unit)} ${unit.label}", s.startedAt)) }
-                all.maxByOrNull { it.second.straightReps }?.let { (s, set) -> add(Rec("Max reps", formatSet(set, e.tracking, unit), s.startedAt)) }
+                all.filter { (it.second.reps ?: 0) > 0 && it.second.load != null }.minByOrNull { it.second.load!! }
+                    ?.let { (s, set) -> add(Rec("Least assistance", formatWeightWithUnit(set.load ?: 0.0, unit), s.startedAt)) }
+                all.maxByOrNull { it.second.straightReps }?.let { (s, set) -> add(Rec("Max reps", formatSet(set, e.tracking, settings.unit), s.startedAt)) }
             }
             TrackingType.WEIGHT_REPS -> {
                 all.maxByOrNull { it.second.oneRm }?.let { (s, set) -> add(Rec("Estimated 1RM", "${formatOneRm(set.oneRm, unit)} ${unit.label}", s.startedAt)) }
-                all.filter { (it.second.reps ?: 0) > 0 }.maxByOrNull { it.second.weightKg ?: 0.0 }?.let { (s, set) -> add(Rec("Max weight", "${formatWeight(set.weightKg, unit)} ${unit.label}", s.startedAt)) }
-                all.maxByOrNull { it.second.volumeKg }?.let { (s, set) -> add(Rec("Best set", formatSet(set, e.tracking, unit), s.startedAt)) }
+                all.filter { (it.second.reps ?: 0) > 0 }.maxByOrNull { it.second.load ?: 0.0 }?.let { (s, set) -> add(Rec(if (inPlates) "Most plates" else "Max weight", formatWeightWithUnit(set.load ?: 0.0, unit), s.startedAt)) }
+                all.maxByOrNull { it.second.loadVolume }?.let { (s, set) -> add(Rec("Best set", formatSet(set, e.tracking, settings.unit), s.startedAt)) }
                 sessions.maxByOrNull { it.value(Metric.VOLUME)!! }?.let { s -> add(Rec("Best workout volume", Metric.VOLUME.format(s.value(Metric.VOLUME)!!, unit), s.startedAt)) }
             }
             TrackingType.REPS -> {
@@ -703,18 +753,18 @@ private fun RecordsTab(e: ExerciseEntity, sessions: List<ExerciseSession>, setti
                     Column(Modifier.padding(16.dp)) {
                         Text("Rep records", style = MaterialTheme.typography.titleMediumEmphasized)
                         Text(
-                            if (e.isAssisted) "Least assistance you've needed for each rep count" else "Heaviest weight you've moved for each rep count",
+                            if (e.isAssisted) "Least assistance you've needed for each rep count" else if (inPlates) "Most plates you've moved for each rep count" else "Heaviest weight you've moved for each rep count",
                             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                         VSpace(8.dp)
                         (1..12).forEach { reps ->
                             val reached = all.filter { it.second.straightReps >= reps }
-                            val best = if (e.isAssisted) reached.filter { it.second.weightKg != null }.minByOrNull { it.second.weightKg!! }
-                                else reached.maxByOrNull { it.second.weightKg ?: 0.0 }?.takeIf { (it.second.weightKg ?: 0.0) > 0 }
+                            val best = if (e.isAssisted) reached.filter { it.second.load != null }.minByOrNull { it.second.load!! }
+                                else reached.maxByOrNull { it.second.load ?: 0.0 }?.takeIf { (it.second.load ?: 0.0) > 0 }
                             if (best != null) {
                                 Row(Modifier.padding(vertical = 4.dp)) {
                                     Text("$reps RM", Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
-                                    Text("${formatWeight(best.second.weightKg, unit)} ${unit.label}", style = MaterialTheme.typography.titleSmallEmphasized)
+                                    Text(formatWeightWithUnit(best.second.load ?: 0.0, unit), style = MaterialTheme.typography.titleSmallEmphasized)
                                     Text("  " + best.first.startedAt.formatDate("MMM d"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
                             }

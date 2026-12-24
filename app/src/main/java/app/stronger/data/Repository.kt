@@ -1,6 +1,7 @@
 package app.stronger.data
 
 import app.stronger.health.HealthSync
+import androidx.room.withTransaction
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
@@ -24,6 +25,7 @@ class Repository(private val db: AppDatabase, val settings: SettingsStore, priva
     private val templateDao = db.templates()
     private val measurementDao = db.measurements()
     private val progressionDao = db.progressions()
+    private val machineDao = db.machines()
 
     // ---- Exercises ----
     val exercises: Flow<List<ExerciseEntity>> = exerciseDao.observeAll()
@@ -113,6 +115,30 @@ class Repository(private val db: AppDatabase, val settings: SettingsStore, priva
         refreshRecords(listOf(exerciseId))
     }
 
+    // ---- Machines ----
+    /** Every machine sets are counted in plates on, archived ones included, by name. */
+    val machines: Flow<List<MachineEntity>> = machineDao.observeAll()
+    val machineIndex: Flow<Map<Long, MachineEntity>> = machines.map { list -> list.associateBy { it.id } }
+
+    suspend fun addMachine(name: String, plateKg: Double? = null): Long = machineDao.insert(MachineEntity(name = name.trim(), plateKg = plateKg))
+
+    /** Saves a machine's name and plate weight. A new plate weight reaches every set ever done on it, so volume counts them. */
+    suspend fun saveMachine(m: MachineEntity) = db.withTransaction {
+        machineDao.update(m)
+        workoutDao.refreshPlateWeights()
+        Unit
+    }
+
+    /** Removes a machine: one with logged sets is archived so they keep their name, one without is deleted. */
+    suspend fun removeMachine(id: Long) {
+        val m = machineDao.get(id) ?: return
+        machineDao.clearCurrent(id)
+        if (machineDao.setCount(id) > 0) machineDao.update(m.copy(isArchived = true)) else machineDao.delete(id)
+    }
+
+    /** Makes [machineId] what the next workout does [exerciseId] on (null: count it in kg). */
+    suspend fun setCurrentMachine(exerciseId: Long, machineId: Long?) = machineDao.setCurrent(exerciseId, machineId)
+
     // ---- Templates ----
     val templates: Flow<List<TemplateEntity>> = templateDao.observeAll()
     suspend fun template(id: Long) = templateDao.get(id)
@@ -145,7 +171,7 @@ class Repository(private val db: AppDatabase, val settings: SettingsStore, priva
         val t = templateDao.get(id) ?: return
         val done = session.asTemplateExercises().associateBy { it.exerciseId }
         val old = decodeTemplate(t) ?: return
-        val merged = old.map { ex -> done[ex.exerciseId]?.let { ex.copy(sets = it.sets, restSeconds = it.restSeconds ?: ex.restSeconds) } ?: ex } +
+        val merged = old.map { ex -> done[ex.exerciseId]?.let { ex.copy(sets = it.sets, machineId = it.machineId, restSeconds = it.restSeconds ?: ex.restSeconds) } ?: ex } +
             done.values.filter { d -> old.none { it.exerciseId == d.exerciseId } }.map { it.copy(supersetId = null) }
         templateDao.update(t.copy(exercisesJson = AppJson.encodeToString(merged)))
     }
@@ -211,8 +237,8 @@ class Repository(private val db: AppDatabase, val settings: SettingsStore, priva
         val ids = exerciseIds.distinct()
         if (ids.isEmpty()) return
         val info = ids.associateWith { exerciseDao.get(it) }
-        // Records are per progression step: each step's sets only compete with each other.
-        val changed = workoutDao.exerciseSets(ids).groupBy { it.set.exerciseId to it.set.progressionId }
+        // Records are per progression step and per machine: only sets that share both compete with each other.
+        val changed = workoutDao.exerciseSets(ids).groupBy { Triple(it.set.exerciseId, it.set.progressionId, it.set.machineId) }
             .flatMap { (key, rows) -> recomputePrMasks(rows, info[key.first]?.tracking ?: TrackingType.WEIGHT_REPS, info[key.first]?.isAssisted == true) }
         if (changed.isNotEmpty()) workoutDao.updateSets(changed)
     }
@@ -222,33 +248,32 @@ class Repository(private val db: AppDatabase, val settings: SettingsStore, priva
         workoutDao.all() to workoutDao.setCounts().associate { it.workoutId to it.sets }
 
     /** What [Repository.history] finds for a set of exercises. */
-    class ExerciseHistory(val previous: Map<Long, List<SetEntity>>, val bests: Map<Long, Bests>)
+    class ExerciseHistory(val previous: HistoryMap<List<SetEntity>>, val bests: HistoryMap<Bests>)
 
     /**
      * [previousSets] and [bests] from one load of the history. An exercise with a step in [steps]
-     * only looks at sets done at that step.
+     * only looks at sets done at that step. Each machine's sets are kept apart, and from those in kg.
      */
     suspend fun history(exerciseIds: List<Long>, before: Long = Long.MAX_VALUE, steps: Map<Long, Long?> = emptyMap()): ExerciseHistory {
-        if (exerciseIds.isEmpty()) return ExerciseHistory(emptyMap(), emptyMap())
-        val byExercise = workoutDao.exerciseSets(exerciseIds.distinct())
+        if (exerciseIds.isEmpty()) return ExerciseHistory(HistoryMap(emptyMap()), HistoryMap(emptyMap()))
+        val sets = workoutDao.exerciseSets(exerciseIds.distinct())
             .filter { it.startedAt < before }
             .filter { row -> steps[row.set.exerciseId]?.let { it == row.set.progressionId } ?: true }
-            .groupBy { it.set.exerciseId }
         return ExerciseHistory(
-            previous = byExercise.mapValues { (_, rows) ->
+            previous = HistoryMap.of(sets) { rows ->
                 val latest = rows.first().set.workoutId
                 rows.filter { it.set.workoutId == latest }.map { it.set }.sortedBy { it.setIndex }
             },
-            bests = byExercise.mapValues { (_, rows) -> bestsOf(rows.map { it.set }) },
+            bests = HistoryMap.of(sets) { rows -> bestsOf(rows.map { it.set }) },
         )
     }
 
     /** Sets from the most recent workout (started before [before]) that included each exercise. */
-    suspend fun previousSets(exerciseIds: List<Long>, before: Long = Long.MAX_VALUE, steps: Map<Long, Long?> = emptyMap()): Map<Long, List<SetEntity>> =
+    suspend fun previousSets(exerciseIds: List<Long>, before: Long = Long.MAX_VALUE, steps: Map<Long, Long?> = emptyMap()): HistoryMap<List<SetEntity>> =
         history(exerciseIds, before, steps).previous
 
     /** Best values per exercise across workouts started before [before]; absent = no history. */
-    suspend fun bests(exerciseIds: List<Long>, before: Long = Long.MAX_VALUE, steps: Map<Long, Long?> = emptyMap()): Map<Long, Bests> =
+    suspend fun bests(exerciseIds: List<Long>, before: Long = Long.MAX_VALUE, steps: Map<Long, Long?> = emptyMap()): HistoryMap<Bests> =
         history(exerciseIds, before, steps).bests
 
     fun sessionFromTemplate(t: TemplateEntity) = Session(
@@ -273,6 +298,7 @@ class Repository(private val db: AppDatabase, val settings: SettingsStore, priva
                 supersetId = first.supersetId,
                 sets = group.sortedBy { it.setIndex }.map { it.toSessionSet() },
                 progressionId = first.progressionId,
+                machineId = first.machineId,
             )
         }
         return Session(name = w.name, notes = w.notes, startedAt = w.startedAt, templateId = w.templateId, exercises = exercises)
@@ -282,12 +308,13 @@ class Repository(private val db: AppDatabase, val settings: SettingsStore, priva
         val exercises = session.exercises.filter { ex -> ex.sets.any { it.done && !it.isBlank } }
         val exById = exercises.map { it.exerciseId }.distinct().associateWith { exerciseDao.get(it) }
         val bests = bests(exById.keys.toList(), before = session.startedAt, steps = session.stepsByExercise())
+        val plateKg = exercises.mapNotNull { it.machineId }.distinct().associateWith { machineDao.get(it)?.plateKg }
         return exercises.flatMapIndexed { exIndex, ex ->
             val info = exById[ex.exerciseId]
             val done = ex.sets.filter { it.done && !it.isBlank }
-            val marked = computePrMasks(done, info?.tracking ?: TrackingType.WEIGHT_REPS, bests[ex.exerciseId], info?.isAssisted == true)
+            val marked = computePrMasks(done, info?.tracking ?: TrackingType.WEIGHT_REPS, bests.of(ex), info?.isAssisted == true)
             marked.mapIndexed { setIndex, s ->
-                s.toSetEntity(workoutId, ex.exerciseId, exIndex, setIndex, ex.supersetId, ex.note, ex.restSeconds, ex.progressionId)
+                s.toSetEntity(workoutId, ex.exerciseId, exIndex, setIndex, ex.supersetId, ex.note, ex.restSeconds, ex.progressionId, ex.machineId, ex.machineId?.let(plateKg::get))
             }
         }
     }
@@ -337,6 +364,8 @@ class Repository(private val db: AppDatabase, val settings: SettingsStore, priva
      * trophies are worked out again, and Health Connect gets the workouts and measurements.
      */
     suspend fun afterCloudChanges(a: CloudApplied) {
+        // A plate weight or a number of plates may have changed: work the kg out again.
+        workoutDao.refreshPlateWeights()
         refreshRecords(a.exerciseIds)
         a.workoutsSaved.forEach { health.workoutSaved(it) }
         a.workoutsDeleted.forEach { health.workoutDeleted(it) }

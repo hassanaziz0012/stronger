@@ -19,6 +19,7 @@ A workout tracker for Android in the spirit of Strong, built with Jetpack Compos
 
 **Live workout**
 - Per set: weight × reps, reps only, time, or distance + time, depending on the exercise category. Assisted/weighted bodyweight show −kg/+kg.
+- Count plates: for a machine with no weights written on its plates, choose "Count plates" in the exercise's menu, name the machine once, and log "7 plates × 10". Previous sets, records, est. 1RM, targets and plateau checks then go by plates on that machine, apart from your sets in kg and from other machines. If you ever find out what a plate weighs, enter it: every set done there, past ones too, shows its kg and counts towards volume. Until then those sets stay out of volume totals.
 - "Previous" column with last time's matching set (warm-ups pair with warm-ups). Tap it to copy; blank fields are filled from it when you tick the set.
 - Set types: warm-up, drop set, failure. Swipe a set left to delete it (Undo brings it back).
 - Rest timer starts automatically when you complete a set (per-exercise or default rest, off per exercise). ±15 s and skip in-app and from the notification.
@@ -56,7 +57,7 @@ A workout tracker for Android in the spirit of Strong, built with Jetpack Compos
 **Data**
 - Back up everything (including measurements) to a JSON file and restore it on any phone.
 - kg or lbs (stored internally as kg), default rest, weekly goal, bar weight and available plates.
-- Cloud sync: mirror everything to your own Stronger server (a Cloudflare Worker over D1) and browse it in a Material 3 web app (including a Health page for steps, sleep, resting heart rate and other apps' workouts). It syncs by itself a few seconds after any change, on opening the app and every few hours, sending only the rows that changed. Workouts, sets, exercises, progressions, templates and measurements sync both ways: changes made in the cloud (by Claude, through the stronger-data skill) come down to the phone, and the newest change of a row wins; see `cloud/`.
+- Cloud sync: mirror everything to your own Stronger server (a Cloudflare Worker over D1) and browse it in a Material 3 web app (including a Health page for steps, sleep, resting heart rate and other apps' workouts). It syncs by itself a few seconds after any change, on opening the app and every few hours, sending only the rows that changed. Workouts, sets, exercises, progressions, machines, templates and measurements sync both ways: changes made in the cloud (by Claude, through the stronger-data skill) come down to the phone, and the newest change of a row wins; see `cloud/`.
 
 **About and updates** (Settings → About)
 - About Stronger, with a link to stronger.hassandev.me, and the app's version at the bottom of Settings.
@@ -81,7 +82,7 @@ Low-memory settings (`--no-daemon`, 2 workers, 1.5 GB heap) are in `gradle.prope
 ```
 app/src/main/java/app/stronger/
   data/      Room entities + DAOs, repository, the live workout (ActiveWorkout), pure session edits
-             and records (SessionOps), targets, plateaus and trends (Insights), settings (DataStore), and JSON backup
+             and records (SessionOps), plates per machine (Machines), targets, plateaus and trends (Insights), settings (DataStore), and JSON backup
   health/    HealthSync (Health Connect read/write) and the privacy screen it links to
   service/   WorkoutService: foreground notification / Live Update and rest alerts
   ui/        Navigation, theme, formatting, charts and one package per tab

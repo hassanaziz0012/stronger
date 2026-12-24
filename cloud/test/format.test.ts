@@ -1,11 +1,12 @@
 // Golden cases mirroring the Kotlin reference (Model.kt estimatedOneRepMax, SessionOps.kt countsVolume, Format.kt clean).
 import { describe, expect, it } from 'vitest';
 import type { Exercise, WorkoutSet } from '../web/src/api';
-import { clean, countsVolume, formatCompact, formatOneRm, formatReps, formatWeight, liftedKg, oneRm, prLabels, volume } from '../web/src/format';
+import { clean, countsVolume, formatCompact, formatOneRm, formatReps, formatSet, formatWeight, liftedKg, loadVolume, oneRm, prLabels, volume } from '../web/src/format';
 
 const set = (o: Partial<WorkoutSet>): WorkoutSet => ({
   id: 1, workout_id: 1, exercise_id: 1, exercise_index: 0, set_index: 0, type: 'NORMAL', weight_kg: null, reps: null, seconds: null,
-  distance_km: null, pr_mask: 0, superset_id: null, exercise_note: '', rest_seconds: null, rir: null, pause_reps: '[]', goal: null, goal_kg: null, ...o,
+  distance_km: null, pr_mask: 0, superset_id: null, exercise_note: '', rest_seconds: null, rir: null, pause_reps: '[]', goal: null, goal_kg: null,
+  machine_id: null, plates: null, goal_plates: null, ...o,
 });
 const ex = (tracking: Exercise['tracking'], equipment: string) => ({ tracking, equipment }) as Exercise;
 
@@ -74,5 +75,24 @@ describe('number formatting', () => {
   it('names PR bits, including least assistance', () => {
     expect(prLabels(1 | 2)).toEqual(['Est. 1RM', 'Weight']);
     expect(prLabels(64)).toEqual(['Least assistance']);
+  });
+});
+
+describe('plates on a machine', () => {
+  const onMachine = (o: Partial<WorkoutSet>) => set({ machine_id: 1, reps: 10, ...o });
+
+  it('reads in plates whatever the unit, with the weight once it is known', () => {
+    expect(formatSet(onMachine({ plates: 7 }), 'WEIGHT_REPS', 'KG')).toBe('7 plates × 10');
+    expect(formatSet(onMachine({ plates: 1 }), 'WEIGHT_REPS', 'LB')).toBe('1 plate × 10');
+    expect(formatSet(onMachine({ plates: 7, weight_kg: 35 }), 'WEIGHT_REPS', 'KG')).toBe('7 plates (35 kg) × 10');
+    expect(formatSet(set({ weight_kg: 35, reps: 10 }), 'WEIGHT_REPS', 'KG')).toBe('35 kg × 10');
+  });
+
+  it('works out the 1RM in plates, and volume only in kg', () => {
+    const s = onMachine({ plates: 6, weight_kg: 30 });
+    expect(oneRm(s)).toBeCloseTo(8);
+    expect(loadVolume(s)).toBe(60);
+    expect(liftedKg(s, ex('WEIGHT_REPS', 'MACHINE'))).toBe(300);
+    expect(liftedKg(onMachine({ plates: 6 }), ex('WEIGHT_REPS', 'MACHINE'))).toBe(0);
   });
 });

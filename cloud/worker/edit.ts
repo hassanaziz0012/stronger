@@ -31,11 +31,12 @@ export const KINDS: Record<string, Record<string, Kind>> = {
   exercises: {
     id: 'int', name: 'text', body_part: BODY_PARTS, equipment: Object.keys(TRACKING_OF), tracking: TRACKING, notes: 'text',
     is_custom: 'bool', is_archived: 'bool', rest_seconds: 'int', rep_min: 'int', rep_max: 'int', increment_kg: 'real',
-    focus_metrics: 'text', current_progression_id: 'int',
+    focus_metrics: 'text', current_progression_id: 'int', current_machine_id: 'int',
   },
   progressions: {
     id: 'int', exercise_id: 'int', position: 'int', name: 'text', notes: 'text', start_goal: 'int', advance_goal: 'int', is_archived: 'bool',
   },
+  machines: { id: 'int', name: 'text', plate_kg: 'real', is_archived: 'bool' },
   workouts: {
     id: 'int', name: 'text', notes: 'text', started_at: 'int', ended_at: 'int', template_id: 'int',
     heart_rate_min: 'int', heart_rate_avg: 'int', heart_rate_max: 'int', paused_ms: 'int',
@@ -44,6 +45,7 @@ export const KINDS: Record<string, Record<string, Kind>> = {
     id: 'int', workout_id: 'int', exercise_id: 'int', exercise_index: 'int', set_index: 'int', type: SET_TYPES, weight_kg: 'real',
     reps: 'int', seconds: 'int', distance_km: 'real', pr_mask: 'int', superset_id: 'int', exercise_note: 'text', rest_seconds: 'int',
     rir: 'int', pause_reps: 'json', goal: 'int', goal_kg: 'real', progression_id: 'int',
+    machine_id: 'int', plates: 'real', goal_plates: 'real',
   },
   templates: {
     id: 'int', name: 'text', notes: 'text', exercises: 'json', created_at: 'int', last_used_at: 'int', position: 'int',
@@ -56,6 +58,7 @@ export const KINDS: Record<string, Record<string, Kind>> = {
 const DEFAULTS: Record<string, (now: number) => Record<string, unknown>> = {
   exercises: () => ({ notes: '', is_custom: 1, is_archived: 0 }),
   progressions: () => ({ notes: '', is_archived: 0 }),
+  machines: () => ({ is_archived: 0 }),
   workouts: () => ({ notes: '', paused_ms: 0 }),
   // pr_mask: the phone works records out again when it applies the change.
   sets: () => ({ type: 'NORMAL', pr_mask: 0, exercise_note: '', pause_reps: '[]' }),
@@ -65,10 +68,11 @@ const DEFAULTS: Record<string, (now: number) => Record<string, unknown>> = {
 
 /** Columns that point at another table's rows. Values may be "@name" for a row added in the same edit. */
 const REFS: Record<string, Record<string, string>> = {
-  exercises: { current_progression_id: 'progressions' },
+  exercises: { current_progression_id: 'progressions', current_machine_id: 'machines' },
   progressions: { exercise_id: 'exercises' },
+  machines: {},
   workouts: { template_id: 'templates' },
-  sets: { workout_id: 'workouts', exercise_id: 'exercises', progression_id: 'progressions' },
+  sets: { workout_id: 'workouts', exercise_id: 'exercises', progression_id: 'progressions', machine_id: 'machines' },
   templates: {},
   measurements: {},
 };
@@ -183,6 +187,7 @@ async function plan(db: D1Database, body: EditRequest, now: number): Promise<Cha
   const delWorkouts = deletes.workouts ?? [];
   const delExercises = deletes.exercises ?? [];
   const delProgressions = deletes.progressions ?? [];
+  const delMachines = deletes.machines ?? [];
   const stored = await rowsById(db, want);
   const extra = await db.batch([
       // A deleted workout takes its sets with it.
@@ -198,6 +203,10 @@ async function plan(db: D1Database, body: EditRequest, now: number): Promise<Cha
         `SELECT DISTINCT progression_id AS id FROM sets WHERE progression_id IN (SELECT value FROM json_each(?1))
          UNION SELECT current_progression_id FROM exercises WHERE current_progression_id IN (SELECT value FROM json_each(?1))`,
       ).bind(JSON.stringify(delProgressions)),
+      db.prepare(
+        `SELECT DISTINCT machine_id AS id FROM sets WHERE machine_id IN (SELECT value FROM json_each(?1))
+         UNION SELECT current_machine_id FROM exercises WHERE current_machine_id IN (SELECT value FROM json_each(?1))`,
+      ).bind(JSON.stringify(delMachines)),
       // The lowest id in use or remembered, per table, so new rows go below it.
       ...EDITABLE.map((t) =>
         db.prepare(`SELECT MIN(MIN(COALESCE((SELECT MIN(id) FROM ${t}), 0), COALESCE((SELECT MIN(row_id) FROM row_versions WHERE tbl = '${t}'), 0)), 0) AS low`),
@@ -206,7 +215,8 @@ async function plan(db: D1Database, body: EditRequest, now: number): Promise<Cha
   const setsOfDeleted = (extra[0].results as Row[]).map((r) => tidy('sets', r));
   const usedExercises = (extra[1].results as { id: number }[]).map((r) => r.id);
   const usedProgressions = (extra[2].results as { id: number }[]).map((r) => r.id);
-  const nextId: Record<string, number> = Object.fromEntries(EDITABLE.map((t, i) => [t, (extra[3 + i].results[0] as { low: number }).low - 1]));
+  const usedMachines = (extra[3].results as { id: number }[]).map((r) => r.id);
+  const nextId: Record<string, number> = Object.fromEntries(EDITABLE.map((t, i) => [t, (extra[4 + i].results[0] as { low: number }).low - 1]));
 
   const changes: Change[] = [];
   const touched = new Set<string>();
@@ -265,6 +275,7 @@ async function plan(db: D1Database, body: EditRequest, now: number): Promise<Cha
       if (t === 'measurements' && before!.hc_id) refuse(`measurement ${id} came from another app through Health Connect; delete it there`);
       if (t === 'exercises' && usedExercises.includes(id)) refuse(`exercise ${id} is used by workouts, progression steps or templates; archive it instead (is_archived: true)`);
       if (t === 'progressions' && usedProgressions.includes(id)) refuse(`progression step ${id} is in use; archive it instead (is_archived: true)`);
+      if (t === 'machines' && usedMachines.includes(id)) refuse(`machine ${id} is in use; archive it instead (is_archived: true)`);
       if (t === 'workouts') {
         for (const set of setsOfDeleted.filter((s) => s.workout_id === id)) {
           if (touched.has(key('sets', set.id))) refuse(`set ${set.id} is changed but its workout is deleted`);
@@ -299,6 +310,7 @@ async function plan(db: D1Database, body: EditRequest, now: number): Promise<Cha
     }
     for (const col of REQUIRED[table] ?? []) if (row[col] == null) refuse(`${table} ${change.before ? change.id : '(new)'} needs ${col}`);
     if (table === 'workouts' && (row.ended_at as number) < (row.started_at as number)) refuse(`workout ends before it starts`);
+    if (table === 'sets' && row.machine_id == null && (row.plates != null || row.goal_plates != null)) refuse(`plates are counted on a machine: set machine_id too, or use weight_kg`);
     if (table === 'exercises' && row.current_progression_id != null) {
       const step = stored.progressions.get(row.current_progression_id as number) ?? pending.find((p) => p.change.id === row.current_progression_id && p.table === 'progressions')?.row;
       const owner = typeof step?.exercise_id === 'string' ? refs.get(step.exercise_id) : step?.exercise_id;

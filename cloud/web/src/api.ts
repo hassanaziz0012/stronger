@@ -19,6 +19,17 @@ export interface Exercise {
   focus_metrics: string | null;
   /** The progression step you're on, or null. */
   current_progression_id: number | null;
+  /** The machine it was last done on, counting plates, or null for kg. */
+  current_machine_id: number | null;
+}
+
+/** A machine whose sets are counted in plates. */
+export interface Machine {
+  id: number;
+  name: string;
+  /** What one plate weighs, or null while that isn't known. */
+  plate_kg: number | null;
+  is_archived: number;
 }
 
 /** One step of an exercise's progression, easiest first by position. */
@@ -54,6 +65,7 @@ export interface WorkoutSet {
   exercise_index: number;
   set_index: number;
   type: SetType;
+  /** On a machine: plates times what one weighs, or null while that isn't known. */
   weight_kg: number | null;
   reps: number | null;
   seconds: number | null;
@@ -68,6 +80,10 @@ export interface WorkoutSet {
   goal_kg: number | null;
   /** The progression step the set was done at, or null. */
   progression_id: number | null;
+  /** The machine the set was done on, measured in plates; null for a set in kg. */
+  machine_id: number | null;
+  plates: number | null;
+  goal_plates: number | null;
 }
 
 export interface SetWithWorkout extends WorkoutSet {
@@ -122,6 +138,8 @@ export interface HealthSession {
 export interface TemplateSet {
   type?: SetType;
   weightKg?: number;
+  /** Instead of weightKg, on the exercise's machine. */
+  plates?: number;
   reps?: number;
   seconds?: number;
   distanceKm?: number;
@@ -136,6 +154,8 @@ export interface TemplateExercise {
   /** The section the exercise is in (the phone's SessionSection key), and its name. */
   sectionKey?: number;
   sectionName?: string;
+  /** The machine its plates are counted on. */
+  machineId?: number;
 }
 
 export interface Template {

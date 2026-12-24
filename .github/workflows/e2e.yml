@@ -220,7 +220,6 @@ jobs:
           E2E_OUT: ${{ runner.temp }}/e2e-out
           E2E_WAIT_FOR: e2e/ci-wait-for-apks.sh
           RELEASE: ${{ inputs.release }}
-          E2E_AOT: ${{ fromJSON('["","","app","sys","app sys",""]')[matrix.p] }} # TEMP
         run: e2e/run.sh $TESTS
       - name: Upload what failed
         if: always() # TEMP

@@ -593,28 +593,54 @@ fun suspiciousSets(session: Session, bests: Map<Long, Bests>, info: (Long) -> Ex
 /** Gap after the last set beyond which the workout counts as forgotten rather than still going. */
 const val FORGOTTEN_AFTER_MS = 10 * 60_000L
 
-/** When the last set was ticked, or the start if none has been. */
+/** When the running pause began, or null while the workout is going. */
+val Session.pausedSince: Long? get() = pauses.lastOrNull()?.takeIf { it.to == null }?.from
+val Session.isPaused: Boolean get() = pausedSince != null
+
+/** Milliseconds spent paused between [from] and [until]; a running pause counts up to [until]. */
+fun Session.pausedMillis(until: Long, from: Long = startedAt): Long =
+    pauses.sumOf { ((it.to ?: until).coerceAtMost(until) - it.from.coerceAtLeast(from)).coerceAtLeast(0) }
+
+/** The workout's duration so far, without its pauses. */
+fun Session.elapsedMillis(now: Long): Long = (now - startedAt - pausedMillis(now)).coerceAtLeast(0)
+
+/** Pauses the workout. A rest ends, since the pause is one, and a running set timer pauses too. */
+fun Session.paused(now: Long): Session = if (isPaused) this else copy(
+    pauses = pauses + WorkoutPause(now.coerceAtLeast(startedAt)),
+    restEndsAt = null,
+    setTimer = setTimer?.pausedAt(now),
+)
+
+/** Carries on after a pause. A set timer stays paused, to give you time to get back into position. */
+fun Session.resumed(now: Long): Session {
+    val since = pausedSince ?: return this
+    return copy(pauses = pauses.dropLast(1) + WorkoutPause(since, now.coerceAtLeast(since)))
+}
+
+/** When the last set was ticked or the workout last resumed, or the start if neither has happened. */
 fun Session.lastActivityAt(): Long =
-    exercises.flatMap { it.sets }.mapNotNull { it.doneAt }.maxOrNull()?.coerceAtLeast(startedAt) ?: startedAt
+    (exercises.flatMap { it.sets }.mapNotNull { it.doneAt } + pauses.mapNotNull { it.to }).maxOrNull()?.coerceAtLeast(startedAt) ?: startedAt
 
 /**
  * When the workout really ended. Once every set is ticked it ended with the last one, however late
  * it's finished. Otherwise, finishing long after the last set (the app was left open) ends it
  * one rest after that set instead, so duration and Health Connect aren't padded with the drive
  * home. A finish within [FORGOTTEN_AFTER_MS] keeps the current time, so a cooldown still counts.
+ * Time paused doesn't count as time since the last set, and finishing while paused ends it at the pause.
  */
 fun Session.realEnd(now: Long, restSeconds: (SessionExercise) -> Int): Long {
+    val stopped = pausedSince?.coerceAtMost(now) ?: now
     val all = exercises.flatMap { it.sets }
     if (all.isNotEmpty() && all.all { it.done && it.doneAt != null }) {
-        return all.maxOf { it.doneAt!! }.coerceAtMost(now).coerceAtLeast(startedAt)
+        return all.maxOf { it.doneAt!! }.coerceAtMost(stopped).coerceAtLeast(startedAt)
     }
     var last: Pair<Long, SessionExercise>? = null
     exercises.forEach { ex ->
         ex.sets.forEach { s -> if (s.done && s.doneAt != null && s.doneAt > (last?.first ?: 0)) last = s.doneAt to ex }
     }
-    val (at, ex) = last ?: return now
-    if (now - at <= FORGOTTEN_AFTER_MS) return now
-    return (at + restSeconds(ex).coerceIn(0, 300) * 1000L).coerceAtMost(now).coerceAtLeast(startedAt)
+    val (lastSet, ex) = last ?: return stopped
+    if (stopped - lastSet - pausedMillis(stopped, from = lastSet) <= FORGOTTEN_AFTER_MS) return stopped
+    return (lastSet + restSeconds(ex).coerceIn(0, 300) * 1000L).coerceAtMost(stopped).coerceAtLeast(startedAt)
 }
 
 // ---- Naming a workout by what was trained ----

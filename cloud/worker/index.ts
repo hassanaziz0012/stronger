@@ -212,7 +212,7 @@ async function read(env: Env, path: string, params: URLSearchParams): Promise<Re
     const [totals, starts, weight, records, meta] = await db.batch([
       db.prepare(
         `SELECT (SELECT COUNT(*) FROM workouts) AS workouts,
-                (SELECT COALESCE(SUM(ended_at - started_at), 0) FROM workouts) AS duration_ms,
+                (SELECT COALESCE(SUM(MAX(ended_at - started_at - COALESCE(paused_ms, 0), 0)), 0) FROM workouts) AS duration_ms,
                 (SELECT MIN(started_at) FROM workouts) AS first_at,
                 COUNT(*) AS sets,
                 -- Volume lifted: same rule as countsVolume() in SessionOps.kt and web/src/format.ts.

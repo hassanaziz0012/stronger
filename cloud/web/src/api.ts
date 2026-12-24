@@ -43,6 +43,8 @@ export interface Workout {
   heart_rate_min: number | null;
   heart_rate_avg: number | null;
   heart_rate_max: number | null;
+  /** Time paused, which doesn't count towards the duration (see `workoutMs`). */
+  paused_ms: number | null;
 }
 
 export interface WorkoutSet {

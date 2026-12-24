@@ -424,7 +424,7 @@ fun WorkoutDetailScreen(id: Long, nav: Nav) {
             item {
                 Surface(shape = RoundedCornerShape(28.dp), color = MaterialTheme.colorScheme.secondaryContainer) {
                     Column(Modifier.padding(20.dp).fillMaxWidth()) {
-                        Text(w.startedAt.formatDate("EEEE, MMMM d, yyyy · h:mm a"), style = MaterialTheme.typography.labelLarge)
+                        Text(w.startedAt.formatDate("EEEE, MMMM d, yyyy · h:mm a") + if (w.pausedMs >= 60_000) " · paused ${formatDurationShort(w.pausedMs)}" else "", style = MaterialTheme.typography.labelLarge)
                         VSpace(12.dp)
                         StatRow(
                             formatDurationShort(w.durationMillis) to "Duration",

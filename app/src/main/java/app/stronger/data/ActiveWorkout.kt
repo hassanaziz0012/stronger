@@ -181,12 +181,13 @@ class ActiveWorkout(context: Context, private val repo: Repository, private val 
         update { it.updateSet(ex.key, setKey) { x -> x.copy(done = false, rir = null, doneAt = null, seconds = if (timed) x.goal ?: x.seconds else x.seconds) } }
     }
 
-    /** Ticks a set, filling its blanks from its target or last time, and starts the rest unless a superset partner is still to come. */
+    /** Ticks a set, filling its blanks from its target or last time, and starts the rest unless a superset partner is still to come. A paused workout carries on. */
     private fun tickSet(s: Session, ex: SessionExercise, index: Int, set: SessionSet) {
         val hint = suggestionFor(ex, index, _previous.value[ex.exerciseId], _exercises[ex.exerciseId], unit)
         // Nothing to fill it with (no target, no history): leave it for the lifter to enter numbers.
         if (set.applyHint(hint).isBlank) return
-        update { it.updateSet(ex.key, set.key) { x -> x.applyHint(hint).copy(done = true, doneAt = System.currentTimeMillis()) } }
+        val now = System.currentTimeMillis()
+        update { it.resumed(now).updateSet(ex.key, set.key) { x -> x.applyHint(hint).copy(done = true, doneAt = now) } }
         val lastOfGroup = ex.supersetId == null || s.exercises.last { it.supersetId == ex.supersetId }.key == ex.key
         if (lastOfGroup) scope.launch { startRest(restSecondsFor(ex)) }
     }
@@ -220,10 +221,16 @@ class ActiveWorkout(context: Context, private val repo: Repository, private val 
 
     fun exerciseInfo(id: Long): ExerciseEntity? = _exercises[id]
 
+    // ---- Pausing the workout ----
+    fun pause() = update { it.paused(System.currentTimeMillis()) }
+
+    fun resume() = update { it.resumed(System.currentTimeMillis()) }
+
     // ---- Rest timer ----
     fun startRest(seconds: Int) {
         if (seconds <= 0) return
-        update { it.copy(restEndsAt = System.currentTimeMillis() + seconds * 1000L, restTotalSeconds = seconds) }
+        val now = System.currentTimeMillis()
+        update { it.resumed(now).copy(restEndsAt = now + seconds * 1000L, restTotalSeconds = seconds) }
     }
 
     fun adjustRest(deltaSeconds: Int) = update { s ->
@@ -255,13 +262,13 @@ class ActiveWorkout(context: Context, private val repo: Repository, private val 
             targetSeconds = target, milestoneSeconds = last?.takeIf { target != null && it in 1 until target },
             graceSeconds = goalGraceSeconds.coerceAtLeast(0),
         )
-        update { it.copy(setTimer = timer, restEndsAt = null).updateSet(exKey, setKey) { x -> x.copy(goal = target ?: x.goal) } }
+        update { it.resumed(System.currentTimeMillis()).copy(setTimer = timer, restEndsAt = null).updateSet(exKey, setKey) { x -> x.copy(goal = target ?: x.goal) } }
     }
 
     /** Skips the rest of the get-ready countdown. */
     fun goNow() = updateTimer { t, now -> if (t.startedAt > now && !t.paused) t.copy(startedAt = now) else t }
 
-    fun pauseSetTimer() = updateTimer { t, now -> if (t.paused) t else t.copy(pausedAt = now.coerceAtLeast(t.startedAt)) }
+    fun pauseSetTimer() = updateTimer { t, now -> t.pausedAt(now) }
 
     fun resumeSetTimer() = updateTimer { t, now -> t.pausedAt?.let { p -> t.copy(startedAt = t.startedAt + (now - p), pausedAt = null) } ?: t }
 
@@ -300,7 +307,7 @@ class ActiveWorkout(context: Context, private val repo: Repository, private val 
             val endedAt = s.realEnd(now) { ex -> ex.restSeconds ?: _exercises[ex.exerciseId]?.restSeconds ?: defaultRest }
             val id = repo.finishWorkout(s.copy(restEndsAt = null), endedAt)
             discard()
-            return Finish(id, trimmedMs = (now - endedAt).coerceAtLeast(0))
+            return Finish(id, trimmedMs = if (endedAt < (s.pausedSince ?: now)) now - endedAt else 0)
         } finally {
             _finishing.value = false
             finishLock.unlock()

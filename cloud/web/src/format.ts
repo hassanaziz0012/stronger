@@ -28,6 +28,9 @@ export function formatClock(totalSeconds: number): string {
   return h > 0 ? `${h}:${pad(m)}:${pad(sec)}` : `${m}:${pad(sec)}`;
 }
 
+/** How long a workout took, without its pauses. */
+export const workoutMs = (w: { started_at: number; ended_at: number; paused_ms: number | null }) => Math.max(0, w.ended_at - w.started_at - (w.paused_ms ?? 0));
+
 export function formatDurationShort(ms: number): string {
   const totalMin = Math.floor(ms / 60_000);
   const h = Math.floor(totalMin / 60), m = totalMin % 60;

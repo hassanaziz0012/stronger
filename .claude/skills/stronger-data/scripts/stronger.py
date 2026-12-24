@@ -177,7 +177,7 @@ def build(data: dict, path: Path):
             if name in ("workouts", "health_sessions"):
                 st, en = local(r["started_at"], tz), local(r["ended_at"], tz)
                 r["date"], r["start_local"] = st.date().isoformat(), st.strftime("%Y-%m-%d %H:%M")
-                r["duration_min"] = round((r["ended_at"] - r["started_at"]) / 60000)
+                r["duration_min"] = round(max(0, r["ended_at"] - r["started_at"] - (r.get("paused_ms") or 0)) / 60000)
                 if name == "workouts":
                     r["weekday"], r["end_local"] = st.strftime("%a"), en.strftime("%Y-%m-%d %H:%M")
             elif name == "measurements":

@@ -13,9 +13,9 @@ const exercise = (id: number, extra = {}) => ({
   rest_seconds: null, rep_min: null, rep_max: null, increment_kg: null, focus_metrics: null,
   current_progression_id: null, ...extra,
 });
-const workout = (id: number, startedAt: number) => ({
+const workout = (id: number, startedAt: number, extra = {}) => ({
   id, name: `W ${id}`, notes: '', started_at: startedAt, ended_at: startedAt + 1000, template_id: null,
-  heart_rate_min: null, heart_rate_avg: null, heart_rate_max: null,
+  heart_rate_min: null, heart_rate_avg: null, heart_rate_max: null, paused_ms: 0, ...extra,
 });
 
 let sqlite: ReturnType<typeof testDb>['sqlite'];
@@ -59,6 +59,12 @@ describe('sync', () => {
     await post({ upserts: { workouts: [workout(1, 5)] } });
     const body = (await (await post({ verify: true })).json()) as { counts: Record<string, number> };
     expect(body.counts.workouts).toBe(1);
+  });
+
+  it('leaves time paused out of the total time trained', async () => {
+    await post({ upserts: { workouts: [workout(1, 0, { ended_at: 100, paused_ms: 40 }), workout(2, 200, { ended_at: 250, paused_ms: null })] } });
+    const body = (await (await call('/api/overview')).json()) as { totals: { duration_ms: number } };
+    expect(body.totals.duration_ms).toBe(110);
   });
 
   it('rejects inherited property names as tables', async () => {

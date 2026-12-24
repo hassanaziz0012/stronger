@@ -1,5 +1,5 @@
 import type { Workout, WorkoutSet } from '../api';
-import { liftedKg, formatCompact, formatDate, formatDurationShort, formatOneRm, formatSet, formatTime, fromKg, groupByExercise, oneRm, prLabels, SET_SHORT, unitLabel } from '../format';
+import { liftedKg, formatCompact, formatDate, formatDurationShort, formatOneRm, formatSet, formatTime, fromKg, groupByExercise, oneRm, prLabels, SET_SHORT, unitLabel, workoutMs } from '../format';
 import { Icon } from '../icons';
 import { Async, Link, Stat, TopBar, useApp, useLoad } from '../ui';
 
@@ -47,9 +47,10 @@ export function WorkoutPage({ id }: { id: number }) {
             <TopBar title={w.name} backTo="/history" />
             <p class="body-l muted" style="margin:0 0 16px">
               {formatDate(w.started_at)} · {formatTime(w.started_at)} – {formatTime(w.ended_at)}
+              {(w.paused_ms ?? 0) >= 60_000 && ` · paused ${formatDurationShort(w.paused_ms!)}`}
             </p>
             <div class="grid stats">
-              <Stat label="Duration" value={formatDurationShort(w.ended_at - w.started_at)} />
+              <Stat label="Duration" value={formatDurationShort(workoutMs(w))} />
               {vol > 0 && <Stat label="Volume" value={formatCompact(fromKg(vol, unit))} unit={unitLabel(unit)} />}
               <Stat label="Sets" value={String(sets.length)} sub={`${groups.length} exercises`} />
               {prs > 0 && <div class="card tertiary stat"><div class="label-m">Records</div><div class="value num">{prs}</div></div>}

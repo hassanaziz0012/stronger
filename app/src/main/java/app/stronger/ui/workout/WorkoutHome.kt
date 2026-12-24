@@ -87,6 +87,8 @@ import app.stronger.data.ExerciseEntity
 import app.stronger.data.weekStart
 import app.stronger.data.weekStreak
 import app.stronger.data.Session
+import app.stronger.data.elapsedMillis
+import app.stronger.data.isPaused
 import app.stronger.data.TemplateEntity
 import app.stronger.data.WorkoutEntity
 import app.stronger.data.Trend
@@ -339,6 +341,7 @@ fun WorkoutHomeScreen(nav: Nav) {
 
 @Composable
 private fun ResumeCard(session: Session, onResume: () -> Unit) {
+    val active = LocalContext.current.container.active
     val now = rememberNow()
     Card(
         onClick = onResume,
@@ -348,11 +351,12 @@ private fun ResumeCard(session: Session, onResume: () -> Unit) {
     ) {
         Row(Modifier.padding(20.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text("In progress", style = MaterialTheme.typography.labelLargeEmphasized, color = MaterialTheme.colorScheme.primary)
+                Text(if (session.isPaused) "Paused" else "In progress", style = MaterialTheme.typography.labelLargeEmphasized, color = MaterialTheme.colorScheme.primary)
                 Text(session.name, style = MaterialTheme.typography.titleLargeEmphasized, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(formatClock((now - session.startedAt) / 1000), style = MaterialTheme.typography.bodyLarge.copy(fontFeatureSettings = "tnum"))
+                Text(formatClock(session.elapsedMillis(now) / 1000), style = MaterialTheme.typography.bodyLarge.copy(fontFeatureSettings = "tnum"))
             }
-            Button(onClick = onResume, shapes = ButtonDefaults.shapes()) { Text("Resume") }
+            // Tapping the card only opens a paused workout; the button also starts its clock again.
+            Button(onClick = { active.resume(); onResume() }, shapes = ButtonDefaults.shapes()) { Text("Resume") }
         }
     }
 }

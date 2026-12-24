@@ -115,7 +115,13 @@ data class Session(
     val pool: PoolState? = null,
     /** Named groups of exercises, in order (see [SessionSection]). */
     val sections: List<SessionSection> = emptyList(),
+    /** Times a live workout was paused, oldest first; the last has no [WorkoutPause.to] while paused. */
+    val pauses: List<WorkoutPause> = emptyList(),
 )
+
+/** A stretch of a workout that doesn't count towards its duration. */
+@Serializable
+data class WorkoutPause(val from: Long, val to: Long? = null)
 
 /**
  * Times a duration set. [startedAt] starts in the future by the get-ready countdown, to give you
@@ -144,6 +150,8 @@ data class SetTimer(
         return if (raw > t && raw <= t + graceSeconds) t else raw
     }
     val paused get() = pausedAt != null
+
+    fun pausedAt(now: Long): SetTimer = if (paused) this else copy(pausedAt = now.coerceAtLeast(startedAt))
 }
 
 @Serializable

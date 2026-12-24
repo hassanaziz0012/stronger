@@ -2,6 +2,11 @@
 
 What changed in each release. `scripts/release.sh --publish` adds a section here and puts the same notes in the GitHub release, which the app's Settings > Changelog shows.
 
+## 1.0.10 (2026-12-24)
+
+- Pause and resume a workout. The time you're paused doesn't count towards its duration.
+- Music comes back up after every timer sound.
+
 ## 1.0.9 (2026-12-24)
 
 - While you reorder an exercise, only the names show, so the whole workout fits on the screen (#12)

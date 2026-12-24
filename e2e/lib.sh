@@ -88,7 +88,11 @@ put_seed() {
   adb_ shell rm -f "$SEED_DEVICE_PATH" >/dev/null 2>&1 || true
   adb_ push "$tmp/seed.json" "$SEED_DEVICE_PATH" >/dev/null || { rm -rf "$tmp"; die "push of $SEED_DEVICE_PATH failed"; }
   rm -rf "$tmp"
+  # Android's file picker lists what the media store knows, which right after booting can lag behind.
+  adb_ shell content call --uri content://media --method scan_file --arg "$SEED_DEVICE_PATH" >/dev/null 2>&1 || true
+  wait_until 60 seed_listed || fail "Android never listed $SEED_NAME"
 }
+seed_listed() { adb_ shell "content query --uri content://media/external/file --projection _display_name --where \"_display_name='$SEED_NAME'\"" 2>/dev/null | grep -q "$SEED_NAME"; }
 
 # check_backup <scenario> [workout name...]
 # Pulls the backup the app just saved in Downloads and checks it holds everything in the seed

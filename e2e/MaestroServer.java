@@ -29,7 +29,8 @@ import maestro.orchestra.yaml.YamlCommandReader;
  *   half a second to start changing, so "still" can't mean "not started yet".
  * - Maestro types by pressing one key at a time and waiting in between, up to 0.4 s a letter. This has
  *   Android press the same keys in one go (`input text`, `input keyevent`), once the field that was
- *   tapped has the focus; without that wait, a number now and then lands in the field before it.
+ *   tapped has the focus (without that wait, a number now and then lands in the field before it), and goes on
+ *   once the text is there.
  * - Maestro takes a screenshot before and after each tap, to try again if nothing changed. That is only for
  *   flows with `retryTapIfNoChange`, which no flow here uses, so this leaves them out.
  *
@@ -126,6 +127,7 @@ public class MaestroServer {
                 if (name.equals("inputText") && ((String) a[0]).matches("[ -$&-~]+")) {
                     waitForFocus();
                     adb(serial, "input text '" + ((String) a[0]).replace("'", "'\\''") + "'");
+                    waitForText((String) a[0]);
                     return null;
                 }
                 if (name.equals("eraseText")) {
@@ -145,6 +147,20 @@ public class MaestroServer {
             void waitForChange() throws InterruptedException {
                 for (long end = System.currentTimeMillis() + 500; System.currentTimeMillis() < end; Thread.sleep(30)) {
                     if (!android.contentDescriptor(false).equals(screen)) return;
+                }
+            }
+
+            // The keyboard hands the last letters to the app a moment after the keys were pressed.
+            void waitForText(String typed) throws InterruptedException {
+                for (long end = System.currentTimeMillis() + 1500; ; Thread.sleep(30)) {
+                    TreeNode field = focused(android.contentDescriptor(false));
+                    String text = field == null ? "" : field.getAttributes().getOrDefault("text", "");
+                    if (text.contains(typed)) return;
+                    if (System.currentTimeMillis() > end) {
+                        // A hidden token shows as dots, and some fields tidy up what's typed.
+                        System.err.println("typed " + typed.length() + " letters, but the field shows " + text.length());
+                        return;
+                    }
                 }
             }
 

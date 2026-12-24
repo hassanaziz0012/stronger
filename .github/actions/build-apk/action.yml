@@ -12,6 +12,9 @@ inputs:
   variant:
     description: e2e or release
     required: true
+  copy:
+    description: Which one, when several machines build the same. Only the first keeps the caches.
+    default: '1'
 runs:
   using: composite
   steps:
@@ -59,19 +62,19 @@ runs:
     - name: Hand over the APK
       uses: actions/upload-artifact@v4
       with:
-        name: apk-${{ inputs.variant }}-${{ github.run_attempt }}
+        name: apk-${{ inputs.variant }}-${{ github.run_attempt }}-${{ inputs.copy }}
         path: app/build/outputs/apk/${{ inputs.variant }}/app-${{ inputs.variant }}.apk
         if-no-files-found: error
         compression-level: 0 # it's a zip already
         retention-days: 7
     - name: Keep the APK
-      if: steps.apk.outputs.cache-hit != 'true'
+      if: steps.apk.outputs.cache-hit != 'true' && inputs.copy == '1'
       uses: actions/cache/save@v4
       with:
         path: app/build/outputs/apk/${{ inputs.variant }}
         key: ${{ steps.apk.outputs.cache-primary-key }}
     - name: Keep the compile state
-      if: steps.apk.outputs.cache-hit != 'true'
+      if: steps.apk.outputs.cache-hit != 'true' && inputs.copy == '1'
       uses: actions/cache/save@v4
       with:
         path: |

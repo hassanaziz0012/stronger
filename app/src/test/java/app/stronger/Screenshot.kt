@@ -7,6 +7,7 @@ import app.stronger.data.MeasurementEntity
 import app.stronger.data.Session
 import app.stronger.data.SessionExercise
 import app.stronger.data.SessionSet
+import app.stronger.ui.theme.phoneDarkScheme
 import com.github.takahirom.roborazzi.RoborazziOptions
 import com.github.takahirom.roborazzi.RoborazziTaskType
 import com.github.takahirom.roborazzi.captureScreenRoboImage
@@ -34,7 +35,11 @@ class Screenshot : AppUi() {
         val out = System.getenv("SHOT_OUT")
         assumeTrue("only for scripts/screenshot.sh", !out.isNullOrEmpty())
         offline()
-        if (System.getenv("SHOT_DARK") == "1") RuntimeEnvironment.setQualifiers("+night")
+        if (System.getenv("SHOT_DARK") == "1") {
+            RuntimeEnvironment.setQualifiers("+night")
+            val palette = System.getenv("SHOT_PALETTE").orEmpty().ifEmpty { "purple" }
+            phoneDarkScheme = { phonePalettes[palette] ?: error("no palette \"$palette\", only ${phonePalettes.keys}") }
+        }
         compose.mainClock.autoAdvance = false
 
         val container = ApplicationProvider.getApplicationContext<StrongerApp>().container

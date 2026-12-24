@@ -4,6 +4,7 @@ import android.animation.ValueAnimator
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -56,6 +57,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -135,8 +137,10 @@ internal fun SetTimerFocus(timer: SetTimer, ex: SessionExercise?, name: String, 
     BackHandler(onBack = onCollapse)
 
     val cs = MaterialTheme.colorScheme
-    // The card's colours, until the goal is hit.
-    val container by animateColorAsState(if (face.goalHit) cs.primaryContainer else cs.tertiaryContainer, MaterialTheme.motionScheme.slowEffectsSpec(), label = "container")
+    val dark = isSystemInDarkTheme()
+    // The card's colours, until the goal is hit. In the dark, mostly the background's: a whole screen of the card's would still glow.
+    val fill = if (face.goalHit) cs.primaryContainer else cs.tertiaryContainer
+    val container by animateColorAsState(if (dark) lerp(cs.surface, fill, 0.4f) else fill, MaterialTheme.motionScheme.slowEffectsSpec(), label = "container")
     val content = if (face.goalHit) cs.onPrimaryContainer else cs.onTertiaryContainer
     val accent by animateColorAsState(if (face.goalHit) cs.primary else cs.tertiary, MaterialTheme.motionScheme.slowEffectsSpec(), label = "accent")
     val onAccent = if (face.goalHit) cs.onPrimary else cs.onTertiary
@@ -147,7 +151,7 @@ internal fun SetTimerFocus(timer: SetTimer, ex: SessionExercise?, name: String, 
     ) {
         BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding()) {
             val wide = maxWidth > maxHeight
-            val ring: @Composable (Dp) -> Unit = { size -> TimerRing(timer, face, ready, progress, accent, animated, size) }
+            val ring: @Composable (Dp) -> Unit = { size -> TimerRing(timer, face, ready, progress, accent, if (dark) onAccent else content, animated, size) }
             val controls: @Composable () -> Unit = {
                 TimerControls(
                     ready, timer.paused, accent, onAccent,
@@ -210,9 +214,9 @@ private fun TimerTitle(name: String, stepName: String?, ex: SessionExercise?, se
     }
 }
 
-/** The ring, with the clock in the middle and a tick where last time ended. */
+/** The ring, with the clock in the middle and a tick where last time ended, in [passedMark] once the ring covers it. */
 @Composable
-private fun TimerRing(timer: SetTimer, face: TimerFace, ready: Boolean, progress: () -> Float, accent: Color, animated: Boolean, size: Dp) {
+private fun TimerRing(timer: SetTimer, face: TimerFace, ready: Boolean, progress: () -> Float, accent: Color, passedMark: Color, animated: Boolean, size: Dp) {
     val target = timer.targetSeconds?.takeIf { it > 0 }
     val milestone = timer.milestoneSeconds?.takeIf { target != null && !ready }
     val mark = LocalContentColor.current
@@ -228,7 +232,7 @@ private fun TimerRing(timer: SetTimer, face: TimerFace, ready: Boolean, progress
             modifier = Modifier.fillMaxSize().drawWithContent {
                 drawContent()
                 if (milestone != null) rotate(360f * milestone / target!!) {
-                    drawLine(mark, Offset(center.x, 3.dp.toPx()), Offset(center.x, 30.dp.toPx()), 5.dp.toPx(), StrokeCap.Round)
+                    drawLine(if (progress() * target >= milestone) passedMark else mark, Offset(center.x, 3.dp.toPx()), Offset(center.x, 30.dp.toPx()), 5.dp.toPx(), StrokeCap.Round)
                 }
             },
         )

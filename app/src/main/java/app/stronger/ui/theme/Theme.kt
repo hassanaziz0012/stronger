@@ -1,18 +1,26 @@
 package app.stronger.ui.theme
 
+import android.content.Context
+import androidx.annotation.VisibleForTesting
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialExpressiveTheme
 import androidx.compose.material3.MotionScheme
 import androidx.compose.material3.Typography
 import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.core.graphics.ColorUtils
 import app.stronger.R
+import kotlin.math.hypot
+import kotlin.math.min
 
 /**
  * Google Sans Flex, pre-instanced (see README) at full roundness for brand styles and half for
@@ -60,10 +68,63 @@ private val AppTypography = Typography().let { t ->
     )
 }
 
+/** Material's usual tones (0 black, 100 white) for a container and what's on it in the dark. */
+private const val DARK_CONTAINER = 30.0
+private const val ON_DARK_CONTAINER = 90.0
+
+/** Containers up to this tone are dark enough to leave as the phone made them. */
+private const val LIGHTEST_DARK_CONTAINER = 45.0
+
+/** The usual tones for a button or progress ring in the dark, and for what's on it. */
+private const val DARK_ACCENT = 80.0
+private const val ON_DARK_ACCENT = 20.0
+private const val LIGHTEST_DARK_ACCENT = 84.0
+
+private fun Color.tone(): Double = DoubleArray(3).also { ColorUtils.colorToLAB(toArgb(), it) }[0]
+
+/** The same hue at another tone, less colourful where the screen couldn't show that much at it. */
+private fun Color.atTone(tone: Double): Color {
+    val lab = DoubleArray(3).also { ColorUtils.colorToLAB(toArgb(), it) }
+    val keep = min(1.0, 40 / hypot(lab[1], lab[2]).coerceAtLeast(1.0))
+    return Color(ColorUtils.LABToColor(tone, lab[1] * keep, lab[2] * keep))
+}
+
+/**
+ * Newer Android versions follow Material's 2025 colours, whose dark schemes have light, vivid containers:
+ * the tertiary one nearly always, the primary one with some wallpaper styles. They fill whole cards and
+ * screens here, so too light ones are brought down to the tone dark containers had before. The accents
+ * can be nearly white, which glares on a big button, so those come down to their earlier tone too.
+ */
+internal fun ColorScheme.properlyDark(): ColorScheme {
+    fun pair(container: Color, on: Color) =
+        if (container.tone() <= LIGHTEST_DARK_CONTAINER) container to on else container.atTone(DARK_CONTAINER) to container.atTone(ON_DARK_CONTAINER)
+    fun accent(accent: Color, on: Color) =
+        if (accent.tone() <= LIGHTEST_DARK_ACCENT) accent to on else accent.atTone(DARK_ACCENT) to accent.atTone(ON_DARK_ACCENT)
+    val (primaryAccent, onPrimaryAccent) = accent(primary, onPrimary)
+    val (secondaryAccent, onSecondaryAccent) = accent(secondary, onSecondary)
+    val (tertiaryAccent, onTertiaryAccent) = accent(tertiary, onTertiary)
+    val (primaryFill, onPrimaryFill) = pair(primaryContainer, onPrimaryContainer)
+    val (secondaryFill, onSecondaryFill) = pair(secondaryContainer, onSecondaryContainer)
+    val (tertiaryFill, onTertiaryFill) = pair(tertiaryContainer, onTertiaryContainer)
+    val (errorFill, onErrorFill) = pair(errorContainer, onErrorContainer)
+    return copy(
+        primary = primaryAccent, onPrimary = onPrimaryAccent,
+        secondary = secondaryAccent, onSecondary = onSecondaryAccent,
+        tertiary = tertiaryAccent, onTertiary = onTertiaryAccent,
+        primaryContainer = primaryFill, onPrimaryContainer = onPrimaryFill,
+        secondaryContainer = secondaryFill, onSecondaryContainer = onSecondaryFill,
+        tertiaryContainer = tertiaryFill, onTertiaryContainer = onTertiaryFill,
+        errorContainer = errorFill, onErrorContainer = onErrorFill,
+    )
+}
+
+/** Where the phone's dark colours come from. Tests swap it, since Robolectric only has an old, dark palette. */
+@VisibleForTesting internal var phoneDarkScheme: (Context) -> ColorScheme = ::dynamicDarkColorScheme
+
 @Composable
 fun StrongerTheme(content: @Composable () -> Unit) {
     val context = LocalContext.current
-    val scheme = if (isSystemInDarkTheme()) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+    val scheme = if (isSystemInDarkTheme()) phoneDarkScheme(context).properlyDark() else dynamicLightColorScheme(context)
     MaterialExpressiveTheme(
         colorScheme = scheme,
         motionScheme = MotionScheme.expressive(),

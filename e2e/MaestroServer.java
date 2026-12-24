@@ -22,7 +22,7 @@ import maestro.orchestra.yaml.YamlCommandReader;
  * up to 30 times a test. This keeps one going and runs the same flow files with Maestro's own code
  * (its jars, unchanged), so a flow passes or fails exactly as under `maestro test`.
  *
- * Two things differ:
+ * Three things differ:
  * - Before a tap Maestro waits for the screen to be still by asking Android for window updates for at least
  *   0.75 s, even when nothing moves. It has a second way, which it always uses after a tap: read the screen
  *   until two readings are the same. This uses that one for both, and after a tap first gives the screen
@@ -30,6 +30,8 @@ import maestro.orchestra.yaml.YamlCommandReader;
  * - Maestro types by pressing one key at a time and waiting in between, up to 0.4 s a letter. This has
  *   Android press the same keys in one go (`input text`, `input keyevent`), once the field that was
  *   tapped has the focus; without that wait, a number now and then lands in the field before it.
+ * - Maestro takes a screenshot before and after each tap, to try again if nothing changed. That is only for
+ *   flows with `retryTapIfNoChange`, which no flow here uses, so this leaves them out.
  *
  * It uses parts of Maestro that aren't a public API: when changing MAESTRO_VERSION in e2e.yml, run the
  * phone tests; anything that no longer fits fails at the start of the run.
@@ -96,6 +98,7 @@ public class MaestroServer {
             TreeNode screen; // as last read
             Point tapped; // since the last typing
             boolean justTapped;
+            boolean aimed, landed; // where in a tap Maestro is: about to tap, or done with it
 
             @Override
             public Object invoke(Object proxy, Method method, Object[] a) throws Throwable {
@@ -103,11 +106,19 @@ public class MaestroServer {
                 if (name.equals("tap")) {
                     tapped = (Point) a[0];
                     justTapped = true;
+                    aimed = false;
                 }
                 if (name.startsWith("waitForAppToSettle")) {
+                    aimed = a[1] != null; // only the wait before a tap names the app
+                    landed = justTapped;
                     if (justTapped) waitForChange();
                     justTapped = false;
                     a[1] = null; // (screen, app id, timeout): without an app id it compares screens
+                }
+                // (sink, compressed): the ones a flow asks for aren't compressed.
+                if (name.equals("takeScreenshot") && (aimed || landed) && (boolean) a[1]) {
+                    aimed = landed = false;
+                    throw new IOException("left out"); // Maestro goes on without
                 }
                 // Anything but plain text goes Maestro's way (its own keyboard). `input` takes %s for a space.
                 if (name.equals("inputText") && ((String) a[0]).matches("[ -$&-~]+")) {

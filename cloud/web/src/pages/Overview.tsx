@@ -10,7 +10,7 @@ const WEEK = 7 * 86_400_000;
 /** Weeks in a row meeting the goal, counting this week only once it's met. */
 function weekStreak(counts: Map<number, number>, goal: number): number {
   let week = startOfWeek(Date.now());
-  if ((counts.get(week) ?? 0) < goal) week -= WEEK;
+  if ((counts.get(week) ?? 0) < goal) week = startOfWeek(week - WEEK / 2);
   let n = 0;
   // Step by calendar week, re-snapping to absorb DST shifts.
   while ((counts.get(week) ?? 0) >= goal) { n++; week = startOfWeek(week - WEEK / 2); }

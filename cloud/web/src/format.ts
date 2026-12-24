@@ -167,6 +167,23 @@ export function startOfWeek(t: number): number {
 
 export const plural = (n: number, word: string, many = word + 's') => `${n.toLocaleString()} ${n === 1 ? word : many}`;
 
+/**
+ * History's saved list with a freshly fetched first [page] (newest first, as the server orders them). The page replaces
+ * everything down to its last workout, so edits and deletions there show; older loaded pages are kept below it.
+ */
+export function mergeFirstPage<T extends { id: number; started_at: number }>(
+  saved: { workouts: T[]; done: boolean } | null, page: T[], pageSize: number,
+): { workouts: T[]; done: boolean } {
+  const last = page[page.length - 1];
+  const older = (w: T) => w.started_at < last.started_at || (w.started_at === last.started_at && w.id < last.id);
+  const whole = { workouts: page, done: page.length < pageSize };
+  // With nothing saved as new as the page's end, workouts could be missing in between: start over.
+  if (whole.done || !saved || !saved.workouts.some((w) => !older(w))) return whole;
+  const ids = new Set(page.map((w) => w.id));
+  const rest = saved.workouts.filter((w) => older(w) && !ids.has(w.id));
+  return rest.length ? { workouts: [...page, ...rest], done: saved.done } : whole;
+}
+
 /** Sets grouped by exercise in workout order. */
 export function groupByExercise<T extends WorkoutSet>(sets: T[]): { exerciseId: number; index: number; sets: T[] }[] {
   const out: { exerciseId: number; index: number; sets: T[] }[] = [];

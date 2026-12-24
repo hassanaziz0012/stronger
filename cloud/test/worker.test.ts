@@ -132,3 +132,27 @@ describe('reads', () => {
     expect(body.tables.exercises).toHaveLength(1);
   });
 });
+
+describe('reads', () => {
+  const set = (id: number, workoutId: number, exerciseIndex: number, setIndex: number) => ({
+    id, workout_id: workoutId, exercise_id: -1, exercise_index: exerciseIndex, set_index: setIndex, type: 'NORMAL', weight_kg: 50, reps: 5, seconds: null,
+    distance_km: null, pr_mask: 0, superset_id: null, exercise_note: '', rest_seconds: null, rir: null, pause_reps: '[]', goal: null,
+    goal_kg: null, progression_id: null,
+  });
+
+  it('opens workouts and exercises added from the cloud, under negative ids', async () => {
+    await post({ upserts: { exercises: [exercise(-1)], workouts: [workout(-1, 5)], sets: [set(-1, -1, 0, 0)] } });
+    for (const path of ['/api/workouts/-1', '/api/exercises/-1']) {
+      const res = await call(path);
+      expect(res.status).toBe(200);
+      expect(((await res.json()) as { sets: unknown[] }).sets).toHaveLength(1);
+    }
+  });
+
+  it("keeps an exercise's blocks and same-time workouts apart in its history", async () => {
+    const sets = [set(1, 1, 1, 0), set(2, 1, 0, 0), set(3, 2, 0, 0), set(4, 1, 0, 1), set(5, 2, 0, 1)];
+    await post({ upserts: { exercises: [exercise(-1)], workouts: [workout(1, 5), workout(2, 5)], sets } });
+    const body = (await (await call('/api/exercises/-1')).json()) as { sets: { id: number }[] };
+    expect(body.sets.map((s) => s.id)).toEqual([3, 5, 2, 4, 1]);
+  });
+});

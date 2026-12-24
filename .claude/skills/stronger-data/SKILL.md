@@ -6,7 +6,7 @@ allowed-tools: Bash(python3 .claude/skills/stronger-data/scripts/stronger.py:*)
 
 # Stronger data
 
-All data comes from one script. Run it from the repo root (`/home/hassan/Desktop/programming/android/stronger`); if the shell is elsewhere, use the absolute path `/home/hassan/Desktop/programming/android/stronger/.claude/skills/stronger-data/scripts/stronger.py`.
+All data comes from one script. Run it from the repo root.
 
 ```bash
 python3 .claude/skills/stronger-data/scripts/stronger.py <command> [options]
@@ -82,7 +82,7 @@ python3 .claude/skills/stronger-data/scripts/stronger.py edit --note "log Saturd
 - An exercise's `tracking` follows its `equipment`; set `equipment` and leave `tracking` out. Record trophies (`pr_mask`) are worked out again on the phone; don't set them.
 - **Templates**: a template's `exercises` column is a JSON list of exercises in order (`exerciseId`, `note`, `restSeconds`, `supersetId`, `sets`). Templates can be split into sections (like Back and Biceps in a Pull template): an exercise in a section has `sectionKey` (any number, the same for every exercise in that section) and `sectionName`. Exercises with no `sectionKey` come first, then each section's exercises together, sections in the order they first appear. Keep a superset's exercises in one section. Pool templates (`is_pool`) don't have sections.
 - A refused edit changes nothing and says why. Fix that and dry-run again.
-- `edits` lists recent edits (`edits --id N` shows one in full). `undo N` puts back what edit N changed (dry run first, then `--apply`); it refuses if a row changed again since, unless `--force`.
+- `edits` lists recent edits (`edits --id N` shows one in full). `undo N` puts back what edit N changed (dry run first, then `--apply`); it refuses if a row changed again since, unless `--force`, and always if something it would delete is now in use (sets logged to an added workout, exercise, machine or progression step).
 - After `--apply` the local copy is dropped, so the next read downloads the changed data. The phone shows the change after it syncs: tell the user to open the app if they want it there now.
 
 ## What the data means

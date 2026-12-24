@@ -252,7 +252,7 @@ async function read(env: Env, path: string, params: URLSearchParams): Promise<Re
     return json({ workouts: workouts.results, sets: sets.results });
   }
 
-  if ((m = path.match(/^\/api\/workouts\/(\d+)$/))) {
+  if ((m = path.match(/^\/api\/workouts\/(-?\d+)$/))) {
     const id = Number(m[1]);
     const [workout, sets] = await db.batch([
       db.prepare('SELECT * FROM workouts WHERE id = ?1').bind(id),
@@ -274,11 +274,11 @@ async function read(env: Env, path: string, params: URLSearchParams): Promise<Re
     return json({ exercises: exercises.results, usage: usage.results, machines: machines.results });
   }
 
-  if ((m = path.match(/^\/api\/exercises\/(\d+)$/))) {
+  if ((m = path.match(/^\/api\/exercises\/(-?\d+)$/))) {
     const id = Number(m[1]);
     const [exercise, sets] = await db.batch([
       db.prepare('SELECT * FROM exercises WHERE id = ?1').bind(id),
-      db.prepare(`${SET_WITH_WORKOUT} WHERE s.exercise_id = ?1 ORDER BY w.started_at DESC, s.set_index`).bind(id),
+      db.prepare(`${SET_WITH_WORKOUT} WHERE s.exercise_id = ?1 ORDER BY w.started_at DESC, w.id DESC, s.exercise_index, s.set_index`).bind(id),
     ]);
     if (!exercise.results.length) return json({ error: 'not found' }, 404);
     return json({ exercise: exercise.results[0], sets: sets.results });

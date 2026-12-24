@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import http.client
 import json
 import os
 import re
@@ -136,7 +137,8 @@ def download() -> dict:
     except urllib.error.HTTPError as e:
         hint = " (is the Worker deployed with /api/export? cd cloud && npm run deploy)" if e.code == 404 else ""
         raise Unreachable(f"cloud returned HTTP {e.code}{hint}: {e.read()[:200].decode(errors='replace')}")
-    except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as e:
+    # OSError covers URLError, timeouts and dropped connections; HTTPException a reply cut short.
+    except (OSError, http.client.HTTPException, json.JSONDecodeError) as e:
         raise Unreachable(f"could not reach the cloud: {getattr(e, 'reason', e)}")
 
 
@@ -328,7 +330,10 @@ def change(cur, prev, decimals):
 
 def cmd_fetch(args):
     CACHE.parent.mkdir(parents=True, exist_ok=True)
-    build(download(), CACHE)
+    try:
+        build(download(), CACHE)
+    except Unreachable as e:
+        die(str(e))
     args.offline = True
     cmd_status(args)
 
@@ -544,9 +549,17 @@ def plates_table(db, ex, machine_id, args):
     b = db.execute("""SELECT v.date, v.plates, v.reps, v.e1rm_plates FROM v_sets v JOIN sets s ON s.id = v.set_id
                       WHERE s.exercise_id = ? AND s.machine_id = ? AND v.type != 'WARMUP' AND v.e1rm_plates IS NOT NULL
                       ORDER BY v.e1rm_plates DESC LIMIT 1""", (ex["id"], machine_id)).fetchone()
-    if b and ex["equipment"] != "ASSISTED_BODYWEIGHT":
+    assisted = ex["equipment"] == "ASSISTED_BODYWEIGHT"
+    if assisted:
+        least = db.execute("""SELECT v.date, v.plates, v.reps FROM v_sets v JOIN sets s ON s.id = v.set_id
+                              WHERE s.exercise_id = ? AND s.machine_id = ? AND v.type != 'WARMUP' AND v.reps > 0 AND v.plates IS NOT NULL
+                              ORDER BY v.plates, v.reps DESC, v.date DESC LIMIT 1""", (ex["id"], machine_id)).fetchone()
+        if least:
+            print(f"Least assistance {fmt(least['plates'])} plates x {least['reps']} on {least['date']}")
+    elif b:
         print(f"Best e1RM {fmt(b['e1rm_plates'])} plates ({fmt(b['plates'])} x {b['reps']}, on {b['date']})")
-    table(db.execute("""SELECT date, workout_id, COUNT(*) AS sets, MAX(plates) AS top_plates, MAX(e1rm_plates) AS best_e1rm_plates, SUM(reps) AS reps,
+    tops = "MIN(plates) AS least_assist_plates" if assisted else "MAX(plates) AS top_plates, MAX(e1rm_plates) AS best_e1rm_plates"
+    table(db.execute(f"""SELECT date, workout_id, COUNT(*) AS sets, {tops}, SUM(reps) AS reps,
                         ROUND(SUM(volume_kg)) AS volume_kg, GROUP_CONCAT(printf('%g', plates) || 'x' || COALESCE(reps, 0), ' ') AS detail,
                         GROUP_CONCAT(prs, '; ') AS prs
                         FROM (SELECT v.* FROM v_sets v JOIN sets s ON s.id = v.set_id
@@ -560,6 +573,10 @@ def exercise_table(db, ex, args):
             "REPS": "MAX(reps) AS best_reps, SUM(reps) AS reps",
             "DURATION": "MAX(seconds) AS best_s, SUM(seconds) AS total_s",
             "DISTANCE_DURATION": "MAX(distance_km) AS best_km, SUM(distance_km) AS total_km, SUM(seconds) AS total_s"}[tr]
+    # Assisted weights are the help you got: the least is the best, and an e1RM of it means nothing.
+    assisted = ex["equipment"] == "ASSISTED_BODYWEIGHT"
+    if assisted and tr == "WEIGHT_REPS":
+        best = "MIN(weight_kg) AS least_assist_kg, SUM(reps) AS reps"
     rows = db.execute(f"""SELECT date, workout_id, COUNT(*) AS sets, {best},
                           GROUP_CONCAT(CASE WHEN weight_kg IS NOT NULL THEN printf('%g', weight_kg) || 'x' ELSE '' END ||
                                        COALESCE(reps, seconds || 's', distance_km || 'km'), ' ') AS detail,
@@ -569,11 +586,16 @@ def exercise_table(db, ex, args):
     if not rows:
         print("Never logged.")
         return
-    if tr == "WEIGHT_REPS":
-        b = db.execute("SELECT date, weight_kg, reps, straight_reps, e1rm_kg FROM v_sets WHERE exercise_id = ? AND plates IS NULL AND e1rm_kg IS NOT NULL "
-                       "ORDER BY e1rm_kg DESC LIMIT 1", (ex["id"],)).fetchone()
-        h = db.execute("SELECT date, weight_kg, reps FROM v_sets WHERE exercise_id = ? AND plates IS NULL AND reps > 0 ORDER BY weight_kg DESC, reps DESC LIMIT 1",
-                       (ex["id"],)).fetchone()
+    if assisted and tr == "WEIGHT_REPS":
+        least = db.execute("SELECT date, weight_kg, reps FROM v_sets WHERE exercise_id = ? AND plates IS NULL AND type != 'WARMUP' AND reps > 0 "
+                           "AND weight_kg IS NOT NULL ORDER BY weight_kg, reps DESC, date DESC LIMIT 1", (ex["id"],)).fetchone()
+        if least:
+            print(f"Least assistance {fmt(least['weight_kg'])} kg x {least['reps']} on {least['date']}")
+    elif tr == "WEIGHT_REPS":
+        b = db.execute("SELECT date, weight_kg, reps, straight_reps, e1rm_kg FROM v_sets WHERE exercise_id = ? AND plates IS NULL AND type != 'WARMUP' "
+                       "AND e1rm_kg IS NOT NULL ORDER BY e1rm_kg DESC LIMIT 1", (ex["id"],)).fetchone()
+        h = db.execute("SELECT date, weight_kg, reps FROM v_sets WHERE exercise_id = ? AND plates IS NULL AND type != 'WARMUP' AND reps > 0 "
+                       "ORDER BY weight_kg DESC, reps DESC LIMIT 1", (ex["id"],)).fetchone()
         if b:
             rp = f", {b['straight_reps']} straight + rest-pause" if b["straight_reps"] != b["reps"] else ""
             print(f"Best e1RM {fmt(b['e1rm_kg'])} kg ({fmt(b['weight_kg'])} x {b['reps']}{rp}, on {b['date']}); "
@@ -720,30 +742,38 @@ def to_ms(value, tz: ZoneInfo):
     return value
 
 
-def times_to_ms(edit: dict, tz: ZoneInfo) -> dict:
+def times_to_ms(edit: dict, tz: ZoneInfo | None) -> dict:
     for rows in (edit.get("upserts") or {}).values():
         for row in rows if isinstance(rows, list) else []:
             for k in list(row) if isinstance(row, dict) else []:
                 if k.endswith("_at"):
+                    if tz is None and isinstance(row[k], str) and TIME_TEXT.match(row[k]):
+                        die(f"can't convert {k} '{row[k]}': your time zone isn't known. Get a copy of the data first (`fetch`), or give epoch milliseconds")
                     row[k] = to_ms(row[k], tz)
     return edit
 
 
-def user_tz() -> ZoneInfo:
+def user_tz() -> ZoneInfo | None:
+    """The user's time zone, or None when there's no copy to read it from. Never guessed: it would shift saved times."""
     try:
         db = ensure(argparse.Namespace(offline=CACHE.exists()))
-        return ZoneInfo(meta(db).get("timezone") or "UTC")
     except SystemExit:
-        return ZoneInfo("UTC")
+        return None
+    name = meta(db).get("timezone")
+    return ZoneInfo(name) if name else None
 
 
-def show_value(k: str, v, tz: ZoneInfo) -> str:
+def show_time(ms: int, tz: ZoneInfo | None) -> str:
+    return f"{local(ms, tz or timezone.utc):%Y-%m-%d %H:%M}" + ("" if tz else " UTC")
+
+
+def show_value(k: str, v, tz: ZoneInfo | None) -> str:
     if k.endswith("_at") and isinstance(v, int):
-        return local(v, tz).strftime("%Y-%m-%d %H:%M")
+        return show_time(v, tz)
     return json.dumps(v, ensure_ascii=False) if isinstance(v, str) else fmt(v) if v is not None else "null"
 
 
-def print_changes(changes: list, tz: ZoneInfo):
+def print_changes(changes: list, tz: ZoneInfo | None):
     if not changes:
         print("nothing to change (the rows already hold these values)")
         return
@@ -818,13 +848,13 @@ def cmd_edits(args):
     tz = user_tz()
     if args.id is not None:
         e = api("GET", f"/api/edits?id={args.id}")["edit"]
-        print(f"edit {e['id']} at {local(e['at'], tz):%Y-%m-%d %H:%M}: {e['note'] or '(no note)'}")
+        print(f"edit {e['id']} at {show_time(e['at'], tz)}: {e['note'] or '(no note)'}")
         if e.get("undone_by"):
             print(f"undone by edit {e['undone_by']}")
         print_changes(e["changes"], tz)
         return
     rows = api("GET", f"/api/edits?limit={args.limit}")["edits"]
-    table([{"id": r["id"], "when": local(r["at"], tz).strftime("%Y-%m-%d %H:%M"), "rows": r["rows"], "note": r["note"],
+    table([{"id": r["id"], "when": show_time(r["at"], tz), "rows": r["rows"], "note": r["note"],
             "undo_of": r["undo_of"], "undone_by": r["undone_by"]} for r in rows],
           ["id", "when", "rows", "note", "undo_of", "undone_by"])
 

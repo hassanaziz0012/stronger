@@ -1,12 +1,17 @@
 import type { Workout, WorkoutSet } from '../api';
-import { liftedKg, formatCompact, formatDate, formatDurationShort, formatSet, formatTime, fromKg, groupByExercise, oneRm, unitLabel, workoutMs } from '../format';
+import { liftedKg, formatCompact, formatDate, formatDurationShort, formatSet, formatTime, fromKg, groupByExercise, load, oneRm, unitLabel, workoutMs } from '../format';
 import { Icon } from '../icons';
 import { Link, useApp } from '../ui';
 
-/** The best set to show for an exercise: heaviest est. 1RM, else most reps/time/distance. */
-export function bestSet(sets: WorkoutSet[]): WorkoutSet | undefined {
+/** The best set to show for an exercise: heaviest est. 1RM, else most reps/time/distance. Assisted: least help, then most reps. */
+export function bestSet(sets: WorkoutSet[], equipment?: string): WorkoutSet | undefined {
   const work = sets.filter((s) => s.type !== 'WARMUP');
   const pool = work.length ? work : sets;
+  if (equipment === 'ASSISTED_BODYWEIGHT') {
+    // A set with no reps wasn't done, however little help it had.
+    const done = pool.filter((s) => (s.reps ?? 0) > 0);
+    return (done.length ? done : pool).slice().sort((a, b) => (load(a) ?? 0) - (load(b) ?? 0) || (b.reps ?? 0) - (a.reps ?? 0))[0];
+  }
   const score = (s: WorkoutSet) => oneRm(s) * 1e6 + (s.distance_km ?? 0) * 1e4 + (s.seconds ?? 0) + (s.reps ?? 0);
   return pool.reduce<WorkoutSet | undefined>((b, s) => (!b || score(s) > score(b) ? s : b), undefined);
 }
@@ -34,7 +39,7 @@ export function WorkoutCard({ workout, sets }: { workout: Workout; sets: Workout
         <tbody>
           {groups.slice(0, 6).map((g) => {
             const e = exercises.get(g.exerciseId);
-            const best = bestSet(g.sets);
+            const best = bestSet(g.sets, e?.equipment);
             return (
               <tr key={g.index}>
                 <td>{g.sets.length} × {e?.name ?? 'Unknown exercise'}</td>

@@ -175,7 +175,9 @@ jobs:
           printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$ks"
           mkdir -p app/build/outputs/apk/release
           apksigner=$(ls -d "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
+          # The schemes Gradle's own signing uses for this app.
           "$apksigner" sign --ks "$ks" --ks-key-alias "$KEY_ALIAS" --ks-pass env:STORE_PASSWORD --key-pass env:KEY_PASSWORD \
+            --v2-signing-enabled true --v3-signing-enabled false --v4-signing-enabled false \
             --out app/build/outputs/apk/release/app-release.apk "$RUNNER_TEMP/apk/app-release.apk"
           rm "$ks"
           echo "VERSION=${TAG#v}" >> "$GITHUB_ENV"

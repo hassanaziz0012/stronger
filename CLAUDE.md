@@ -11,7 +11,7 @@ scripts/check.sh            # schema guard, unit tests, debug build
 scripts/screenshot.sh --help # a PNG of any screen on made-up data, no phone needed (works in cloud sessions)
 scripts/release.sh --help   # tests, release build, install and launch on the phone; --publish bumps the version, commits, tags, pushes and creates the GitHub release (needs a clean tree, so commit first)
 scripts/release.sh --publish --ci # the same release built and tagged on GitHub, by pushing master only: use this in cloud sessions (they can't push tags) and on the laptop
-scripts/ship.sh "Title" # ships a finished branch (check, push, PR against `master`, wait about 20 min for GitHub's checks, squash-merge)
+scripts/ship.sh "Title" # ships a finished branch (check, push, PR against `master`, wait about 5 min for GitHub's checks, squash-merge)
 ```
 
 If `adb devices` shows nothing, ask the user to reconnect. For on-device UI checks, use the `device-tester` agent (Haiku).

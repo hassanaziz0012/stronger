@@ -40,6 +40,7 @@ runs:
           app/build
           ~/.gradle/caches/*/cc-keystore
           ~/.gradle/caches/*/dependencies-accessors
+          ~/.gradle/caches/*/kotlin-dsl
         key: state-${{ inputs.variant }}-${{ hashFiles('gradle/**', 'gradle.properties', 'settings.gradle.kts', 'build.gradle.kts', '.github/actions/build-apk/**') }}-${{ github.run_id }}-${{ github.run_attempt }}
         restore-keys: state-${{ inputs.variant }}-${{ hashFiles('gradle/**', 'gradle.properties', 'settings.gradle.kts', 'build.gradle.kts', '.github/actions/build-apk/**') }}-
     # All of the machine for one build. R8 runs last in the JVM that compiled the Kotlin code, so there
@@ -77,4 +78,5 @@ runs:
           app/build
           ~/.gradle/caches/*/cc-keystore
           ~/.gradle/caches/*/dependencies-accessors
+          ~/.gradle/caches/*/kotlin-dsl
         key: ${{ steps.state.outputs.cache-primary-key }}

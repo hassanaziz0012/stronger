@@ -20,4 +20,4 @@ appId: ${APP_ID}
           optional: true
       - extendedWaitUntil:
           visible: "Files in Downloads"
-          timeout: 4000
+          timeout: 2500

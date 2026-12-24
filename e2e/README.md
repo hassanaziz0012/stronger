@@ -39,10 +39,13 @@ printed and appended to the job summary.
 e2e/
   run.sh      the runner (device guard, fresh install, logcat, JUnit, artifacts, summary)
   lib.sh      adb_, fresh_app, put_seed, flow, worker_start/stop, api, wait_until, expect_*
+  lib-cloud.sh   helpers for the cloud sync tests (9, 20, 25): connect the app, read the server
+  proxy.py    stands between the phone and the Worker and fails sync uploads on demand
   shared/     the repeated steps, as sub-flows
   flows/      NN-name.yaml (Maestro) and optionally NN-name.sh
   durations.txt  how long each test takes, to share them out evenly
-  seed.py     writes a version 3 backup; scenarios in seeds/
+  seed.py     writes a version 3 backup
+  seeds/      the seed scenarios it loads
 ```
 
 ## Adding a test
@@ -76,9 +79,12 @@ e2e/
 | `shared/go-to-settings.yaml` | — | Profile → Settings |
 | `shared/restore-seed.yaml` | — | Settings → *Restore a backup* → the real file picker → *Downloads* → `stronger-seed.json` → confirm → waits for *Restored* |
 
-`EXERCISE` is a Maestro text selector, which is a **full-match regex**. Escape regex characters:
-in YAML write `'Bench Press \(Barbell\)'`; in a `.sh` use `"$(rx 'Bench Press (Barbell)')"`.
-`SEARCH` is the plain text typed into the picker's search box to narrow the list.
+`EXERCISE` is a Maestro text selector, which is a **full-match regex** (it matches
+`contentDescription` too). Escape regex characters: in single-quoted YAML, so the backslash
+survives, write `'Bench Press \(Barbell\)'`; in a `.sh` use `"$(rx 'Bench Press (Barbell)')"`.
+`SEARCH` is the plain text typed into the picker's search box to narrow the list. Make it only
+part of the name (`Bench Press (Barbel`): if it equals the full name, `tapOn` hits the search box,
+not the row.
 
 ```yaml
 - runFlow:
@@ -119,22 +125,17 @@ For `.sh` tests (all shell helpers run against `adb -s "$E2E_SERIAL"` only):
 
 - Maestro's `launchApp` grants every permission. A test about a permission prompt starts the app
   with `app_start` instead (test 24).
-- When a picker search equals the exercise's full name, `tapOn` hits the search box, not the row.
-  Search for part of it, e.g. `Bench Press (Barbel`.
 - After a tick, the rest toolbar covers the bottom of the live workout. Fill in lower sets first.
   "Skip" is on it and on the effort row, so detect a rest by `\+15`.
 - `restore-seed.yaml` ends on Settings, which has no tab bar: go `back` first.
 - Reading a countdown twice on a slow emulator can take 15 s: count the time that passed (test 10).
 - The CI runner has no `rg`; use `grep` in scripts that run there.
-- The text of an extended floating button isn't in the hierarchy; tap it by position.
-
 - Only emulators. `run.sh` aborts unless the serial starts with `emulator-` and
   `ro.kernel.qemu` is 1. Never run any of this against the Pixel.
 - Never run `npm run migrate`, `npm run deploy` or anything with `--remote`; `worker_start` uses
   only `--local` and its own `--persist-to` directory. Never read `cloud/.secrets`.
-- Maestro text selectors are full-match regexes and match `contentDescription` too. Parentheses
-  in exercise names must be escaped (`Bench Press \(Barbell\)`). Shared flows pass the escape
-  through single-quoted YAML so the backslash survives.
+- Never run an emulator on the user's computer, which can't handle one, or work around anything
+  there that blocks it: check the phone tests on GitHub. Tests 21 and 22 need no emulator.
 - The tick button's description is `Complete <exercise> set <n>` and `Mark <exercise> set <n> not
   done` once ticked; the number cells are `<exercise> set <n> weight` / `... reps`.
 - A blank set can't be ticked with no history to fill it from: type the numbers first.
@@ -147,11 +148,10 @@ For `.sh` tests (all shell helpers run against `adb -s "$E2E_SERIAL"` only):
 - Restore goes through the real Android file picker: the picker opens on Recent, so the flow
   opens the roots drawer (`Show roots`) and taps `Downloads`.
 - The restore result is a dialog titled `Restored` with an `OK` button (not a toast).
-- The exercise picker's *Add 1 exercise* button is an `ExtendedFloatingActionButton` whose text is
-  missing from the accessibility hierarchy, so `add-exercise.yaml` hides the keyboard and taps
-  the bottom-right corner (`76%,92%`) by position.
+- The text of an extended floating button isn't in the accessibility hierarchy. So for the
+  exercise picker's *Add 1 exercise*, `add-exercise.yaml` hides the keyboard and taps the
+  bottom-right corner (`76%,92%`) by position.
 - Default `worker_start` creates `cloud/dist/index.html` if the web app hasn't been built
   (`dist/` is gitignored); tests 21 and 22 need the real `npm run build`.
 - Animations are disabled on the emulator by the workflow and `run.sh`, but clocks tick forever,
   so wait on text, never on idle.
-- `e2e/out/` is not gitignored; on CI it goes to `$RUNNER_TEMP/e2e-out`. Clean it up locally.

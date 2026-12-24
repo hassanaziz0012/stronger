@@ -16,7 +16,7 @@
 #                        They go into CHANGELOG.md and the GitHub release, where the app's
 #                        Settings > Changelog reads them (it shows the part above the changelog-end marker).
 #   --notes-file FILE    release notes from a file.
-#   --draft              create the GitHub release as a draft.
+#   --draft              create the GitHub release as a draft. Not with --ci.
 #   --ci                 with --publish: bump, commit, tag and push only. The tag starts the
 #                        Release workflow (.github/workflows/release.yml), which builds, signs and
 #                        publishes on GitHub. For machines without the signing key, like cloud agents.
@@ -27,6 +27,9 @@
 #   --no-e2e             with --publish: don't wait for a green E2E run of this commit on GitHub.
 #   --need-device        fail when no phone is reachable (default: warn and carry on).
 #   --dry-run            print what --publish would do after the build, without committing or pushing.
+#
+# --publish releases from the default branch only, level with origin (a --dry-run works anywhere).
+# It fetches first, which turns a shallow clone into a full one.
 #
 # The APK is signed with the release key from keystore.properties when that file exists, and with
 # the debug key otherwise (see app/build.gradle.kts). Either way it must match the key of the copy
@@ -74,10 +77,26 @@ new_name=$old_name
 
 # ---- Checks before anything slow ----
 [ $ci = 1 ] && [ $publish = 0 ] && die "--ci needs --publish"
+[ $ci = 1 ] && [ $draft = 1 ] && die "--draft doesn't work with --ci: the Release workflow publishes the release"
 if [ $publish = 1 ]; then
   [ $ci = 1 ] || command -v gh >/dev/null || die "gh is not installed"
   [ $ci = 1 ] || gh auth status >/dev/null 2>&1 || die "gh is not logged in (gh auth login); checked now so a release can't fail after the tag is pushed"
   [ -z "$(git status --porcelain)" ] || die "working tree is not clean; commit first"
+  default=$(git ls-remote --symref origin HEAD | sed -n 's|^ref: refs/heads/\(.*\)\tHEAD$|\1|p') && [ -n "$default" ] \
+    || die "can't find origin's default branch"
+  # Cloud sessions have shallow, single-branch clones: name the branch to fetch, and get the whole
+  # history so the last release tag can be reached.
+  deepen=()
+  [ "$(git rev-parse --is-shallow-repository)" = true ] && deepen=(--unshallow)
+  git fetch -q --tags ${deepen[@]+"${deepen[@]}"} origin "+refs/heads/$default:refs/remotes/origin/$default" || die "git fetch failed"
+  if [ $dry = 0 ]; then
+    [ "$(git rev-parse --abbrev-ref HEAD)" = "$default" ] \
+      || die "not on $default: release from it (git switch $default, or git switch -c $default --no-track origin/$default)"
+    [ "$(git rev-parse HEAD)" = "$(git rev-parse "refs/remotes/origin/$default")" ] \
+      || die "$default is not level with origin/$default: pull, or get your commits merged, first"
+  fi
+  last_tag=$(git describe --tags --abbrev=0 --match 'v*' 2>/dev/null || true)
+  [ -n "$last_tag$notes$notes_file" ] || die "no earlier release tag found, so the notes can't be built from the commits: pass --notes or --notes-file"
   if [ -z "$version" ]; then
     IFS=. read -r major minor patch <<<"$old_name"
     case "$bump" in
@@ -89,6 +108,8 @@ if [ $publish = 1 ]; then
   fi
   [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "version must look like 1.2.3"
   git rev-parse -q --verify "refs/tags/v$version" >/dev/null && die "tag v$version already exists"
+  remote_tag=$(git ls-remote --tags origin "refs/tags/v$version") || die "can't check origin for tag v$version"
+  [ -z "$remote_tag" ] || die "tag v$version already exists on origin"
   # The end-to-end tests must have passed on this commit. With --ci the Release workflow runs them itself.
   # That run takes a minute when the merged pull request already passed with the same files.
   if [ $e2e = 1 ] && [ $ci = 0 ] && [ $dry = 0 ]; then
@@ -106,12 +127,16 @@ if [ $publish = 1 ]; then
 fi
 
 # ---- Build ----
-# With --ci the build runs on GitHub; only the schema check runs here.
-if [ $ci = 1 ]; then
-  scripts/schema-guard.sh || die "Room schema check failed"
-else
 # An entity changed without a Room version bump shows up as a modified existing schema file.
-scripts/schema-guard.sh || die "Room schema check failed"
+# When publishing, compare with the last release too.
+schema_guard() {
+  local args=()
+  [ $publish = 1 ] && args=(--release)
+  scripts/schema-guard.sh ${args[@]+"${args[@]}"} || die "Room schema check failed"
+}
+schema_guard
+# With --ci the build runs on GitHub; only the schema check runs here.
+if [ $ci = 0 ]; then
 export JAVA_HOME=${JAVA_HOME:-/usr/lib/jvm/java-21-openjdk}
 tasks=(assembleRelease)
 [ $tests = 1 ] && tasks=(testDebugUnitTest "${tasks[@]}")
@@ -128,6 +153,8 @@ if ! flock "$lock" ./gradlew "${tasks[@]}" --no-daemon -Dorg.gradle.jvmargs=-Xmx
   die "build failed"
 fi
 rm -f "$log"
+# Again: the build is what rewrites the schema files.
+schema_guard
 say "built $apk ($(du -h "$apk" | cut -f1))"
 fi
 
@@ -166,7 +193,6 @@ fi
 # ---- GitHub ----
 branch=$(git rev-parse --abbrev-ref HEAD)
 if [ $publish = 1 ]; then
-  last_tag=$(git describe --tags --abbrev=0 2>/dev/null || true)
   if [ -n "$notes_file" ]; then
     notes=$(cat "$notes_file")
   elif [ -z "$notes" ]; then
@@ -196,7 +222,8 @@ $notes
   trap - EXIT
   git tag "v$new_name"
   say "pushing $branch and v$new_name"
-  git push -q origin "$branch" "v$new_name" || die "push failed after tagging: fix the remote, then run: git push origin $branch v$new_name && gh release create v$new_name <apk> (the local tag v$new_name and version commit are kept)"
+  # Atomic: a rejected branch must not leave the tag behind, since the tag alone starts the Release workflow.
+  git push -q --atomic origin "$branch" "v$new_name" || die "push failed, so nothing was pushed; the version commit and tag v$new_name are only local. If $branch moved on origin, undo them (git tag -d v$new_name && git reset --hard HEAD~1), pull and run again; otherwise fix the cause and run: git push --atomic origin $branch v$new_name$([ $ci = 1 ] || echo " && gh release create v$new_name <apk>")"
   if [ $ci = 1 ]; then
     say "pushed v$new_name: the Release workflow on GitHub builds, signs and publishes stronger-$new_name.apk"
     say "done: $new_name"

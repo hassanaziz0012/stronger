@@ -1,14 +1,13 @@
 # End-to-end test plan
 
-Status: built. All 24 tests exist in `e2e/flows/` and `cloud/e2e/`, and run on GitHub ([E2E workflow](.github/workflows/e2e.yml)). How to run and write them: [e2e/README.md](e2e/README.md). This file is the plan they came from, written from an audit of the app, the cloud Worker, the web app and the release scripts at version 1.0.7.
+Status: built. All 25 tests (the 24 below, plus 25, the second half of test 20) exist in `e2e/flows/` and `cloud/e2e/`, and run on GitHub ([E2E workflow](.github/workflows/e2e.yml)). How to run and write them: [e2e/README.md](e2e/README.md). This file is the plan they came from, written from an audit of the app, the cloud Worker, the web app and the release scripts at version 1.0.7.
 
-The goal is 24 tests that each act out something you really do with Stronger, from the outside, the way you would. They should break when the app breaks, and stay quiet when the code is merely rearranged.
+The goal is a small set of tests that each act out something you really do with Stronger, from the outside, the way you would. They should break when the app breaks, and stay quiet when the code is merely rearranged.
 
 - [The approach](#the-approach)
 - [The tests](#the-tests)
 - [Left out on purpose](#left-out-on-purpose)
 - [Problems found during the audit](#problems-found-during-the-audit)
-- [For the agent building this](#for-the-agent-building-this)
 
 ## The approach
 
@@ -166,78 +165,3 @@ Found by reading the code. All four are fixed.
 2. **`scripts/ship.sh` merges straight away.** *Fixed: it waits for the E2E workflow.* It opens the pull request and merges it in the same run, so tests on GitHub would finish too late to stop anything. It needs to wait for the checks first.
 3. **A release doesn't wait for GitHub's tests either.** *Fixed: `release.sh --publish` waits for the commit's run, and `release.yml` runs the tests itself.* `scripts/release.sh --publish` from your computer publishes directly, and `release.yml` runs only unit tests. Both should require a passing end-to-end run on that commit.
 4. **Weight and reps boxes have no labels.** *Fixed.* Tests can't tell them apart, and neither can a screen reader. Adding labels fixes both.
-
-## For the agent building this
-
-### Safety rules
-
-- **Never run these tests on the Pixel 9.** Several wipe the app's data, and that phone holds the real workout history.
-- Give the test build its own app id, `app.stronger.e2e`, so a flow can't reach the real app by accident. Tests 8 and 23 need the real id, so their script must refuse any device that isn't an emulator.
-- Never run `npm run migrate` or `npm run deploy` from a test. Both touch the live database. Use `wrangler d1 migrations apply stronger --local`.
-- Never read `cloud/.secrets`. Tests use made-up tokens.
-- Don't work around the hook that blocks emulators on this computer. Emulator tests are checked on GitHub only. Tests 21 and 22 can run locally.
-
-### Build the foundation first, with one agent
-
-Don't start other agents until test 1 passes on GitHub three times in a row.
-
-1. **Build type `e2e`** in `app/build.gradle.kts`: based on `release` (so R8 stays on), debug-signed, id suffix `.e2e`, with plain http allowed to `10.0.2.2` only. `CloudSync.urlProblem` also rejects `http://`, so it needs a matching exception in this build type only.
-2. **Labels** on the number boxes, such as "Set 1 weight" and "Set 1 reps", and on the tick button, such as "Complete set 1". `NumberCell` in `ExerciseBlock.kt` has none, and every tick button currently reads "Complete set". The exercise name should be part of the label or the row, because set numbers repeat between exercises.
-3. **Seed script** `e2e/seed.py`: writes a version 3 backup (the `Backup` class in `ImportExport.kt`) with dates relative to today. One base history plus small options per test. Restore replaces the whole exercise library, so include every exercise a test needs.
-4. **Shared flows** for the repeated parts: fresh start, restore a seed through the file picker, add an exercise, log a set, finish.
-5. **`stronger.py` overrides** for the server address, tokens and cache from environment variables, with `http://` accepted for localhost only. It currently insists on https and `cloud/.secrets`.
-6. **Workflow** `.github/workflows/e2e.yml`: on pull requests, pushes to `master`, calls from `release.yml`, and by hand with the name of one flow to run. Pin the Maestro version. Upload screenshots, logcat and the JUnit report when something fails.
-
-Suggested layout:
-
-```
-e2e/
-  flows/      one YAML file per phone test, named 01-first-workout.yaml and so on
-  shared/     the repeated steps
-  seed.py     makes backup files
-  run.sh      starts the Worker, installs the app, runs flows (emulators only)
-cloud/e2e/    tests 21 and 22
-```
-
-### Then split the work
-
-| Batch | Tests | Notes |
-|---|---|---|
-| A | 2, 3, 4, 17 | Live workout |
-| B | 5, 13, 14, 15 | Templates and exercises |
-| C | 6, 7, 16, 18, 19 | Seeded history |
-| D | 10, 11, 12 | Timers and targets |
-| E | 9, 20 | Local Worker in the emulator job |
-| F | 21, 22 | No emulator, can start right away once item 5 is done |
-| G | 8, 23, 24 | Installs and system screens. Do these last |
-
-Each agent works on its own branch and adds only its own flow files. Changes to shared files, the seed script or app code go through the orchestrator.
-
-After the batches, make the tests matter: have `ship.sh` wait for the checks, and have releases require them (problems 2 and 3).
-
-### A test is done when
-
-- It passes three times in a row on GitHub.
-- It has been seen to fail: break the feature on a scratch branch and confirm the test goes red.
-- It has no fixed sleeps. Wait for something to appear, with a timeout.
-- It sets up its own data and doesn't depend on another test running first.
-- If it finds a real bug, the bug is reported to the orchestrator. Never weaken the check to get a pass.
-
-### Things that will trip you up
-
-- **Notification permission** is requested each time the live workout opens. Grant it at launch.
-- **Ticking an empty set does nothing** when there's no history or target to fill it from. Type the numbers first.
-- **A first-ever session earns no trophies**, because there's nothing to beat.
-- **Default workout names are replaced on finish** with what was trained, such as "Chest". Type a name if you need to find it later.
-- **Clocks and progress animations never stop.** Wait for specific text, not for the screen to settle.
-- **The same words appear more than once**, such as "Finish" on the toolbar and in the dialog, or an exercise under both "Recent" and "All exercises". Search first, then pick.
-- **Sync starts about 3 seconds after a change.** Poll the server for the result.
-- **The web app needs `npm run build`** before the local Worker can serve it.
-- **Maestro has no drag command and no "open notifications" command.** Skip drags, and open the shade with a swipe from the top or `adb shell cmd statusbar expand-notifications` from the script.
-
-### Not yet proven
-
-- Which emulator image works best. Try Android 16 (API 36) with Google APIs first, and fall back to 35.
-- How long a full run takes. Measure it after the foundation, then settle the groups above.
-- Whether Maestro can operate Android's file picker reliably. If not, use `adb root` on the emulator to put the seed in place, but keep the real picker in test 7.
-- Whether notification buttons can be tapped reliably on the chosen image.

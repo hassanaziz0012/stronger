@@ -235,6 +235,8 @@ run_one() {
 
 trap maestro_stop EXIT
 warm_up
+# The first start of wrangler (tests 9, 20 and 25) takes 10 s, later ones less.
+case " ${ids[*]} " in *" 09 "* | *" 20 "* | *" 25 "*) E2E_TEST_OUT="$E2E_OUT" worker_start && worker_stop || true ;; esac
 # On GitHub the emulator starts while the APKs are still being built.
 if [ -n "${E2E_WAIT_FOR:-}" ]; then
   "$E2E_WAIT_FOR" "${ids[@]}" || die "no APKs to test"

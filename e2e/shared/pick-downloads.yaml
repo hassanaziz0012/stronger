@@ -15,9 +15,11 @@ appId: ${APP_ID}
           optional: true
       - waitForAnimationToEnd:
           timeout: 2000
+      # The drawer's entry. When the picker opens in Downloads, that is its title too.
       - tapOn:
+          id: "android:id/title"
           text: "Downloads"
           optional: true
       - extendedWaitUntil:
           visible: "Files in Downloads"
-          timeout: 2500
+          timeout: 4000

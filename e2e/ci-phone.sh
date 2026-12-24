@@ -7,7 +7,6 @@
 set -euo pipefail
 [ "${GITHUB_ACTIONS:-}" = true ] || { echo "ci-phone.sh is for GitHub's runners" >&2; exit 1; }
 cd "$(dirname "$0")/.."
-tests=("$@")
 
 say() { echo "[${SECONDS}s] $*"; }
 sdk=$ANDROID_HOME
@@ -36,18 +35,9 @@ emulator() {
   "$tools/sdkmanager" --install emulator platform-tools "$image" >/dev/null
   say "system image installed"
   echo no | "$tools/avdmanager" create avd -n e2e -k "$image" -d pixel_7 >/dev/null
-  local config=$ANDROID_AVD_HOME/e2e.avd/config.ini
-  # All the cores the runner has.
-  printf 'hw.cpu.ncore=4\nhw.ramSize=4096\n' >> "$config"
-  # The runner has no graphics card, so every pixel costs time. Half the Pixel 7's 1080x2400 at half its
-  # 420 dpi lays the app out the same, in the same dp. Test 19 keeps the real size: people look at its screenshots.
-  case " ${tests[*]} " in
-    *" 19 "*) ;;
-    *)
-      sed -i '/^hw\.lcd\./d; /^skin\./d; /^showDeviceFrame/d' "$config"
-      printf 'hw.lcd.width=540\nhw.lcd.height=1200\nhw.lcd.density=210\n' >> "$config"
-      ;;
-  esac
+  # All the cores the runner has. The screen stays the real size: a smaller one saves only a few seconds a
+  # test, and the status bar, fixed in pixels, then takes more room.
+  printf 'hw.cpu.ncore=4\nhw.ramSize=4096\n' >> "$ANDROID_AVD_HOME/e2e.avd/config.ini"
   nohup "$sdk/emulator/emulator" -port 5554 -avd e2e -no-window -no-audio -no-boot-anim -no-snapshot -no-metrics \
     -gpu swiftshader_indirect -camera-back none -camera-front none > "$RUNNER_TEMP/emulator.log" 2>&1 &
   adb=$sdk/platform-tools/adb
@@ -57,7 +47,7 @@ emulator() {
     sleep 1
   done
   "$adb" -s emulator-5554 shell input keyevent 82 # unlock
-  say "the emulator is up: $("$adb" -s emulator-5554 shell 'wm size; wm density' | tr -s '\r\n' ' ')"
+  say "the emulator is up"
 }
 
 export ANDROID_AVD_HOME=$HOME/.android/avd

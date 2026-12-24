@@ -10,7 +10,7 @@ cd "$(dirname "$0")/.."
 
 say() { echo "[${SECONDS}s] $*"; }
 sdk=$ANDROID_HOME
-image='system-images;android-35;google_apis;x86_64'
+image="system-images;android-35;${E2E_IMAGE:-default};x86_64"
 tools=$(dirname "$(ls "$sdk"/cmdline-tools/*/bin/sdkmanager | sort -V | tail -1)")
 
 maestro() {
@@ -58,4 +58,5 @@ mkdir -p "$ANDROID_AVD_HOME"
 maestro & jobs=($!)
 emulator & jobs+=($!)
 case " $* " in *" 09 "* | *" 20 "* | *" 25 "*) worker & jobs+=($!) ;; esac
+nohup vmstat -t 2 > "$RUNNER_TEMP/vmstat.log" 2>&1 & # TEMP
 for job in "${jobs[@]}"; do wait "$job"; done

@@ -1,5 +1,17 @@
 package app.stronger.ui.workout
 
+import androidx.compose.material.icons.filled.OpenInFull
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.runtime.derivedStateOf
+import app.stronger.data.AppJson
+import android.os.Bundle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.withResumed
+import androidx.lifecycle.createSavedStateHandle
+import androidx.lifecycle.SavedStateHandle
 import app.stronger.data.DEFAULT_POOL_DRAW
 import app.stronger.data.drawAnother
 import app.stronger.data.poolLeft
@@ -140,7 +152,7 @@ import app.stronger.ui.formatSeconds
 import app.stronger.ui.formatWeightWithUnit
 import app.stronger.ui.clean
 import app.stronger.ui.exercises.ExercisePickerDialog
-import app.stronger.ui.rememberNow
+import app.stronger.ui.rememberClock
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -164,7 +176,7 @@ sealed interface EditorMode {
 }
 
 /** Editing state for templates and past workouts; the live workout uses [app.stronger.data.ActiveWorkout]. */
-class LocalEditor(private val repo: Repository, private val mode: EditorMode) : ViewModel(), SessionStore {
+class LocalEditor(private val repo: Repository, private val mode: EditorMode, saved: SavedStateHandle) : ViewModel(), SessionStore {
     private val _session = MutableStateFlow<Session?>(null)
     override val session: StateFlow<Session?> = _session.asStateFlow()
     private val _endedAt = MutableStateFlow(0L)
@@ -174,7 +186,19 @@ class LocalEditor(private val repo: Repository, private val mode: EditorMode) : 
     fun setEndedAt(at: Long) { _endedAt.value = at }
 
     init {
-        viewModelScope.launch {
+        // Encoded only when Android saves the screen, so an edit survives the app being closed in the background.
+        saved.setSavedStateProvider(K_DRAFT) {
+            Bundle().apply {
+                _session.value?.let { putString(K_SESSION, AppJson.encodeToString(it)) }
+                putLong(K_ENDED_AT, _endedAt.value)
+            }
+        }
+        val draft = saved.get<Bundle>(K_DRAFT)
+        val edited = draft?.getString(K_SESSION)?.let { runCatching { AppJson.decodeFromString<Session>(it) }.getOrNull() }
+        if (edited != null) {
+            _endedAt.value = draft.getLong(K_ENDED_AT)
+            _session.value = edited
+        } else viewModelScope.launch {
             _session.value = when (mode) {
                 is EditorMode.Template -> repo.template(mode.id)?.let { t ->
                     repo.sessionFromTemplate(t).copy(templateId = t.id)
@@ -204,12 +228,18 @@ class LocalEditor(private val repo: Repository, private val mode: EditorMode) : 
             EditorMode.Live -> Unit
         }
     }
+
+    private companion object {
+        const val K_DRAFT = "draft"
+        const val K_SESSION = "session"
+        const val K_ENDED_AT = "endedAt"
+    }
 }
 
 @Composable
 fun SessionEditorRoute(mode: EditorMode, nav: Nav) {
     val c = LocalContext.current.container
-    val store: SessionStore = if (mode == EditorMode.Live) c.active else viewModel(key = mode.toString()) { LocalEditor(c.repo, mode) }
+    val store: SessionStore = if (mode == EditorMode.Live) c.active else viewModel(key = mode.toString()) { LocalEditor(c.repo, mode, createSavedStateHandle()) }
     val session by store.session.collectAsStateWithLifecycle()
     val exercises by c.repo.exerciseIndex.collectAsStateWithLifecycle(emptyMap())
     val settings by c.settings.settings.collectAsStateWithLifecycle(AppSettings())
@@ -230,6 +260,12 @@ fun SessionEditorRoute(mode: EditorMode, nav: Nav) {
             }
         }
     }
+    // Finished or discarded from a newer copy of this screen: nothing to show here, so leave once it's back on top.
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(mode == EditorMode.Live && session == null) {
+        if (mode == EditorMode.Live && session == null) lifecycle.withResumed { nav.back() }
+    }
+    var saving by remember { mutableStateOf(false) }
     val s = session ?: return
     SessionEditorScreen(
         mode = mode,
@@ -238,12 +274,15 @@ fun SessionEditorRoute(mode: EditorMode, nav: Nav) {
         exercises = exercises,
         previous = previous,
         settings = settings,
+        saving = saving,
         onClose = { nav.back() },
         onSave = {
-            scope.launch {
+            if (!saving) scope.launch {
                 when (mode) {
                     EditorMode.Live -> c.active.finish()?.let { nav.finished(it.id, it.trimmedMs) }
                     else -> {
+                        // One save per visit: a second tap on a new template would create it twice.
+                        saving = true
                         (store as LocalEditor).save()
                         nav.back()
                     }
@@ -266,6 +305,7 @@ fun SessionEditorScreen(
     exercises: Map<Long, ExerciseEntity>,
     previous: Map<Long, List<SetEntity>>,
     settings: AppSettings,
+    saving: Boolean = false,
     onClose: () -> Unit,
     onSave: () -> Unit,
     onDiscard: () -> Unit,
@@ -302,7 +342,11 @@ fun SessionEditorScreen(
     val pace by (if (live) c.active.pace else remember { MutableStateFlow<Long?>(null) }).collectAsStateWithLifecycle()
     val finishing by (if (live) c.active.finishing else remember { MutableStateFlow(false) }).collectAsStateWithLifecycle()
     val saveFailed by (if (live) c.active.saveFailed else remember { MutableStateFlow(false) }).collectAsStateWithLifecycle()
-    val now = rememberNow()
+    // Read only by the parts that show it, so the rest of the screen isn't redrawn every second.
+    val clock = if (live) rememberClock() else null
+    // The set timer opened up to fill the screen.
+    var timerFocus by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(session.setTimer == null, session.isPaused) { if (session.setTimer == null || session.isPaused) timerFocus = false }
     val finishDrag: (ReorderState) -> Unit = { r ->
         if (r.slot == r.startSlot) reordering = null
         else {
@@ -326,6 +370,7 @@ fun SessionEditorScreen(
 
     if (!live) BackHandler { confirmLeave = true }
 
+    Box(Modifier.fillMaxSize()) {
     Scaffold(
         topBar = {
             TopAppBar(
@@ -337,7 +382,7 @@ fun SessionEditorScreen(
                 title = {
                     when (mode) {
                         EditorMode.Live -> Text(
-                            formatClock(session.elapsedMillis(now) / 1000),
+                            formatClock(session.elapsedMillis(clock!!.value) / 1000),
                             color = if (session.isPaused) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.onSurface,
                             style = MaterialTheme.typography.titleLargeEmphasized.copy(fontFeatureSettings = "tnum"),
                         )
@@ -362,14 +407,15 @@ fun SessionEditorScreen(
                                 if (suspects.isEmpty()) confirmFinish = true
                             }
                         },
-                        enabled = !finishing,
+                        enabled = !finishing && !saving,
                         modifier = Modifier.padding(end = 8.dp),
                         shapes = ButtonDefaults.shapes(),
                     ) { Text(if (live) "Finish" else "Save") }
                 },
             )
         },
-        modifier = Modifier.imePadding(),
+        // Behind the timer's full screen, screen readers shouldn't find any of this.
+        modifier = Modifier.imePadding().then(if (timerFocus) Modifier.clearAndSetSemantics {} else Modifier),
     ) { padding ->
         Box(Modifier.fillMaxSize().padding(top = padding.calculateTopPadding())) {
             LazyColumn(
@@ -386,7 +432,7 @@ fun SessionEditorScreen(
                         modifier = Modifier.padding(horizontal = 8.dp),
                     )
                 }
-                item(key = "header") { SessionHeader(mode, session, store, if (live) session.estimatedEnd(pace, now) else null) }
+                item(key = "header") { SessionHeader(mode, session, store, if (clock != null) session.estimatedEnd(pace, clock.value) else null) }
                 val rows = sectionRows(session, showEmpty = sectionsEditable)
                 items(rows, key = { it.key }) { row ->
                     when (row) {
@@ -514,7 +560,7 @@ fun SessionEditorScreen(
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
             SnackbarHost(snackbar)
-            if (live) {
+            if (clock != null) {
                 // Holds the pause while sliding away, so its clock doesn't jump.
                 var shownPause by remember { mutableStateOf(session.pausedSince) }
                 session.pausedSince?.let { shownPause = it }
@@ -523,14 +569,16 @@ fun SessionEditorScreen(
                     enter = slideInVertically { it } + fadeIn(),
                     exit = slideOutVertically { it } + fadeOut(),
                 ) {
-                    shownPause?.let { PausedToolbar(it, now) }
+                    shownPause?.let { PausedToolbar(it, clock.value) }
                 }
+                val restEndsAt = session.restEndsAt
+                val resting by remember(restEndsAt) { derivedStateOf { restEndsAt != null && restEndsAt > clock.value } }
                 AnimatedVisibility(
-                    session.setTimer == null && session.restEndsAt != null && session.restEndsAt > now,
+                    session.setTimer == null && resting,
                     enter = slideInVertically { it } + fadeIn(),
                     exit = slideOutVertically { it } + fadeOut(),
                 ) {
-                    RestToolbar(session, now)
+                    RestToolbar(session, clock.value)
                 }
                 // Holds the last timer while sliding away, so the toolbar doesn't empty out mid-exit.
                 var shownTimer by remember { mutableStateOf(session.setTimer) }
@@ -544,7 +592,8 @@ fun SessionEditorScreen(
                         val ex = session.exercises.firstOrNull { it.key == t.exKey }
                         val setNumber = ex?.sets?.filter { it.type != SetType.WARMUP }?.indexOfFirst { it.key == t.setKey }?.plus(1) ?: 0
                         SetTimerToolbar(
-                            t, now,
+                            t, clock.value,
+                            onExpand = { focus.clearFocus(); timerFocus = true },
                             title = (ex?.let { exercises[it.exerciseId]?.name } ?: "Set") + if (setNumber > 0) " · set $setNumber" else "",
                         )
                     }
@@ -558,6 +607,30 @@ fun SessionEditorScreen(
                 shownDrag?.let { ReorderList(it, nameOf = { ex -> exercises[ex.exerciseId]?.name ?: "Exercise" }) }
             }
         }
+    }
+
+    // Keeps the last timer while closing, so the view doesn't empty out as it goes.
+    var focused by remember { mutableStateOf<SetTimer?>(null) }
+    session.setTimer?.let { focused = it }
+    val spatial = MaterialTheme.motionScheme.defaultSpatialSpec<Float>()
+    val effects = MaterialTheme.motionScheme.defaultEffectsSpec<Float>()
+    AnimatedVisibility(
+        timerFocus && session.setTimer != null,
+        // Grows out of the timer's card at the bottom, and shrinks back into it.
+        enter = scaleIn(spatial, initialScale = 0.6f, transformOrigin = TransformOrigin(0.5f, 0.95f)) + fadeIn(effects),
+        exit = scaleOut(effects, targetScale = 0.6f, transformOrigin = TransformOrigin(0.5f, 0.95f)) + fadeOut(effects),
+    ) {
+        focused?.let { t ->
+            val ex = session.exercises.firstOrNull { it.key == t.exKey }
+            SetTimerFocus(
+                t, ex,
+                name = ex?.let { exercises[it.exerciseId]?.name } ?: "Set",
+                stepName = ex?.progressionId?.let { c.active.step(it)?.name },
+                countdownSeconds = settings.setCountdownSeconds,
+                onCollapse = { timerFocus = false },
+            )
+        }
+    }
     }
 
     if (picking) {
@@ -782,7 +855,7 @@ private fun WorkoutTimes(session: Session, editor: LocalEditor) {
 
 /** The stopwatch for a duration set: counts up after a short get-ready countdown, toward the set's goal. */
 @Composable
-private fun SetTimerToolbar(timer: SetTimer, now: Long, title: String) {
+private fun SetTimerToolbar(timer: SetTimer, now: Long, title: String, onExpand: () -> Unit) {
     val active = LocalContext.current.container.active
     val elapsed = timer.elapsedMillis(now)
     val ready = elapsed < 0
@@ -799,15 +872,19 @@ private fun SetTimerToolbar(timer: SetTimer, now: Long, title: String) {
         modifier = Modifier.padding(horizontal = 16.dp),
     ) {
         Column(Modifier.padding(horizontal = 12.dp, vertical = 10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(
-                when {
-                    ready -> "Get ready · $title"
-                    timer.paused -> "Paused · $title"
-                    else -> title
-                },
-                style = MaterialTheme.typography.labelLargeEmphasized, maxLines = 1,
-                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    when {
+                        ready -> "Get ready · $title"
+                        timer.paused -> "Paused · $title"
+                        else -> title
+                    },
+                    style = MaterialTheme.typography.labelLargeEmphasized, maxLines = 1,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                IconButton(onClick = onExpand) { Icon(Icons.Filled.OpenInFull, "Full screen timer", Modifier.size(18.dp)) }
+            }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = { active.cancelSetTimer() }) { Icon(Icons.Filled.Close, "Cancel timer") }
                 Row(Modifier.padding(horizontal = 12.dp), verticalAlignment = Alignment.Bottom) {

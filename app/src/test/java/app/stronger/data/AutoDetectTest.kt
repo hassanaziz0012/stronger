@@ -20,6 +20,8 @@ class AutoDetectTest {
         assertEquals("Back & Arms", trainedName(List(9) { BodyPart.BACK } + List(6) { BodyPart.ARMS }))
         assertEquals("Chest, Shoulders & Arms", trainedName(List(8) { BodyPart.CHEST } + List(4) { BodyPart.SHOULDERS } + List(4) { BodyPart.ARMS }))
         assertEquals("Legs", trainedName(List(12) { BodyPart.LEGS }))
+        val six = listOf(BodyPart.CHEST, BodyPart.BACK, BodyPart.SHOULDERS, BodyPart.ARMS, BodyPart.LEGS, BodyPart.CORE)
+        assertEquals("no part has a fifth", "Full Body", trainedName(six.flatMap { p -> List(3) { p } }))
     }
 
     @Test fun aStrayExerciseDoesntMakeTheName() {
@@ -179,5 +181,12 @@ class AutoDetectTest {
         assertNull(s[1].sleepMinutes)
         assertEquals(DayTime.MORNING, s[0].dayTime)
         assertEquals(DayTime.EVENING, s[4].dayTime)
+    }
+
+    @Test fun aLiftNamedAfterACardioOrTimedWordIsNotOne() {
+        for (name in listOf("Walking Lunge", "Walking Lunges", "Farmer Walk", "Farmer's Walk", "Hang Clean", "Hang Power Snatch")) assertEquals(name, null, guessExercise(name, emptyList()).equipment)
+        assertEquals(Equipment.BARBELL, guessExercise("Hang Clean (Barbell)", emptyList()).equipment)
+        assertEquals(Equipment.CARDIO, guessExercise("Walking", emptyList()).equipment)
+        assertEquals(Equipment.DURATION, guessExercise("Dead Hang", emptyList()).equipment)
     }
 }

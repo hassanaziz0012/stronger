@@ -1,5 +1,6 @@
 package app.stronger.ui.exercises
 
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -76,10 +77,11 @@ fun ProgressionsCard(
     onLabelHistory: (Long) -> Unit,
 ) {
     val active = steps.active()
-    var adding by remember { mutableStateOf(false) }
-    var editing by remember { mutableStateOf<ProgressionEntity?>(null) }
-    var removing by remember { mutableStateOf<ProgressionEntity?>(null) }
-    var labelling by remember { mutableStateOf(false) }
+    var adding by rememberSaveable { mutableStateOf(false) }
+    // Steps by id, so an open form survives a rotation.
+    var editing by rememberSaveable { mutableStateOf<Long?>(null) }
+    var removing by rememberSaveable { mutableStateOf<Long?>(null) }
+    var labelling by rememberSaveable { mutableStateOf(false) }
     val goals = e.tracking != TrackingType.DISTANCE_DURATION
 
     Surface(shape = RoundedCornerShape(28.dp), color = MaterialTheme.colorScheme.surfaceContainerLow) {
@@ -117,13 +119,13 @@ fun ProgressionsCard(
                     }
                     StepMenu(
                         canMoveUp = i > 0, canMoveDown = i < active.lastIndex,
-                        onEdit = { editing = p },
+                        onEdit = { editing = p.id },
                         onMove = { by ->
                             val list = active.toMutableList()
                             list.add(i + by, list.removeAt(i))
                             onSave(list + steps.filter { it.isArchived })
                         },
-                        onRemove = { removing = p },
+                        onRemove = { removing = p.id },
                     )
                 }
             }
@@ -143,7 +145,7 @@ fun ProgressionsCard(
             onSave = { name, notes, start, advance -> adding = false; onAdd(name, notes, start, advance) },
         )
     }
-    editing?.let { p ->
+    active.firstOrNull { it.id == editing }?.let { p ->
         StepEditorSheet(
             exercise = e, initial = p, goals = goals, onDismiss = { editing = null },
             onSave = { name, notes, start, advance ->
@@ -152,7 +154,7 @@ fun ProgressionsCard(
             },
         )
     }
-    removing?.let { p ->
+    active.firstOrNull { it.id == removing }?.let { p ->
         AlertDialog(
             onDismissRequest = { removing = null },
             title = { Text("Remove ${p.name}?") },
@@ -185,7 +187,7 @@ private fun StepMenu(canMoveUp: Boolean, canMoveDown: Boolean, onEdit: () -> Uni
 /** Asks which step the workouts logged before the progression existed were done at. */
 @Composable
 private fun LabelHistoryDialog(count: Int, steps: List<ProgressionEntity>, currentId: Long?, onDismiss: () -> Unit, onLabel: (Long) -> Unit) {
-    var pick by remember { mutableStateOf(currentId ?: steps.firstOrNull()?.id) }
+    var pick by rememberSaveable { mutableStateOf(currentId ?: steps.firstOrNull()?.id) }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Which step were your past workouts?") },
@@ -221,10 +223,10 @@ private fun StepEditorSheet(
     onDismiss: () -> Unit,
     onSave: (name: String, notes: String, startGoal: Int?, advanceGoal: Int?) -> Unit,
 ) {
-    var name by remember { mutableStateOf(initial?.name ?: "") }
-    var notes by remember { mutableStateOf(initial?.notes ?: "") }
-    var start by remember { mutableStateOf(initial?.startGoal?.toString() ?: "") }
-    var advance by remember { mutableStateOf(initial?.advanceGoal?.toString() ?: "") }
+    var name by rememberSaveable { mutableStateOf(initial?.name ?: "") }
+    var notes by rememberSaveable { mutableStateOf(initial?.notes ?: "") }
+    var start by rememberSaveable { mutableStateOf(initial?.startGoal?.toString() ?: "") }
+    var advance by rememberSaveable { mutableStateOf(initial?.advanceGoal?.toString() ?: "") }
     val unit = if (exercise.tracking == TrackingType.DURATION) "seconds" else "reps"
     fun parse(s: String) = s.trim().toIntOrNull()?.takeIf { it > 0 }
 

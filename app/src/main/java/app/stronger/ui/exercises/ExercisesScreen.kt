@@ -126,10 +126,10 @@ fun ExercisesScreen(nav: Nav) {
     val exercises by c.repo.exercises.collectAsStateWithLifecycle(emptyList())
     val usage by c.repo.exerciseUsage.collectAsStateWithLifecycle(emptyList<ExerciseUsage>())
     var query by rememberSaveable { mutableStateOf("") }
-    var part by remember { mutableStateOf<BodyPart?>(null) }
+    var part by rememberSaveable { mutableStateOf<BodyPart?>(null) }
     var sort by rememberSaveable { mutableStateOf(Sort.NAME) }
     var sortMenu by remember { mutableStateOf(false) }
-    var creating by remember { mutableStateOf(false) }
+    var creating by rememberSaveable { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val scroll = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     val listState = rememberLazyListState()
@@ -190,12 +190,9 @@ fun ExercisesScreen(nav: Nav) {
                     }
                 }
             }
-            val grouped = sort == Sort.NAME
-            var lastLetter: Char? = null
-            shown.forEach { e ->
-                val letter = e.name.firstOrNull()?.uppercaseChar()?.let { if (it.isLetter()) it else '#' } ?: '#'
-                if (grouped && letter != lastLetter) {
-                    lastLetter = letter
+            val groups = if (sort == Sort.NAME) shown.byLetter() else mapOf(null to shown)
+            groups.forEach { (letter, list) ->
+                if (letter != null) {
                     stickyHeader(key = "h$letter") {
                         Surface(color = MaterialTheme.colorScheme.surface, modifier = Modifier.fillMaxWidth()) {
                             Text(
@@ -206,7 +203,7 @@ fun ExercisesScreen(nav: Nav) {
                         }
                     }
                 }
-                item(key = e.id) {
+                items(list, key = { it.id }) { e ->
                     val u = usageById[e.id]
                     ListItem(
                         onClick = { nav.exercise(e.id) },
@@ -333,7 +330,7 @@ fun ExerciseDetailScreen(id: Long, nav: Nav) {
     val measurements by c.repo.measurements.collectAsStateWithLifecycle(emptyList())
     val bodyKg = remember(measurements) { latestBodyWeightKg(measurements) }
     var tab by rememberSaveable { mutableIntStateOf(0) }
-    var editing by remember { mutableStateOf(false) }
+    var editing by rememberSaveable { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
@@ -539,6 +536,7 @@ private fun SummaryTab(
                         points = pts.map { it.copy(y = toDisplay(it.y)) },
                         formatY = { if (metric == Metric.TIME) formatSeconds(it.toInt()) else app.stronger.ui.formatCompact(it) },
                         formatX = { it.formatDate("MMM d") },
+                        description = metric.label,
                     )
                 }
             }

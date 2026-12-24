@@ -1,5 +1,7 @@
 package app.stronger.ui.profile
 
+import app.stronger.data.AppJson
+import androidx.compose.runtime.saveable.Saver
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -101,7 +103,7 @@ fun BodyScreen(nav: Nav) {
     val settings by c.settings.settings.collectAsStateWithLifecycle(AppSettings())
     val unit = settings.unit
     var kind by rememberSaveable { mutableStateOf(MeasureKind.WEIGHT) }
-    var editing by remember { mutableStateOf<MeasurementEntity?>(null) }
+    var editing by rememberSaveable(stateSaver = MeasurementSaver) { mutableStateOf<MeasurementEntity?>(null) }
     val scope = rememberCoroutineScope()
     val entries = remember(all, kind) { all.filter { it.kind == kind } }
     val withData = remember(all) { all.map { it.kind }.toSet() }
@@ -168,6 +170,9 @@ fun BodyScreen(nav: Nav) {
     }
 }
 
+/** Keeps the measurement being logged or edited over a rotation. */
+private val MeasurementSaver = Saver<MeasurementEntity?, String>(save = { m -> m?.let { AppJson.encodeToString(it) } }, restore = { AppJson.decodeFromString(it) })
+
 /** Latest value, trend and chart for one kind; [entries] are newest first. */
 @Composable
 private fun MeasureSummary(kind: MeasureKind, entries: List<MeasurementEntity>, unit: WeightUnit) {
@@ -191,6 +196,7 @@ private fun MeasureSummary(kind: MeasureKind, entries: List<MeasurementEntity>, 
                     points = asc.takeLast(90).map { (t, v) -> ChartPoint(t, measureToDisplay(kind, v, unit), formatMeasure(kind, v, unit)) },
                     formatY = { it.clean(1) },
                     formatX = { it.formatDate("MMM d") },
+                    description = kind.label,
                 )
             }
         }
@@ -206,15 +212,15 @@ fun MeasurementSheet(
     onDelete: (() -> Unit)?,
     onDismiss: () -> Unit,
 ) {
-    var kind by remember { mutableStateOf(initial.kind) }
+    var kind by rememberSaveable { mutableStateOf(initial.kind) }
     // The text is rounded for display, so an untouched field keeps the stored value rather than re-parsing it.
     val startText = remember { if (initial.value > 0) measureToDisplay(initial.kind, initial.value, unit).clean(1) else "" }
-    var field by remember { mutableStateOf(TextFieldValue(startText, TextRange(startText.length))) }
+    var field by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue(startText, TextRange(startText.length))) }
     val text = field.text
-    var date by remember { mutableStateOf(initial.takenAt.toLocalDate()) }
-    var picking by remember { mutableStateOf(false) }
+    var date by rememberSaveable { mutableStateOf(initial.takenAt.toLocalDate()) }
+    var picking by rememberSaveable { mutableStateOf(false) }
     val focus = remember { FocusRequester() }
-    val value = text.toDoubleOrNull()?.takeIf { it > 0 }
+    val value = text.toDoubleOrNull()?.takeIf { it > 0 && (kind != MeasureKind.BODY_FAT || it <= 100) }
     fun save() {
         val v = value ?: return
         val zone = ZoneId.systemDefault()

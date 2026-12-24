@@ -151,7 +151,7 @@ fun ProfileScreen(nav: Nav) {
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                         VSpace(12.dp)
-                        BarChart(weeks, goal = settings.weeklyGoal.toDouble())
+                        BarChart(weeks, goal = settings.weeklyGoal.toDouble(), description = "Workouts per week")
                     }
                 }
             }

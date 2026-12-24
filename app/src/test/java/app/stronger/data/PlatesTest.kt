@@ -260,6 +260,15 @@ class PlatesDbTest {
         assertEquals(listOf(10.0), env.db.workouts().allSets().map { it.plates })
     }
 
+    @Test fun aRemovedMachineInUseIsKeptToo() = runBlocking {
+        val live = Session(name = "Push", exercises = listOf(SessionExercise(exerciseId = press, machineId = blue)))
+        env.repo.saveTemplate(null, Session(name = "Red day", exercises = listOf(SessionExercise(exerciseId = press, machineId = red, sets = listOf(SessionSet(plates = 3.0))))))
+        env.repo.removeMachine(blue, live)
+        env.repo.removeMachine(red, live)
+        assertTrue(env.db.machines().get(blue)!!.isArchived)
+        assertTrue(env.db.machines().get(red)!!.isArchived)
+    }
+
     @Test fun aWorkoutStartsOnTheExercisesMachineAndSwitchesHistoryWithIt() = runBlocking {
         lift(1, 40.0, 10, null)
         lift(2, 6.0, 10, blue)

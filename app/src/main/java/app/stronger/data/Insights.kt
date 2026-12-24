@@ -125,10 +125,12 @@ fun smoothedTrend(points: List<Pair<Long, Double>>, halfLifeDays: Double = 10.0)
     }
 }
 
-/** Trend change over the last [days], or null without data on both ends. */
+/** Trend change over the last [days], or null without data on both ends: none that old, or none since. Copied in cloud/web/src/charts.tsx. */
 fun trendChange(trend: List<Pair<Long, Double>>, days: Int, now: Long = System.currentTimeMillis()): Double? {
     if (trend.size < 2) return null
-    val start = trend.lastOrNull { it.first <= now - days * DAY } ?: return null
+    val from = now - days * DAY
+    if (trend.last().first <= from) return null
+    val start = trend.lastOrNull { it.first <= from } ?: return null
     return trend.last().second - start.second
 }
 

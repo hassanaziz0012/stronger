@@ -103,6 +103,10 @@ fun List<ExerciseEntity>.filtered(query: String, part: BodyPart?): List<Exercise
     }
 }
 
+/** By first letter, one group each: "#" (digits, emoji...) first, then A to Z. The names' own order may scatter those. */
+fun List<ExerciseEntity>.byLetter(): Map<Char, List<ExerciseEntity>> =
+    groupBy { e -> e.name.firstOrNull()?.uppercaseChar()?.takeIf { it.isLetter() } ?: '#' }.toSortedMap()
+
 @Composable
 fun SearchField(query: String, onQuery: (String) -> Unit, modifier: Modifier = Modifier, placeholder: String = "Search exercises") {
     TextField(
@@ -269,12 +273,12 @@ fun ExerciseEditorSheet(
     val library by c.repo.exercises.collectAsStateWithLifecycle(emptyList())
     val settings by c.settings.settings.collectAsStateWithLifecycle(AppSettings())
     val scope = rememberCoroutineScope()
-    var name by remember { mutableStateOf(initial?.name ?: initialName.trim()) }
-    var part by remember { mutableStateOf(initial?.bodyPart ?: DEFAULT_PART) }
-    var equipment by remember { mutableStateOf(initial?.equipment ?: DEFAULT_EQUIPMENT) }
-    var notes by remember { mutableStateOf(initial?.notes ?: "") }
-    var partPicked by remember { mutableStateOf(initial != null) }
-    var equipmentPicked by remember { mutableStateOf(initial != null) }
+    var name by rememberSaveable { mutableStateOf(initial?.name ?: initialName.trim()) }
+    var part by rememberSaveable { mutableStateOf(initial?.bodyPart ?: DEFAULT_PART) }
+    var equipment by rememberSaveable { mutableStateOf(initial?.equipment ?: DEFAULT_EQUIPMENT) }
+    var notes by rememberSaveable { mutableStateOf(initial?.notes ?: "") }
+    var partPicked by rememberSaveable { mutableStateOf(initial != null) }
+    var equipmentPicked by rememberSaveable { mutableStateOf(initial != null) }
     val guess = remember(name, library, settings.exerciseHints) {
         if (initial == null) guessExercise(name, library, settings.exerciseHints) else null
     }

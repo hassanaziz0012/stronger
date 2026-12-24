@@ -1,5 +1,19 @@
 # Issues
 
+**Status: all 37 were worked through after 1.0.11.** What was decided or left:
+
+- #2: readings are dropped only when the sync token expired, and only from the last 30 days.
+- #3: Connect warns when the cloud has more workouts, and lets you go ahead or cancel. The server itself doesn't refuse.
+- #8: undo refuses, with the reason, when something it would delete is in use.
+- #9: the preferred app's recording counts, else the longest. Nights older than two weeks change only after a full re-read (Settings → Preferred source).
+- #19: weight and reps stay on a replaced exercise; its goals come from its own last time.
+- #23: no figure without a weigh-in in the period. #27: still typed as decimal minutes.
+- #33: the clock is read only where it's shown. The saving wasn't measured.
+- #35: 6 warnings remain in development packages; fixing them needs `--force`.
+- #37: `ui-tooling` stays, for the layout inspector.
+
+The findings below are as written at the time.
+
 Full-codebase audit at version 1.0.11 (commit `2a71bb0`). Research only: no code was changed.
 Ranked from highest to lowest priority. Kotlin paths are relative to `app/src/main/java/app/stronger/`; everything else is relative to the repo root.
 

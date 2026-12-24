@@ -1,5 +1,6 @@
 package app.stronger.ui.workout
 
+import androidx.compose.runtime.saveable.rememberSaveable
 import app.stronger.data.nextStep
 import app.stronger.data.readyForNextStep
 import app.stronger.data.withStep
@@ -96,7 +97,9 @@ fun FinishedScreen(workoutId: Long, nav: Nav, trimmedMs: Long = 0) {
     val settings by c.settings.settings.collectAsStateWithLifecycle(AppSettings())
     val number by produceState(0) { value = c.repo.workoutCount() }
     val scope = rememberCoroutineScope()
-    var savedTemplate by remember { mutableStateOf(false) }
+    var savedTemplate by rememberSaveable { mutableStateOf(false) }
+    // Set at the first tap, so a second one can't save another copy.
+    var savingTemplate by remember { mutableStateOf(false) }
     val w = workout ?: return
 
     val records = sets.filter { it.prMask != 0 }.groupBy { it.exerciseId }
@@ -209,7 +212,8 @@ fun FinishedScreen(workoutId: Long, nav: Nav, trimmedMs: Long = 0) {
             VSpace(8.dp)
             OutlinedButton(
                 onClick = {
-                    scope.launch {
+                    if (!savingTemplate) scope.launch {
+                        savingTemplate = true
                         c.repo.sessionFromWorkout(w.id)?.let {
                             if (isPool) c.repo.mergeIntoPool(w.templateId, it)
                             else c.repo.updateTemplateFromWorkout(w.templateId, it)
@@ -233,7 +237,8 @@ fun FinishedScreen(workoutId: Long, nav: Nav, trimmedMs: Long = 0) {
             VSpace(8.dp)
             OutlinedButton(
                 onClick = {
-                    scope.launch {
+                    if (!savingTemplate) scope.launch {
+                        savingTemplate = true
                         c.repo.sessionFromWorkout(w.id)?.let { c.repo.saveTemplate(null, it) }
                         savedTemplate = true
                     }

@@ -43,8 +43,9 @@ fun Session.moveExercise(key: Long, delta: Int): Session {
     return copy(exercises = list)
 }
 
+/** Swaps exercise [key] for another. What you typed stays; what the sets aimed for was the old exercise's, so it goes (see [withGoalsFromLastTime]). */
 fun Session.replaceExercise(key: Long, newExerciseId: Long) =
-    updateExercise(key) { it.copy(exerciseId = newExerciseId, progressionId = null, machineId = null, sets = it.sets.map { s -> s.copy(prMask = 0, plates = null, goalPlates = null) }) }
+    updateExercise(key) { it.copy(exerciseId = newExerciseId, progressionId = null, machineId = null, sets = it.sets.map { s -> s.copy(prMask = 0, plates = null, goal = null, goalKg = null, goalPlates = null) }) }
 
 /** Links [a] and [b] into one superset, joining an existing group if either is already in one. */
 fun Session.superset(a: Long, b: Long): Session {
@@ -185,7 +186,7 @@ fun ExerciseEntity.repTarget(unit: WeightUnit): RepTarget? {
     return RepTarget(min, max.coerceAtLeast(min), incrementKg?.takeIf { unit != WeightUnit.PLATES } ?: defaultIncrementKg(equipment, unit))
 }
 
-private fun SetType.isWorking() = this == SetType.NORMAL || this == SetType.FAILURE
+internal fun SetType.isWorking() = this == SetType.NORMAL || this == SetType.FAILURE
 
 /** True when every working set last time reached the top of the range, so the weight goes up. */
 fun readyToProgress(previous: List<SetEntity>?, target: RepTarget): Boolean {
@@ -259,6 +260,30 @@ fun Session.withGoals(tracking: (Long) -> TrackingType?): Session = copy(exercis
         set.copy(goal = goal, goalKg = set.weightKg.takeIf { weighed }, goalPlates = set.plates.takeIf { weighed })
     })
 })
+
+/**
+ * For exercises swapped in mid-workout ([keys]): each unticked set aims for what the new exercise did
+ * last time ([previous]), since the numbers in it may still be the old exercise's. No history, no goal.
+ */
+fun Session.withGoalsFromLastTime(keys: Set<Long>, tracking: (Long) -> TrackingType?, previous: (SessionExercise) -> List<SetEntity>?): Session {
+    if (keys.isEmpty()) return this
+    return copy(exercises = exercises.map { ex ->
+        if (ex.key !in keys) return@map ex
+        val last = previous(ex)
+        val t = tracking(ex.exerciseId)
+        ex.copy(sets = ex.sets.mapIndexed { i, set ->
+            val p = previousFor(ex, i, last)
+            if (set.done || p == null) return@mapIndexed set
+            val goal = when (t) {
+                TrackingType.WEIGHT_REPS, TrackingType.REPS -> p.straightReps
+                TrackingType.DURATION -> p.seconds
+                else -> null
+            }?.takeIf { it > 0 }
+            val weighed = goal != null && t == TrackingType.WEIGHT_REPS
+            set.copy(goal = goal, goalKg = p.weightKg.takeIf { weighed && p.machineId == null }, goalPlates = p.plates.takeIf { weighed })
+        })
+    })
+}
 
 /** Reported this many reps in reserve or more on every working set: it was easy, so progress faster. */
 private const val EASY_RIR = 3
@@ -685,6 +710,8 @@ fun trainedName(setParts: List<BodyPart>): String? {
         .sortedWith(compareByDescending<Map.Entry<BodyPart, Int>> { it.value }.thenBy { it.key.ordinal })
         .map { it.key }
     return when {
+        // Spread so evenly over six or more parts that none has a fifth.
+        main.isEmpty() -> "Full Body"
         main == listOf(BodyPart.FULL_BODY) -> "Full Body"
         main.size >= 4 && main.toSet() == UpperBody -> "Upper Body"
         main.size >= 4 -> "Full Body"

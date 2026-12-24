@@ -95,7 +95,7 @@ jobs:
         run: |
           scripts/schema-guard.sh
           # No build cache: a cached KSP run doesn't write the schema files the guard looks at.
-          ./gradlew testDebugUnitTest lintVitalRelease --no-daemon --no-configuration-cache --no-build-cache -Dorg.gradle.workers.max=4 -Dorg.gradle.jvmargs=-Xmx6g
+          ./gradlew testDebugUnitTest lintVitalRelease --no-daemon --no-configuration-cache --no-build-cache -Dorg.gradle.workers.max=4 "-Dorg.gradle.jvmargs=-Xmx6g -XX:+UseParallelGC -XX:TieredStopAtLevel=1 -XX:ReservedCodeCacheSize=512m"
           scripts/schema-guard.sh
 
   apk:
@@ -118,11 +118,11 @@ jobs:
       - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
       - name: Use the Maven Central mirror
         run: mkdir -p ~/.gradle/init.d && cp gradle/maven-mirror.init.gradle ~/.gradle/init.d/
-      # From scratch, unlike the APKs of a pull request. The flags are explained in e2e.yml.
+      # From scratch, unlike the APKs of a pull request. The flags are explained in .github/actions/build-apk.
       - name: Build the APK
         run: |
           ./gradlew assembleRelease -x lintVitalRelease --no-daemon --no-configuration-cache --no-build-cache -PslimIcons \
-            -Dorg.gradle.workers.max=4 "-Dorg.gradle.jvmargs=-Xms6g -Xmx10g -XX:+UseParallelGC -XX:ReservedCodeCacheSize=512m"
+            -Dorg.gradle.workers.max=4 "-Dorg.gradle.jvmargs=-Xms6g -Xmx10g -XX:+UseParallelGC -XX:TieredStopAtLevel=1 -XX:ReservedCodeCacheSize=512m"
           scripts/schema-guard.sh
       - uses: actions/upload-artifact@v4
         with:

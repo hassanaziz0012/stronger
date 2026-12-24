@@ -188,7 +188,7 @@ jobs:
         if: steps.known.outputs.tested != 'true' && steps.known.outputs.no_phone != 'true'
         run: |
           mkdir -p ~/.gradle/init.d && cp gradle/maven-mirror.init.gradle ~/.gradle/init.d/
-          ./gradlew lintVitalRelease lintVitalE2e -PslimIcons --no-daemon --no-configuration-cache -Dorg.gradle.workers.max=4 -Dorg.gradle.jvmargs=-Xmx6g
+          ./gradlew lintVitalRelease lintVitalE2e -PslimIcons --no-daemon --no-configuration-cache -Dorg.gradle.workers.max=4 "-Dorg.gradle.jvmargs=-Xmx6g -XX:+UseParallelGC -XX:TieredStopAtLevel=1 -XX:ReservedCodeCacheSize=512m"
 
   phone:
     needs: plan
@@ -268,7 +268,7 @@ jobs:
         run: |
           scripts/schema-guard.sh
           # No build cache: a cached KSP run doesn't write the schema files the guard looks at.
-          ./gradlew testDebugUnitTest --no-daemon --no-configuration-cache --no-build-cache -Dorg.gradle.workers.max=4 "-Dorg.gradle.jvmargs=-Xmx5g -XX:+UseParallelGC -XX:ReservedCodeCacheSize=512m"
+          ./gradlew testDebugUnitTest --no-daemon --no-configuration-cache --no-build-cache -Dorg.gradle.workers.max=4 "-Dorg.gradle.jvmargs=-Xmx5g -XX:+UseParallelGC -XX:TieredStopAtLevel=1 -XX:ReservedCodeCacheSize=512m"
           scripts/schema-guard.sh
 
   cloud:

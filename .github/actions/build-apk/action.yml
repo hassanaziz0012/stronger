@@ -43,8 +43,9 @@ runs:
           ~/.gradle/caches/*/kotlin-dsl
         key: state-${{ inputs.variant }}-${{ hashFiles('gradle/**', 'gradle.properties', 'settings.gradle.kts', 'build.gradle.kts', '.github/actions/build-apk/**') }}-${{ github.run_id }}-${{ github.run_attempt }}
         restore-keys: state-${{ inputs.variant }}-${{ hashFiles('gradle/**', 'gradle.properties', 'settings.gradle.kts', 'build.gradle.kts', '.github/actions/build-apk/**') }}-
-    # All of the machine for one build. R8 runs last in the JVM that compiled the Kotlin code, so there
-    # must be room left for its machine code. Lint has its own job.
+    # All of the machine for one build. TieredStopAtLevel=1: a JVM that lives for two minutes spends more on
+    # optimizing its own code than it gets back (196 s instead of 222 on the slowest of GitHub's machines).
+    # Lint has its own job.
     - name: Build the APK
       if: steps.apk.outputs.cache-hit != 'true'
       shell: bash
@@ -54,7 +55,7 @@ runs:
         mkdir -p ~/.gradle/init.d && cp gradle/maven-mirror.init.gradle ~/.gradle/init.d/
         rm -rf app/build/outputs app/build/reports
         ./gradlew "assemble${VARIANT^}" -x "lintVital${VARIANT^}" -PslimIcons --no-daemon --configuration-cache \
-          -Dorg.gradle.workers.max=4 "-Dorg.gradle.jvmargs=-Xms6g -Xmx10g -XX:+UseParallelGC -XX:ReservedCodeCacheSize=512m"
+          -Dorg.gradle.workers.max=4 "-Dorg.gradle.jvmargs=-Xms6g -Xmx10g -XX:+UseParallelGC -XX:TieredStopAtLevel=1 -XX:ReservedCodeCacheSize=512m"
     - name: Hand over the APK
       uses: actions/upload-artifact@v4
       with:

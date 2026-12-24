@@ -1,23 +1,10 @@
 # Opens the app and waits for it to be ready. Nothing to pass.
-# On a fresh install the notification permission is already granted by run.sh (pm grant), so the
-# only thing a first launch can show is the home screen.
+# Nothing can be in front of the home screen: launchApp grants every permission, and run.sh turns off
+# Android's "isn't responding" pop-ups. Don't look for a dialog that may not be there with
+# `when: visible`: that waits 7 s every time it isn't.
 appId: ${APP_ID}
 ---
 - launchApp
-- runFlow:
-    when:
-      visible: "Allow"
-    commands:
-      - tapOn: "Allow"
-# A slow emulator sometimes shows "Pixel Launcher isn't responding" over the app; keep waiting.
 - extendedWaitUntil:
-    visible: "Start an empty workout|Resume|.* isn't responding"
+    visible: "Start an empty workout|Resume"
     timeout: 60000
-- runFlow:
-    when:
-      visible: ".* isn't responding"
-    commands:
-      - tapOn: "Wait"
-      - extendedWaitUntil:
-          visible: "Start an empty workout|Resume"
-          timeout: 60000

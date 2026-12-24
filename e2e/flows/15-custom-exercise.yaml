@@ -12,11 +12,6 @@ appId: ${APP_ID}
     file: ../shared/tab.yaml
     env:
       TAB: Exercises
-- runFlow:
-    when:
-      visible: "Clear search"
-    commands:
-      - tapOn: "Clear search"
 
 # --- Create it from a search that finds nothing; the app guesses Chest and Cable ---
 - tapOn: "Search exercises"

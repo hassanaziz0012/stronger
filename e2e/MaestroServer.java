@@ -1,0 +1,168 @@
+import java.io.*;
+import java.lang.reflect.*;
+import java.net.StandardProtocolFamily;
+import java.net.UnixDomainSocketAddress;
+import java.nio.channels.*;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.*;
+import java.util.*;
+import kotlin.coroutines.EmptyCoroutineContext;
+import kotlinx.coroutines.BuildersKt;
+import maestro.*;
+import maestro.android.AndroidDeviceConnection;
+import maestro.drivers.AndroidDriver;
+import maestro.orchestra.*;
+import maestro.orchestra.util.Env;
+import maestro.orchestra.yaml.YamlCommandReader;
+
+/**
+ * One Maestro for a whole run of the phone tests. `maestro test` starts a JVM and installs its helper apps
+ * on the phone for every flow, and `maestro hierarchy` for every look at the screen: 5 to 15 s each time,
+ * up to 30 times a test. This keeps one going and runs the same flow files with Maestro's own code
+ * (its jars, unchanged), so a flow passes or fails exactly as under `maestro test`.
+ *
+ * One thing differs. Before a tap Maestro waits for the screen to be still by asking Android for window
+ * updates for at least 0.75 s, even when nothing moves. It has a second way, which it always uses after a
+ * tap: read the screen until two readings are the same. This uses that one for both.
+ *
+ * It uses parts of Maestro that aren't a public API: when changing MAESTRO_VERSION in e2e.yml, run the
+ * phone tests; anything that no longer fits fails at the start of the run.
+ *
+ *   java -cp "$MAESTRO_HOME/lib/*" MaestroServer.java <emulator serial> <socket>
+ *
+ * lib.sh talks to it through maestro.py. A request is one argument per line: `flow <file> <output folder>
+ * KEY=VALUE...` or `hierarchy`. The answer is `ok` or `failed` on the first line, then text.
+ */
+public class MaestroServer {
+    public static void main(String[] args) throws Exception {
+        try {
+            serve(args[0], Path.of(args[1]));
+        } catch (Throwable e) {
+            e.printStackTrace();
+        }
+        System.exit(1); // Maestro's threads would keep it alive
+    }
+
+    static void serve(String serial, Path socket) throws Exception {
+        Driver android = connect(serial);
+        Maestro maestro = Maestro.Companion.android(adaptiveSettle(android), true);
+        Files.deleteIfExists(socket);
+        try (ServerSocketChannel server = ServerSocketChannel.open(StandardProtocolFamily.UNIX)) {
+            server.bind(UnixDomainSocketAddress.of(socket));
+            while (true) { // one at a time: there is one phone
+                try (SocketChannel client = server.accept()) {
+                    String[] request = new String(Channels.newInputStream(client).readAllBytes(), StandardCharsets.UTF_8).split("\n");
+                    String answer;
+                    try {
+                        answer = "ok\n" + switch (request[0]) {
+                            case "hierarchy" -> hierarchy(android);
+                            case "flow" -> flow(maestro, request);
+                            default -> throw new IllegalArgumentException("unknown request " + request[0]);
+                        };
+                    } catch (Throwable e) {
+                        answer = "failed\n" + e.getClass().getSimpleName() + ": " + e.getMessage();
+                    }
+                    client.write(java.nio.ByteBuffer.wrap(answer.getBytes(StandardCharsets.UTF_8)));
+                } catch (IOException e) {
+                    System.err.println("the caller went away: " + e);
+                }
+            }
+        }
+    }
+
+    // Kotlin's default arguments: a bit in the last number for each one left out.
+    static Driver connect(String serial) throws Exception {
+        Object connection = null;
+        for (Method m : AndroidDeviceConnection.Companion.class.getMethods()) {
+            if (m.getName().equals("byId$default")) {
+                connection = m.invoke(null, AndroidDeviceConnection.Companion, serial, null, 0, 0b110, null);
+            }
+        }
+        if (connection == null) throw new IllegalStateException("Maestro can't find " + serial);
+        for (Constructor<?> c : AndroidDriver.class.getConstructors()) {
+            if (c.isSynthetic()) return (Driver) c.newInstance(connection, serial, true, null, null, 0L, 0b111000, null);
+        }
+        throw new IllegalStateException("AndroidDriver has changed");
+    }
+
+    static Driver adaptiveSettle(Driver android) {
+        return (Driver) Proxy.newProxyInstance(Driver.class.getClassLoader(), new Class<?>[] {Driver.class}, (proxy, method, a) -> {
+            // waitForAppToSettle(screen, appId, timeout): without an app id it compares screens.
+            if (method.getName().startsWith("waitForAppToSettle")) a[1] = null;
+            try {
+                return method.invoke(android, a);
+            } catch (InvocationTargetException e) {
+                throw e.getCause();
+            }
+        });
+    }
+
+    static String flow(Maestro maestro, String[] request) throws Throwable {
+        Path file = Path.of(request[1]).toAbsolutePath();
+        Path output = Files.createDirectories(Path.of(request[2]));
+        Map<String, String> env = new HashMap<>();
+        for (int i = 3; i < request.length; i++) {
+            int eq = request[i].indexOf('=');
+            env.put(request[i].substring(0, eq), request[i].substring(eq + 1));
+        }
+        List<MaestroCommand> commands = Env.INSTANCE.withEnv(read(file), env);
+        Orchestra orchestra = orchestra(maestro, output);
+        // Any step that fails throws from here.
+        Orchestra.FlowResult result = (Orchestra.FlowResult) BuildersKt.runBlocking(
+            EmptyCoroutineContext.INSTANCE, (scope, then) -> orchestra.runFlow(commands, then));
+        if (!result.getSuccess()) throw new IllegalStateException("the flow failed: " + result.getDebugOutput().getException());
+        return "";
+    }
+
+    @SuppressWarnings("unchecked")
+    static List<MaestroCommand> read(Path file) throws Throwable {
+        for (Method m : YamlCommandReader.class.getMethods()) {
+            if (m.getName().equals("readCommands$default")) {
+                try {
+                    return (List<MaestroCommand>) m.invoke(null, YamlCommandReader.INSTANCE, file, null, 0b10, null);
+                } catch (InvocationTargetException e) {
+                    throw e.getCause();
+                }
+            }
+        }
+        throw new IllegalStateException("YamlCommandReader has changed");
+    }
+
+    // Everything but the phone and the output folder as `maestro test` has it.
+    static Orchestra orchestra(Maestro maestro, Path output) throws Exception {
+        for (Constructor<?> c : Orchestra.class.getConstructors()) {
+            if (!c.isSynthetic()) continue;
+            Class<?>[] types = c.getParameterTypes();
+            Object[] a = new Object[types.length];
+            for (int i = 0; i < a.length; i++) a[i] = types[i] == long.class ? (Object) 0L : types[i] == boolean.class ? (Object) false : null;
+            a[0] = maestro;
+            a[1] = output;
+            a[a.length - 2] = ~0b11;
+            return (Orchestra) c.newInstance(a);
+        }
+        throw new IllegalStateException("Orchestra has changed");
+    }
+
+    // One line per node that has text, a description or an id: see hierarchy_text in lib.sh.
+    static String hierarchy(Driver android) {
+        StringBuilder out = new StringBuilder();
+        walk(android.contentDescriptor(false), 0, out);
+        return out.toString();
+    }
+
+    static void walk(TreeNode node, int depth, StringBuilder out) {
+        Map<String, String> a = node.getAttributes();
+        String text = a.getOrDefault("text", ""), desc = a.getOrDefault("accessibilityText", ""), id = a.getOrDefault("resource-id", "");
+        if (!text.isEmpty() || !desc.isEmpty() || !id.isEmpty()) {
+            out.append("  ".repeat(depth)).append('[').append(a.getOrDefault("bounds", "?")).append("] text=").append(quote(text))
+                .append(" desc=").append(quote(desc)).append(" id=").append(quote(id))
+                .append(" enabled=").append(Boolean.TRUE.equals(node.getEnabled())).append(" checked=").append(Boolean.TRUE.equals(node.getChecked()))
+                .append(" selected=").append(Boolean.TRUE.equals(node.getSelected())).append('\n');
+        }
+        for (TreeNode child : node.getChildren()) walk(child, depth + 1, out);
+    }
+
+    static String quote(String s) {
+        return '"' + s.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n") + '"';
+    }
+}

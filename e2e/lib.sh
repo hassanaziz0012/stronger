@@ -169,91 +169,53 @@ resign_apks() {
 
 # --- maestro ------------------------------------------------------------------------------------
 
+# One Maestro stays open for the whole run (MaestroServer.java); these talk to it.
+E2E_MAESTRO_SOCKET="${E2E_MAESTRO_SOCKET:-${TMPDIR:-/tmp}/e2e-maestro.sock}"
+export E2E_MAESTRO_SOCKET
+
+maestro_() { python3 "$E2E_DIR/maestro.py" "$E2E_MAESTRO_SOCKET" "$@"; }
+
+# Up and able to read the screen.
+maestro_ready() { maestro_ hierarchy >/dev/null 2>&1; }
+
+maestro_start() {
+  local home
+  home=$(dirname "$(dirname "$(readlink -f "$(command -v maestro)")")")
+  maestro_stop
+  java -cp "$home/lib/*" "$E2E_DIR/MaestroServer.java" "$E2E_SERIAL" "$E2E_MAESTRO_SOCKET" >> "$E2E_OUT/maestro-server.log" 2>&1 &
+  echo $! > "$E2E_OUT/.maestro-pid"
+  maestro_up() { maestro_ready || ! kill -0 "$(cat "$E2E_OUT/.maestro-pid")" 2>/dev/null; }
+  wait_until 120 maestro_up && maestro_ready
+}
+
+maestro_stop() {
+  [ ! -f "$E2E_OUT/.maestro-pid" ] || kill "$(cat "$E2E_OUT/.maestro-pid")" 2>/dev/null || true
+  rm -f "$E2E_OUT/.maestro-pid" "$E2E_MAESTRO_SOCKET"
+}
+
 # flow <yaml> [-e K=V ...]
 # Runs one Maestro flow on the emulator. The flow gets APP_ID plus the -e pairs.
-# A flow that doesn't pass ends the test; its debug output and JUnit report land in $E2E_TEST_OUT.
+# A flow that doesn't pass ends the test; its steps and screenshots land in $E2E_TEST_OUT/maestro.
 flow() {
-  local file=$1; shift
+  local file=$1 started=$SECONDS out; shift
   [ -f "$file" ] || die "flow not found: $file"
-  local args=(-e "APP_ID=$APP_ID")
+  local args=("APP_ID=$APP_ID")
   while [ $# -gt 0 ]; do
     case "$1" in
-      -e) [ $# -ge 2 ] || die "flow: -e needs KEY=VALUE"; args+=(-e "$2"); shift 2 ;;
+      -e) [ $# -ge 2 ] || die "flow: -e needs KEY=VALUE"; args+=("$2"); shift 2 ;;
       *) die "flow: unexpected argument '$1' (use -e K=V)" ;;
     esac
   done
   mkdir -p "$E2E_TEST_OUT/maestro"
-  echo "+ maestro test $file ${args[*]}"
-  maestro test --device "$E2E_SERIAL" --no-ansi --flatten-debug-output \
-    --debug-output "$E2E_TEST_OUT/maestro" \
-    --format JUNIT --output "$E2E_TEST_OUT/maestro-junit.xml" \
-    "${args[@]}" "$file" || fail "flow did not pass: $(basename "$file")"
+  out=$(mktemp -d "$E2E_TEST_OUT/maestro/$(basename "$file" .yaml).XXXX")
+  echo "+ flow $file ${args[*]}"
+  maestro_ flow "$file" "$out" "${args[@]}" || fail "flow did not pass: $(basename "$file")"
+  echo "  passed in $((SECONDS - started))s"
 }
 
 # The current screen as one line per node that has text, a description or a resource id:
 #   <indent>[bounds] text="..." desc="..." id="..." enabled=true checked=false selected=false
-# Reads `maestro hierarchy` (a JSON tree). If it cannot be parsed, prints it raw.
-hierarchy_text() {
-  maestro --device "$E2E_SERIAL" --no-ansi hierarchy 2>/dev/null | python3 -c '
-import json, sys
-raw = sys.stdin.read()
-
-def parse(text):
-    dec = json.JSONDecoder()
-    roots = []
-    i = 0
-    while True:
-        j = text.find("{", i)
-        if j < 0:
-            break
-        try:
-            obj, end = dec.raw_decode(text, j)
-        except ValueError:
-            i = j + 1
-            continue
-        if isinstance(obj, dict) and ("attributes" in obj or "children" in obj):
-            roots.append(obj)
-            i = end
-        else:
-            i = j + 1
-    return roots
-
-def flag(node, attrs, key):
-    v = node.get(key)
-    if v is None:
-        v = attrs.get(key)
-    if isinstance(v, str):
-        v = v.lower() == "true"
-    return str(bool(v)).lower() if v is not None else "false"
-
-def walk(node, depth, out):
-    a = node.get("attributes") or {}
-    text = a.get("text") or ""
-    desc = a.get("content-desc") or a.get("accessibilityText") or ""
-    rid = a.get("resource-id") or ""
-    if text or desc or rid:
-        out.append(
-            "  " * depth + "[" + (a.get("bounds") or "?") + "]"
-            + " text=" + json.dumps(text, ensure_ascii=False)
-            + " desc=" + json.dumps(desc, ensure_ascii=False)
-            + " id=" + json.dumps(rid, ensure_ascii=False)
-            + " enabled=" + flag(node, a, "enabled")
-            + " checked=" + flag(node, a, "checked")
-            + " selected=" + flag(node, a, "selected")
-        )
-    for c in node.get("children") or []:
-        walk(c, depth + 1, out)
-
-roots = parse(raw)
-if not roots:
-    sys.stdout.write(raw[:20000])
-    sys.exit(0)
-out = []
-for r in roots:
-    walk(r, 0, out)
-print("\n".join(out))
-'
-}
+hierarchy_text() { maestro_ hierarchy; }
 
 # screenshot <file>
 screenshot() { adb_ exec-out screencap -p > "$1" 2>/dev/null || true; }

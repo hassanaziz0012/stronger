@@ -1,5 +1,7 @@
 package app.stronger.ui.history
 
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -274,7 +276,10 @@ private fun MonthCalendar(
                             if (visible) {
                                 val base = Modifier.fillMaxSize()
                                 val m = when {
-                                    did != null -> base.clip(cookie).background(MaterialTheme.colorScheme.primary).clickable { onOpen(did.sortedByDescending { it.startedAt }) }
+                                    did != null -> base.clip(cookie).background(MaterialTheme.colorScheme.primary)
+                                        .clickable(onClickLabel = "Open") { onOpen(did.sortedByDescending { it.startedAt }) }
+                                        // Colour and shape alone mark a workout day; say it too.
+                                        .semantics { stateDescription = if (did.size == 1) "Workout" else "${did.size} workouts" }
                                     day == today -> base.border(1.5.dp, MaterialTheme.colorScheme.primary, CircleShape)
                                     else -> base
                                 }

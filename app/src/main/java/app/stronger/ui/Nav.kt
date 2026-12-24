@@ -1,5 +1,8 @@
 package app.stronger.ui
 
+import androidx.compose.runtime.State
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.Lifecycle
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -89,9 +92,23 @@ import kotlinx.serialization.Serializable
 @Serializable object HealthRoute
 
 /** Navigation actions screens may take, so they never touch the controller directly. */
-class Nav(private val c: NavHostController) {
-    fun back() = c.popBackStack()
-    fun liveWorkout() = c.navigate(LiveWorkout) { launchSingleTop = true }
+class Nav(private val c: NavHostController, private val host: Lifecycle) {
+    /** Leaves the current screen. A second tap while it's already leaving does nothing, rather than closing one more. */
+    fun back() {
+        val leaving = c.currentBackStackEntry?.lifecycle?.currentState?.isAtLeast(Lifecycle.State.RESUMED) == false
+        if (leaving && host.currentState.isAtLeast(Lifecycle.State.RESUMED)) return
+        c.popBackStack()
+    }
+
+    /** Opens the workout in progress: the screen it's already on, if there is one, unless going back to it would drop an edit. */
+    fun liveWorkout() {
+        val editing = has<EditWorkout>() || has<TemplateEditor>()
+        if (!editing && c.popBackStack<LiveWorkout>(inclusive = false)) return
+        c.navigate(LiveWorkout) { launchSingleTop = true }
+    }
+
+    private inline fun <reified T : Any> has() = runCatching { c.getBackStackEntry<T>() }.isSuccess
+
     fun template(id: Long = -1) = c.navigate(TemplateEditor(id))
     fun exercise(id: Long) = c.navigate(ExerciseDetail(id))
     fun workout(id: Long) = c.navigate(WorkoutDetail(id))
@@ -120,7 +137,8 @@ private val tabs = listOf(
 @Composable
 fun StrongerNav(openWorkoutRequests: StateFlow<Int>) {
     val controller = rememberNavController()
-    val nav = remember(controller) { Nav(controller) }
+    val host = LocalLifecycleOwner.current.lifecycle
+    val nav = remember(controller, host) { Nav(controller, host) }
     val active = LocalContext.current.container.active
     val session by active.session.collectAsStateWithLifecycle()
     val openRequests by openWorkoutRequests.collectAsStateWithLifecycle()
@@ -187,14 +205,15 @@ fun StrongerNav(openWorkoutRequests: StateFlow<Int>) {
 }
 
 @Composable
-fun rememberNow(intervalMillis: Long = 1000): Long {
-    val now by produceState(System.currentTimeMillis()) {
-        while (true) {
-            value = System.currentTimeMillis()
-            delay(intervalMillis - value % intervalMillis)
-        }
+fun rememberNow(intervalMillis: Long = 1000): Long = rememberClock(intervalMillis).value
+
+/** The time, ticking every [intervalMillis], for reading only where it's shown: whatever reads it redraws on each tick. */
+@Composable
+fun rememberClock(intervalMillis: Long = 1000): State<Long> = produceState(System.currentTimeMillis()) {
+    while (true) {
+        value = System.currentTimeMillis()
+        delay(intervalMillis - value % intervalMillis)
     }
-    return now
 }
 
 @Composable

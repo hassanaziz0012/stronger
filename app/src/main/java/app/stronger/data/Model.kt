@@ -166,7 +166,8 @@ data class SetTimer(
 
 @Serializable
 data class SessionExercise(
-    val key: Long,
+    // Defaulted, because templates written in the cloud leave the keys out.
+    val key: Long = Keys.next(),
     val exerciseId: Long,
     val note: String = "",
     val restSeconds: Int? = null,
@@ -191,7 +192,7 @@ data class SessionExercise(
 
 @Serializable
 data class SessionSet(
-    val key: Long,
+    val key: Long = Keys.next(),
     val type: SetType = SetType.NORMAL,
     val weightKg: Double? = null,
     val reps: Int? = null,

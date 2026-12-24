@@ -81,6 +81,7 @@ class ActiveWorkout(context: Context, private val repo: Repository, private val 
         var withNewExercise: Session? = null
         var steppedKeys: Set<Long> = emptySet()
         var freshKeys: Set<Long> = emptySet()
+        var swappedKeys: Set<Long> = emptySet()
         _session.update { current ->
             withNewExercise = null // the lambda can run more than once
             steppedKeys = emptySet()
@@ -89,11 +90,12 @@ class ActiveWorkout(context: Context, private val repo: Repository, private val 
                 val before = old.exercises.associateBy { it.key }
                 steppedKeys = new.exercises.filter { ex -> before[ex.key]?.let { it.progressionId != ex.progressionId || it.machineId != ex.machineId } == true }.map { it.key }.toSet()
                 freshKeys = new.exercises.filter { before[it.key]?.exerciseId != it.exerciseId }.map { it.key }.toSet()
+                swappedKeys = freshKeys.filter { it in before }.toSet()
                 if (freshKeys.isNotEmpty() || steppedKeys.isNotEmpty()) withNewExercise = new
                 withPrs(new).withoutStaleTimer()
             }
         }
-        withNewExercise?.let { refreshHistory(it, regoal = steppedKeys, fresh = freshKeys) }
+        withNewExercise?.let { refreshHistory(it, regoal = steppedKeys - swappedKeys, fresh = freshKeys, swapped = swappedKeys) }
     }
 
     /**
@@ -147,8 +149,9 @@ class ActiveWorkout(context: Context, private val repo: Repository, private val 
     /**
      * Loads history for [s]; [regoal] holds exercises (by key) whose step or machine just changed, to
      * capture goals for afresh, and [fresh] those just added, which start on their current machine.
+     * [swapped] are the fresh ones that took another exercise's place, sets and all.
      */
-    private fun refreshHistory(s: Session, starting: Boolean = false, regoal: Set<Long> = emptySet(), fresh: Set<Long> = emptySet()) {
+    private fun refreshHistory(s: Session, starting: Boolean = false, regoal: Set<Long> = emptySet(), fresh: Set<Long> = emptySet(), swapped: Set<Long> = emptySet()) {
         val fromTemplate = starting && s.templateId != null
         scope.launch {
             val ids = s.exercises.map { it.exerciseId }.distinct()
@@ -176,7 +179,7 @@ class ActiveWorkout(context: Context, private val repo: Repository, private val 
                 placed
                     .let { if (fromTemplate) it.clearForTargets(s.withMachines(toMachine, machine), targeted) else it }
                     .withStartGoals(::step, tracking, hasHistory)
-                    .let { if (starting) it.withGoals(tracking) else it.withGoalsFor(regoal, tracking) }
+                    .let { if (starting) it.withGoals(tracking) else it.withGoalsFor(regoal, tracking).withGoalsFromLastTime(swapped, tracking, history.previous::of) }
                     .let(::withPrs)
             }
         }

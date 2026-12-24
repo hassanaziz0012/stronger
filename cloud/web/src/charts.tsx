@@ -139,9 +139,9 @@ export function smooth(points: Point[], halfLifeDays = 10): Point[] {
   });
 }
 
-/** Change in the trend over the last [days], or null without data that far back. */
+/** Change in the trend over the last [days], or null without data that far back or since. */
 export function trendChange(trend: Point[], days: number, now = Date.now()): number | null {
-  if (trend.length < 2) return null;
+  if (trend.length < 2 || trend[trend.length - 1].x < now - days * 86_400_000) return null;
   const start = [...trend].reverse().find((p) => p.x <= now - days * 86_400_000);
   return start ? trend[trend.length - 1].y - start.y : null;
 }

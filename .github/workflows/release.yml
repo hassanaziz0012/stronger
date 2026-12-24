@@ -20,7 +20,7 @@ on:
     tags: ['v*']
 
 permissions:
-  contents: write
+  contents: read # the release job alone gets write
   actions: read # e2e.yml looks up the pull request's run
   pull-requests: read
 
@@ -60,6 +60,8 @@ jobs:
   release:
     needs: [check, e2e]
     if: needs.check.outputs.skip != 'true'
+    permissions:
+      contents: write
     runs-on: ubuntu-latest
     timeout-minutes: 40
     env:
@@ -89,7 +91,7 @@ jobs:
           distribution: temurin
           java-version: '21'
 
-      - uses: gradle/actions/setup-gradle@v4
+      - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
         if: steps.existing.outputs.skip != 'true'
 
       - name: Write the signing config
@@ -116,7 +118,9 @@ jobs:
         if: steps.existing.outputs.skip != 'true'
         run: |
           scripts/schema-guard.sh
-          ./gradlew testDebugUnitTest assembleRelease --no-daemon -Dorg.gradle.jvmargs=-Xmx3g
+          # No build cache: a cached KSP run doesn't write the schema files the guard looks at.
+          ./gradlew testDebugUnitTest assembleRelease --no-daemon --no-build-cache -Dorg.gradle.jvmargs=-Xmx3g
+          scripts/schema-guard.sh
 
       - name: Check the signing certificate
         if: steps.existing.outputs.skip != 'true'
@@ -126,7 +130,9 @@ jobs:
           new=$(cert app/build/outputs/apk/release/app-release.apk)
           [ -n "$new" ] || { echo "::error::could not read the APK's certificate"; exit 1; }
           echo "Certificate SHA-256: $new"
-          prev=$(gh release list --exclude-drafts --limit 20 --json tagName --jq '.[].tagName' | grep -vx "$TAG" | head -1 || true)
+          # On its own line, so a failed call isn't taken to mean there is no earlier release.
+          releases=$(gh release list --exclude-drafts --limit 20 --json tagName --jq '.[].tagName') || { echo "::error::could not list the releases"; exit 1; }
+          prev=$(grep -vx "$TAG" <<<"$releases" | head -1 || true)
           if [ -n "$prev" ]; then
             gh release download "$prev" --pattern '*.apk' --dir "$RUNNER_TEMP/prev"
             old=$(cert "$(ls "$RUNNER_TEMP"/prev/*.apk | head -1)")

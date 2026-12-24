@@ -122,9 +122,9 @@ function Shell({ token, onSignOut }: { token: string; onSignOut: () => void }) {
   if (!state) page = error ? <div style="padding-top:24px"><ErrorCard message={error} retry={() => location.reload()} /></div> : <Loader />;
   else if (path === '/') page = <Overview />;
   else if (path === '/history') page = <History />;
-  else if ((m = path.match(/^\/workouts\/(\d+)$/))) page = <WorkoutPage id={Number(m[1])} />;
+  else if ((m = path.match(/^\/workouts\/(-?\d+)$/))) page = <WorkoutPage id={Number(m[1])} />;
   else if (path === '/exercises') page = <Exercises />;
-  else if ((m = path.match(/^\/exercises\/(\d+)$/))) page = <ExercisePage id={Number(m[1])} />;
+  else if ((m = path.match(/^\/exercises\/(-?\d+)$/))) page = <ExercisePage id={Number(m[1])} />;
   else if (path === '/body') page = <Body />;
   else if (path === '/health') page = <Health />;
   else if (path === '/templates') page = <Templates />;

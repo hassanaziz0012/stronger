@@ -667,6 +667,8 @@ private fun ExerciseDialogs(
     mode: EditorMode,
     exerciseNames: Map<Long, ExerciseEntity>,
 ) {
+    // Out here, so a save isn't cancelled when its sheet closes.
+    val scope = rememberCoroutineScope()
     when (dialog) {
         null -> Unit
         ExerciseDialog.REST -> RestPickerSheet(
@@ -677,7 +679,6 @@ private fun ExerciseDialogs(
         )
         ExerciseDialog.TARGETS -> if (info != null) {
             val c = LocalContext.current.container
-            val scope = rememberCoroutineScope()
             TargetsSheet(
                 info, ex.loadUnit(settings.unit),
                 onSave = { updated -> onDismiss(); scope.launch { c.repo.updateExercise(updated) } },
@@ -686,7 +687,6 @@ private fun ExerciseDialogs(
         }
         ExerciseDialog.FOCUS -> if (info != null) {
             val c = LocalContext.current.container
-            val scope = rememberCoroutineScope()
             FocusPickerSheet(
                 info,
                 onSave = { v -> scope.launch { c.repo.getExercise(info.id)?.let { c.repo.updateExercise(it.copy(focusMetrics = v)) } } },
@@ -937,8 +937,10 @@ private fun SetRow(
                     NumberCell(set.distanceKm?.clean() ?: "", hint?.distanceKm?.clean() ?: "", true, set.done && live, targeted, Modifier.weight(1f), label = "$spoken distance") { t ->
                         onChange { it.copy(distanceKm = t.toDoubleOrNull()) }
                     }
-                    NumberCell(set.seconds?.let { (it / 60.0).clean() } ?: "", hint?.seconds?.let { (it / 60.0).clean() } ?: "", true, set.done && live, targeted, Modifier.weight(1f), label = "$spoken time") { t ->
-                        onChange { it.copy(seconds = t.toDoubleOrNull()?.let { m -> (m * 60).roundToInt() }) }
+                    NumberCell(set.seconds?.let { (it / 60.0).clean() } ?: "", hint?.seconds?.let { (it / 60.0).clean() } ?: "", true, set.done && live, targeted, Modifier.weight(1f), label = "$spoken time",
+                        // Stored in whole seconds, so 1.01 is 61 s, which reads back as 1.02: compare the seconds, not the text.
+                        same = { a, b -> minutesToSeconds(a) == minutesToSeconds(b) }) { t ->
+                        onChange { it.copy(seconds = minutesToSeconds(t)) }
                     }
                 }
             }
@@ -1072,6 +1074,9 @@ private fun previousText(p: SetEntity, tracking: TrackingType, unit: WeightUnit)
     TrackingType.DURATION -> formatSeconds(p.seconds ?: 0)
     TrackingType.DISTANCE_DURATION -> "${(p.distanceKm ?: 0.0).clean()} km"
 }
+
+/** Typed minutes, like 1.5, as whole seconds. */
+internal fun minutesToSeconds(text: String): Int? = text.toDoubleOrNull()?.let { (it * 60).roundToInt() }
 
 @Composable
 private fun NumberCell(

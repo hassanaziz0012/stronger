@@ -129,11 +129,15 @@ class Repository(private val db: AppDatabase, val settings: SettingsStore, priva
         Unit
     }
 
-    /** Removes a machine: one with logged sets is archived so they keep their name, one without is deleted. */
-    suspend fun removeMachine(id: Long) {
+    /**
+     * Removes a machine: one with logged sets, or that a template or the workout in progress ([live])
+     * is done on, is archived so they keep its name; any other is deleted.
+     */
+    suspend fun removeMachine(id: Long, live: Session? = null) {
         val m = machineDao.get(id) ?: return
         machineDao.clearCurrent(id)
-        if (machineDao.setCount(id) > 0) machineDao.update(m.copy(isArchived = true)) else machineDao.delete(id)
+        val planned = live?.exercises.orEmpty() + templateDao.all().flatMap { templateExercises(it) }
+        if (machineDao.setCount(id) > 0 || planned.any { it.machineId == id }) machineDao.update(m.copy(isArchived = true)) else machineDao.delete(id)
     }
 
     /** Makes [machineId] what the next workout does [exerciseId] on (null: count it in kg). */
@@ -262,7 +266,7 @@ class Repository(private val db: AppDatabase, val settings: SettingsStore, priva
         return ExerciseHistory(
             previous = HistoryMap.of(sets) { rows ->
                 val latest = rows.first().set.workoutId
-                rows.filter { it.set.workoutId == latest }.map { it.set }.sortedBy { it.setIndex }
+                rows.filter { it.set.workoutId == latest }.map { it.set }
             },
             bests = HistoryMap.of(sets) { rows -> bestsOf(rows.map { it.set }) },
         )

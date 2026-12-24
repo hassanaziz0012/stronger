@@ -108,6 +108,7 @@ class InsightsTest {
         val trend = smoothedTrend(points)
         assertTrue(trend.last().second < 80.5)
         assertEquals(trend.last().second - 80.0, trendChange(trend, 7, now)!!, 1e-9)
+        assertNull("no weigh-in this week", trendChange(listOf(now - 20 * day to 80.0, now - 10 * day to 79.0), 7, now))
     }
 
     @Test fun effortEstimateFromBestOneRepMax() {

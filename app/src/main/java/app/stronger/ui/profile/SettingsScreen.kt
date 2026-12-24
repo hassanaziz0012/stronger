@@ -1,5 +1,7 @@
 package app.stronger.ui.profile
 
+import androidx.compose.ui.semantics.Role
+import androidx.compose.foundation.selection.selectable
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -395,9 +397,9 @@ private fun SettingsDialogs(settings: AppSettings, update: Update, ui: SettingsU
                     )
                     options.forEach { o ->
                         Row(
-                            Modifier.fillMaxWidth().clickable {
+                            Modifier.fillMaxWidth().selectable(selected = settings.healthSource == o, role = Role.RadioButton) {
                                 ui.sourceDialog = false
-                                scope.launch { c.settings.update { s -> s.copy(healthSource = o) }; c.health.collectDaily(full = true) }
+                                c.scope.launch { c.settings.update { s -> s.copy(healthSource = o) }; c.health.recollect() }
                             }.padding(vertical = 4.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {

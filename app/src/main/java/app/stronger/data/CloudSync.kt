@@ -418,6 +418,9 @@ data class CloudConfig(val url: String = "", val token: String = "") {
     val configured get() = url.isNotBlank() && token.isNotBlank()
 }
 
+/** Workouts on the server and on this phone, when connecting would replace more than the phone has. */
+data class CloudLoss(val cloud: Int, val phone: Int)
+
 data class CloudStatus(
     val config: CloudConfig = CloudConfig(),
     val syncing: Boolean = false,
@@ -510,8 +513,16 @@ class CloudSync(
     /** Set when a sync was requested while one was running; that run asks for one more at its end. */
     @Volatile private var running = false
     @Volatile private var changedWhileRunning = false
+    @Volatile private var verifyAgain = false
 
     fun requestSync(verify: Boolean = false) = enqueue(verify, append = false)
+
+    /** A sync the user asked for: it runs right away, even when one that failed is waiting to try again. */
+    fun syncNow(verify: Boolean = false) {
+        // KEEP would drop this one in favour of the waiting one. While a sync runs, it stays and one more follows it.
+        if (running) { verifyAgain = verifyAgain || verify; requestSync(verify) }
+        else enqueue(verify, append = false, replace = true)
+    }
 
     /** On opening the app: a sync to pick up cloud changes, unless one ran in the last minute. */
     fun syncOnOpen() {
@@ -519,7 +530,7 @@ class CloudSync(
         if (config.configured && System.currentTimeMillis() - last > 60_000) requestSync()
     }
 
-    private fun enqueue(verify: Boolean, append: Boolean) {
+    private fun enqueue(verify: Boolean, append: Boolean, replace: Boolean = false) {
         if (running && !append) changedWhileRunning = true
         val request = OneTimeWorkRequestBuilder<CloudSyncWorker>()
             .setConstraints(Constraints(requiredNetworkType = NetworkType.CONNECTED))
@@ -528,7 +539,8 @@ class CloudSync(
             .build()
         // A job still waiting (e.g. offline) already covers this change, so keep it rather than
         // chaining another. Changes made during a running sync are picked up by one follow-up.
-        work.enqueueUniqueWork(WORK_NOW, if (append) ExistingWorkPolicy.APPEND_OR_REPLACE else ExistingWorkPolicy.KEEP, request)
+        val policy = if (append) ExistingWorkPolicy.APPEND_OR_REPLACE else if (replace) ExistingWorkPolicy.REPLACE else ExistingWorkPolicy.KEEP
+        work.enqueueUniqueWork(WORK_NOW, policy, request)
     }
 
     private fun schedulePeriodic() {
@@ -555,7 +567,18 @@ class CloudSync(
         }
     }
 
-    /** Saves the connection and uploads everything; a new server starts from an empty copy. */
+    /**
+     * What connecting to [url] would throw away: the server's workouts and this phone's, when the server
+     * has more. Null when it doesn't, so connecting is safe. Throws when the server can't be asked.
+     */
+    suspend fun wouldLose(url: String, token: String): CloudLoss? = withContext(Dispatchers.IO) {
+        val body = transport.send(normalize(url), token, "GET", "/api/overview", null)
+        val cloud = Json.parseToJsonElement(body).jsonObject.getValue("totals").jsonObject.getValue("workouts").jsonPrimitive.int
+        val phone = db.workouts().count()
+        if (cloud > phone) CloudLoss(cloud, phone) else null
+    }
+
+    /** Saves the connection and uploads everything; a new server starts from an empty copy. Ask [wouldLose] first. */
     fun connect(url: String, token: String) {
         require(urlProblem(url) == null) { urlProblem(url)!! }
         val c = CloudConfig(normalize(url), token.trim())
@@ -566,7 +589,7 @@ class CloudSync(
         }
         _status.update { it.copy(config = c, error = null, rows = null) }
         schedulePeriodic()
-        requestSync()
+        syncNow()
     }
 
     /** Stops syncing. The copy in the cloud stays as it is. */
@@ -589,7 +612,7 @@ class CloudSync(
             // Pull every cloud change again first, so the re-send can't undo one.
             prefs.edit().remove(K_PULLED).apply()
         }
-        requestSync()
+        syncNow()
     }
 
     /** One sync. [verify] asks the server for its row counts even when nothing changed. */
@@ -603,7 +626,11 @@ class CloudSync(
         try {
             val sent = withContext(Dispatchers.IO) { syncLocked(c, verify, gen) }
             val received = lastReceived
-            if (changedWhileRunning || pullAgain) { changedWhileRunning = false; pullAgain = false; enqueue(false, append = true) }
+            if (changedWhileRunning || pullAgain) {
+                val check = verifyAgain
+                changedWhileRunning = false; pullAgain = false; verifyAgain = false
+                enqueue(check, append = true)
+            }
             if (gen != generation) return sent
             val now = System.currentTimeMillis()
             prefs.edit().putLong(K_LAST, now).remove(K_ERROR).apply()

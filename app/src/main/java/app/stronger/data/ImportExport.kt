@@ -29,9 +29,11 @@ data class Backup(
 class BackupManager(private val repo: Repository) {
     suspend fun export(): String {
         val db = repo.database
-        return AppJson.encodeToString(
+        val settings = repo.settings.current()
+        // In one transaction, so a change halfway can't leave sets without their workout, which restore refuses.
+        val backup = db.withTransaction {
             Backup(
-                settings = repo.settings.current(),
+                settings = settings,
                 exercises = db.exercises().all(),
                 workouts = db.workouts().all(),
                 sets = db.workouts().allSets(),
@@ -40,7 +42,8 @@ class BackupManager(private val repo: Repository) {
                 progressions = db.progressions().all(),
                 machines = db.machines().all(),
             )
-        )
+        }
+        return AppJson.encodeToString(backup)
     }
 
     suspend fun restore(json: String): Backup {

@@ -26,14 +26,6 @@ import close from '@material-symbols/svg-400/rounded/close.svg?raw';
 import closeFill from '@material-symbols/svg-400/rounded/close-fill.svg?raw';
 import chevronRight from '@material-symbols/svg-400/rounded/chevron_right.svg?raw';
 import chevronRightFill from '@material-symbols/svg-400/rounded/chevron_right-fill.svg?raw';
-import sync from '@material-symbols/svg-400/rounded/sync.svg?raw';
-import syncFill from '@material-symbols/svg-400/rounded/sync-fill.svg?raw';
-import noteStack from '@material-symbols/svg-400/rounded/note_stack.svg?raw';
-import noteStackFill from '@material-symbols/svg-400/rounded/note_stack-fill.svg?raw';
-import event from '@material-symbols/svg-400/rounded/event.svg?raw';
-import eventFill from '@material-symbols/svg-400/rounded/event-fill.svg?raw';
-import schedule from '@material-symbols/svg-400/rounded/schedule.svg?raw';
-import scheduleFill from '@material-symbols/svg-400/rounded/schedule-fill.svg?raw';
 import ecgHeart from '@material-symbols/svg-400/rounded/ecg_heart.svg?raw';
 import ecgHeartFill from '@material-symbols/svg-400/rounded/ecg_heart-fill.svg?raw';
 import directionsRun from '@material-symbols/svg-400/rounded/directions_run.svg?raw';
@@ -43,8 +35,7 @@ const icons = {
   home: [home, homeFill], calendar: [calendarMonth, calendarMonthFill], fitness: [fitnessCenter, fitnessCenterFill],
   body: [monitorWeight, monitorWeightFill], templates: [contentPaste, contentPasteFill], settings: [settings, settingsFill],
   logout: [logout, logoutFill], back: [arrowBack, arrowBackFill], search: [search, searchFill], trophy: [trophy, trophyFill],
-  timer: [timer, timerFill], close: [close, closeFill], chevron: [chevronRight, chevronRightFill], sync: [sync, syncFill],
-  notes: [noteStack, noteStackFill], event: [event, eventFill], schedule: [schedule, scheduleFill],
+  timer: [timer, timerFill], close: [close, closeFill], chevron: [chevronRight, chevronRightFill],
   health: [ecgHeart, ecgHeartFill], run: [directionsRun, directionsRunFill],
 } as const;
 

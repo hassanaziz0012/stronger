@@ -306,6 +306,7 @@ private fun MetricHero(days: List<HealthDayEntity>, metric: HealthMetric, range:
                     points = series.map { ChartPoint(dayMillis(it.epochDay), it.value, metric.format(it.value)) },
                     formatY = metric::axis,
                     formatX = { it.formatDate("MMM d") },
+                    description = metric.label,
                 )
             }
         }

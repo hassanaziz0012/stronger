@@ -80,7 +80,8 @@ private sealed interface MachineView {
  */
 @Composable
 fun MachineSheet(exerciseName: String, current: Long?, unit: WeightUnit, note: String, onPick: (Long?) -> Unit, onDismiss: () -> Unit) {
-    val repo = LocalContext.current.container.repo
+    val c = LocalContext.current.container
+    val repo = c.repo
     val scope = rememberCoroutineScope()
     val all by repo.machines.collectAsStateWithLifecycle(emptyList())
     var view by remember { mutableStateOf<MachineView>(MachineView.Pick) }
@@ -104,7 +105,7 @@ fun MachineSheet(exerciseName: String, current: Long?, unit: WeightUnit, note: S
                     },
                     onRemove = {
                         scope.launch {
-                            v.machine?.let { repo.removeMachine(it.id) }
+                            v.machine?.let { repo.removeMachine(it.id, c.active.session.value) }
                             if (v.machine?.id == current) { onPick(null); onDismiss() } else view = MachineView.Pick
                         }
                     },

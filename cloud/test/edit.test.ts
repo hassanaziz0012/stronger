@@ -176,6 +176,123 @@ describe('the edit API', () => {
   });
 });
 
+describe('templates added or rewritten in an edit', () => {
+  beforeEach(async () => {
+    await sync({ upserts: { exercises: [exercise(1), exercise(2)] } });
+  });
+
+  const template = (exercises: unknown, extra = {}) => edit({ upserts: { templates: [{ name: 'T', exercises, ...extra }] } });
+
+  it('takes what the phone and the skill write, keys or not, pools included', async () => {
+    const entries = [{ exerciseId: 1 }, { key: 7, exerciseId: 2, sets: [{ weightKg: 60, reps: 8 }, { key: 9 }], sectionKey: 3, sectionName: 'Back' }];
+    expect((await template(entries)).status).toBe(200);
+    expect((await template(JSON.stringify(entries), { is_pool: true })).status).toBe(200);
+    expect((await template([])).status).toBe(200);
+    // An exercise added by the same edit counts.
+    const res = await edit({ upserts: { exercises: [{ name: 'New', body_part: 'BACK', equipment: 'CABLE' }], templates: [{ name: 'T', exercises: [{ exerciseId: -1 }] }] } });
+    expect(res.status).toBe(200);
+  });
+
+  it('refuses entries the phone could not read, saying why', async () => {
+    const refused = async (exercises: unknown, words: string) => {
+      const res = await template(exercises);
+      expect(res.status).toBe(400);
+      expect(res.body.error).toContain(words);
+    };
+    await refused([1], 'exercises[0] must be an object');
+    await refused([{ exerciseId: 1 }, null], 'exercises[1] must be an object');
+    await refused([{ sets: [] }], 'needs exerciseId');
+    await refused([{ exerciseId: '1' }], 'needs exerciseId');
+    await refused([{ exerciseId: 42 }], "exercises 42 doesn't exist");
+    await refused([{ exerciseId: 1, sets: {} }], 'sets must be a list of objects');
+    await refused([{ exerciseId: 1, sets: null }], 'sets must be a list of objects');
+    await refused([{ exerciseId: 1, sets: [8] }], 'sets must be a list of objects');
+    expect((await edit({ deletes: { exercises: [2] }, upserts: { templates: [{ name: 'T', exercises: [{ exerciseId: 2 }] }] } })).body.error).toContain("exercises 2 doesn't exist");
+    expect(one('SELECT COUNT(*) AS n FROM templates').n).toBe(0);
+  });
+});
+
+describe('undo', () => {
+  beforeEach(async () => {
+    await sync({ upserts: { exercises: [exercise(1)], workouts: [workout(1, 1000)], sets: [set(1, 1)] } });
+  });
+
+  const undo = (id: number, extra = {}) => postTo('/api/undo', { edit_id: id, ...extra }, 'edit');
+  const state = () => ({
+    rows: EDITABLE.map((t) => rows(`SELECT * FROM ${t} ORDER BY id`)),
+    versions: rows('SELECT * FROM row_versions ORDER BY tbl, row_id'),
+    log: rows('SELECT * FROM edit_log ORDER BY id'),
+  });
+  const refused = async (id: number, words: string) => {
+    const before = state();
+    for (const extra of [{}, { force: true }, { dry_run: true }]) {
+      const res = await undo(id, extra);
+      expect(res.status).toBe(409);
+      expect(res.body.error).toContain(words);
+    }
+    expect(state()).toEqual(before);
+  };
+  const addExercise = () => edit({ upserts: { exercises: [{ name: 'New', body_part: 'BACK', equipment: 'CABLE' }] } });
+  /** The phone logging a set after the edit. */
+  const log = (extra: object) => sync({ upserts: { sets: [set(2, 1, extra)] } });
+
+  it('keeps an added exercise that sets, templates or steps use', async () => {
+    const added = await addExercise();
+    await log({ exercise_id: -1 });
+    await refused(added.body.edit_id, 'exercise -1 is used');
+    await sync({ deletes: { sets: [2] } });
+    await edit({ upserts: { templates: [{ name: 'T', exercises: [{ exerciseId: -1 }] }] } });
+    await refused(added.body.edit_id, 'exercise -1 is used');
+    await edit({ deletes: { templates: [-1] }, upserts: { progressions: [{ exercise_id: -1, position: 0, name: 'Easy' }] } });
+    await refused(added.body.edit_id, 'exercise -1 is used');
+    await edit({ deletes: { progressions: [-1] } });
+    expect((await undo(added.body.edit_id)).status).toBe(200);
+  });
+
+  it('keeps an added machine or progression step that is in use', async () => {
+    const machine = await edit({ upserts: { machines: [{ name: 'M' }] } });
+    await log({ machine_id: -1, plates: 3 });
+    await refused(machine.body.edit_id, 'machine -1 is in use');
+
+    const step = await edit({ upserts: { progressions: [{ exercise_id: 1, position: 0, name: 'Easy' }] } });
+    await edit({ upserts: { exercises: [{ id: 1, current_progression_id: -1 }] } });
+    await refused(step.body.edit_id, 'progression step -1 is in use');
+  });
+
+  it('keeps an added workout that sets were logged to since', async () => {
+    const added = await edit({ upserts: { workouts: [{ _ref: 'w', name: 'New', started_at: 1, ended_at: 2 }], sets: [{ workout_id: '@w', exercise_id: 1, exercise_index: 0, set_index: 0 }] } });
+    await log({ workout_id: -1 });
+    await refused(added.body.edit_id, "workout -1 has sets that weren't part of that edit (set 2)");
+  });
+
+  it('takes back rows that only use each other', async () => {
+    const added = await edit({ upserts: {
+      exercises: [{ _ref: 'e', name: 'New', body_part: 'BACK', equipment: 'CABLE', current_machine_id: '@m' }],
+      machines: [{ _ref: 'm', name: 'M' }],
+      workouts: [{ _ref: 'w', name: 'New', started_at: 1, ended_at: 2 }],
+      sets: [
+        { workout_id: '@w', exercise_id: '@e', exercise_index: 0, set_index: 0, machine_id: '@m', plates: 2 },
+        // A set that was there before, moved onto the new exercise and machine: undo moves it back.
+        { id: 1, exercise_id: '@e', machine_id: '@m' },
+      ],
+    } });
+    const res = await undo(added.body.edit_id);
+    expect(res.status).toBe(200);
+    expect(rows('SELECT id FROM workouts')).toEqual([{ id: 1 }]);
+    expect(rows('SELECT id, exercise_id, machine_id FROM sets')).toEqual([{ id: 1, exercise_id: 1, machine_id: null }]);
+    expect(rows('SELECT id FROM exercises')).toEqual([{ id: 1 }]);
+    expect(rows('SELECT id FROM machines')).toEqual([]);
+  });
+
+  it('applies only once, even when asked twice at the same moment', async () => {
+    const first = await edit({ upserts: { sets: [{ id: 1, reps: 9 }] } });
+    const both = await Promise.all([undo(first.body.edit_id), undo(first.body.edit_id)]);
+    expect(both.map((r) => r.status).sort()).toEqual([200, 409]);
+    expect(both.find((r) => r.status === 409)!.body.error).toContain('already undone by edit 2');
+    expect(rows('SELECT id, undo_of, undone_by FROM edit_log ORDER BY id')).toEqual([{ id: 1, undo_of: null, undone_by: 2 }, { id: 2, undo_of: 1, undone_by: null }]);
+  });
+});
+
 describe('two-way sync', () => {
   beforeEach(async () => {
     await sync({ upserts: { exercises: [exercise(1)], workouts: [workout(1, 1000)], sets: [set(1, 1)] } });

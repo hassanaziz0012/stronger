@@ -1,5 +1,7 @@
 package app.stronger.ui.components
 
+import androidx.compose.ui.semantics.Role
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -105,7 +107,8 @@ fun FocusPickerSheet(exercise: ExerciseEntity, onSave: (String?) -> Unit, onDism
             )
             options.forEach { m ->
                 Row(
-                    Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable { if (m in chosen) chosen.remove(m) else chosen.add(m) },
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp))
+                        .toggleable(value = m in chosen, role = Role.Checkbox) { on -> if (on) chosen.add(m) else chosen.remove(m) },
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Checkbox(checked = m in chosen, onCheckedChange = null, modifier = Modifier.padding(12.dp))

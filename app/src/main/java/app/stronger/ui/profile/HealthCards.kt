@@ -107,6 +107,7 @@ fun BodyWeightCard(measurements: List<MeasurementEntity>, unit: WeightUnit, onOp
                     formatY = { it.clean(1) },
                     formatX = { it.formatDate("MMM d") },
                     height = 120.dp,
+                    description = "Body weight trend",
                 )
             } else if (weights.isEmpty()) {
                 VSpace(8.dp)

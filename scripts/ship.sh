@@ -31,9 +31,9 @@ branch=$(git rev-parse --abbrev-ref HEAD)
 if [ "$check" = 1 ]; then scripts/check.sh || { echo "check.sh failed; not shipping" >&2; exit 1; }; fi
 
 git push -q -u origin "$branch"
-if ! url=$(gh pr view "$branch" --json url -q .url 2>/dev/null); then
-    url=$(gh pr create --base "$base" --head "$branch" --title "$title" --body "${body:-$title}")
-fi
+# Open pull requests only: a reused branch name must not pick up a merged one.
+url=$(gh pr list --head "$branch" --state open --json url -q '.[0].url // empty')
+[ -n "$url" ] || url=$(gh pr create --base "$base" --head "$branch" --title "$title" --body "${body:-$title}")
 echo "PR: $url"
 if [ "$merge" = 1 ]; then
     if [ "$wait" = 1 ]; then

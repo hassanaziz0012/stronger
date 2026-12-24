@@ -1,5 +1,8 @@
 package app.stronger.ui.charts
 
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -59,6 +62,10 @@ private fun DrawScope.tooltip(tm: TextMeasurer, text: String, anchor: Offset, st
     drawText(layout, topLeft = Offset(x + pad, y + pad * 0.6f))
 }
 
+/** Reads a chart out: what it shows, then its last few points ("Body weight. Dec 17: 74.4 kg, Dec 24: 74 kg"). */
+private fun Modifier.chartSemantics(description: String, points: List<String>) =
+    semantics { contentDescription = "$description. ${points.takeLast(5).joinToString(", ")}" }
+
 /**
  * Single-series line over time: one hue, 2dp line, 8dp markers, recessive grid, drag to inspect.
  */
@@ -69,6 +76,8 @@ fun LineChart(
     formatX: (Long) -> String,
     modifier: Modifier = Modifier,
     height: Dp = 200.dp,
+    /** What the chart shows, for screen readers. */
+    description: String = "Chart",
 ) {
     val c = MaterialTheme.colorScheme
     val tm = rememberTextMeasurer()
@@ -78,32 +87,21 @@ fun LineChart(
     if (points.isEmpty()) return
     val ticks = remember(points) { niceTicks(points.minOf { it.y }, points.maxOf { it.y }) }
 
+    /** The point nearest to [x] across the chart. */
+    fun PointerInputScope.nearest(x: Float): Int? {
+        val left = 40.dp.toPx(); val right = size.width - 12.dp.toPx()
+        val f = ((x - left) / (right - left)).coerceIn(0f, 1f)
+        val t = points.first().x + f * (points.last().x - points.first().x)
+        return points.indices.minByOrNull { abs(points[it].x - t) }
+    }
+
     Canvas(
         modifier.fillMaxWidth().height(height)
-            .pointerInput(points) {
-                fun pick(x: Float) {
-                    val left = 40.dp.toPx(); val right = size.width - 12.dp.toPx()
-                    val f = ((x - left) / (right - left)).coerceIn(0f, 1f)
-                    val t = points.first().x + f * (points.last().x - points.first().x)
-                    selected = points.indices.minByOrNull { abs(points[it].x - t) }
-                }
-                detectTapGestures { pick(it.x) }
-            }
+            .chartSemantics(description, points.map { "${formatX(it.x)}: ${it.label}" })
+            .pointerInput(points) { detectTapGestures { selected = nearest(it.x) } }
             .pointerInput(points) {
                 // Only sideways: an up or down swipe that starts on the chart scrolls the page.
-                detectHorizontalDragGestures(
-                    onDragStart = { o ->
-                        val left = 40.dp.toPx(); val right = size.width - 12.dp.toPx()
-                        val f = ((o.x - left) / (right - left)).coerceIn(0f, 1f)
-                        val t = points.first().x + f * (points.last().x - points.first().x)
-                        selected = points.indices.minByOrNull { abs(points[it].x - t) }
-                    },
-                ) { change, _ ->
-                    val left = 40.dp.toPx(); val right = size.width - 12.dp.toPx()
-                    val f = ((change.position.x - left) / (right - left)).coerceIn(0f, 1f)
-                    val t = points.first().x + f * (points.last().x - points.first().x)
-                    selected = points.indices.minByOrNull { abs(points[it].x - t) }
-                }
+                detectHorizontalDragGestures(onDragStart = { selected = nearest(it.x) }) { change, _ -> selected = nearest(change.position.x) }
             }
     ) {
         val left = 40.dp.toPx()
@@ -158,6 +156,8 @@ fun BarChart(
     goal: Double? = null,
     formatValue: (Double) -> String = { it.toInt().toString() },
     height: Dp = 160.dp,
+    /** What the chart shows, for screen readers. */
+    description: String = "Chart",
 ) {
     val c = MaterialTheme.colorScheme
     val tm = rememberTextMeasurer()
@@ -168,7 +168,7 @@ fun BarChart(
     val max = maxOf(values.maxOf { it.second }, goal ?: 0.0, 1.0)
 
     Canvas(
-        modifier.fillMaxWidth().height(height).pointerInput(values) {
+        modifier.fillMaxWidth().height(height).chartSemantics(description, values.map { (label, v) -> "$label: ${formatValue(v)}" }).pointerInput(values) {
             detectTapGestures { p ->
                 val slot = size.width / values.size
                 selected = (p.x / slot).toInt().coerceIn(0, values.lastIndex).takeIf { it != selected }

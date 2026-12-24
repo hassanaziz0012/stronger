@@ -25,6 +25,13 @@ data class ExerciseHints(
     val equipment: Map<String, Equipment> = emptyMap(),
 )
 
+/**
+ * Lifts whose names hold a cardio or timed word ("Walking Lunge", "Hang Clean"): that word says nothing
+ * about how they're logged. A gear word still does ("Hang Clean (Barbell)").
+ */
+private val LiftPhrases = listOf("walking lunge", "farmer walk", "farmer s walk", "farmer carry", "hang clean", "hang power clean", "hang snatch", "hang power snatch")
+    .map { it.split(' ') }
+
 /** Phrases first, so "trap bar" wins over a lone word. */
 private val EquipmentWords: List<Pair<List<String>, Equipment>> = listOf(
     listOf("smith machine") to Equipment.MACHINE,
@@ -48,7 +55,7 @@ private val BodyWords: Map<String, BodyPart> = buildMap {
     listOf("chest", "pec", "pectoral").forEach { put(it, BodyPart.CHEST) }
     listOf("back", "lat", "lats", "rhomboid", "trap", "traps").forEach { put(it, BodyPart.BACK) }
     listOf("shoulder", "delt", "deltoid").forEach { put(it, BodyPart.SHOULDERS) }
-    listOf("bicep", "tricep", "forearm", "wrist", "arm").forEach { put(it, BodyPart.ARMS) }
+    listOf("bicep", "tricep", "forearm", "wrist").forEach { put(it, BodyPart.ARMS) }
     listOf("leg", "quad", "hamstring", "glute", "calf", "calve", "adductor", "abductor", "hip").forEach { put(it, BodyPart.LEGS) }
     listOf("ab", "abs", "core", "oblique").forEach { put(it, BodyPart.CORE) }
 }
@@ -90,8 +97,12 @@ internal fun contentWords(words: List<String>): List<String> {
 }
 
 /** The equipment an obvious word in [words] names, if any. */
-private fun equipmentFromWords(words: List<String>): Equipment? =
-    EquipmentWords.firstNotNullOfOrNull { (phrases, eq) -> eq.takeIf { phrases.any { words.containsPhrase(it) } } }
+private fun equipmentFromWords(words: List<String>): Equipment? {
+    val lift = LiftPhrases.any { p -> words.windowed(p.size).any { it == p } }
+    return EquipmentWords.firstNotNullOfOrNull { (phrases, eq) ->
+        eq.takeIf { !(lift && (eq == Equipment.CARDIO || eq == Equipment.DURATION)) && phrases.any { words.containsPhrase(it) } }
+    }
+}
 
 /**
  * Guesses [name]'s body part and category from [library] (the exercises already in the app, the

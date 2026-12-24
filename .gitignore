@@ -8,3 +8,4 @@ captures/
 Screenshot_*.png
 keystore.properties
 __pycache__/
+e2e/out/

@@ -30,12 +30,10 @@ private fun SessionSet.stepValue(t: TrackingType): Int? = when (t) {
     TrackingType.DISTANCE_DURATION -> null
 }
 
-private fun SetType.working() = this == SetType.NORMAL || this == SetType.FAILURE
-
 /** True when every working set in [sets] (last time at [step]) reached the step's advance goal. */
 fun readyForNextStep(sets: List<SetEntity>?, step: ProgressionEntity?, tracking: TrackingType): Boolean {
     val goal = step?.advanceGoal?.takeIf { it > 0 } ?: return false
-    val working = sets.orEmpty().filter { it.type.working() && it.progressionId == step.id }
+    val working = sets.orEmpty().filter { it.type.isWorking() && it.progressionId == step.id }
     return working.isNotEmpty() && working.all { (it.stepValue(tracking) ?: return false) >= goal }
 }
 
@@ -43,7 +41,7 @@ fun readyForNextStep(sets: List<SetEntity>?, step: ProgressionEntity?, tracking:
 fun readyForNextStepNow(ex: SessionExercise, step: ProgressionEntity?, tracking: TrackingType): Boolean {
     val goal = step?.advanceGoal?.takeIf { it > 0 } ?: return false
     if (ex.progressionId != step.id) return false
-    val working = ex.sets.filter { it.type.working() }
+    val working = ex.sets.filter { it.type.isWorking() }
     return working.isNotEmpty() && working.all { it.done && (it.stepValue(tracking) ?: return false) >= goal }
 }
 
@@ -74,7 +72,7 @@ fun Session.withStartGoals(
     if (hasHistory(ex.exerciseId)) return@map ex
     val t = tracking(ex.exerciseId) ?: return@map ex
     ex.copy(sets = ex.sets.map { s ->
-        if (s.done || !s.type.working() || !s.isBlank) s
+        if (s.done || !s.type.isWorking() || !s.isBlank) s
         else when (t) {
             TrackingType.DURATION -> s.copy(seconds = start)
             TrackingType.REPS, TrackingType.WEIGHT_REPS -> s.copy(reps = start)

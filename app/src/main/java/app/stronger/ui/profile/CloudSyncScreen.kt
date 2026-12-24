@@ -1,5 +1,7 @@
 package app.stronger.ui.profile
 
+import androidx.compose.runtime.saveable.rememberSaveable
+import app.stronger.data.CloudLoss
 import java.util.Locale
 import android.content.Intent
 import android.text.format.DateUtils
@@ -104,7 +106,7 @@ fun CloudSyncScreen(nav: Nav) {
             val rows = listOf<@Composable (Pair<Int, Int>) -> Unit>(
                 {
                     CloudRow(Icons.Outlined.Sync, "Sync now", "Send any changes and check the copy matches this phone", it) {
-                        cloud.requestSync(verify = true)
+                        cloud.syncNow(verify = true)
                     }
                 },
                 {
@@ -188,11 +190,14 @@ private fun StatusCard(status: CloudStatus) {
 private fun ConnectForm() {
     val cloud = LocalContext.current.container.cloud
     val scope = rememberCoroutineScope()
-    var url by remember { mutableStateOf("") }
+    var url by rememberSaveable { mutableStateOf("") }
+    // Not saved: a token has no place in the saved state Android writes to disk.
     var token by remember { mutableStateOf("") }
     var showToken by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
+    // Set when the server holds more workouts than this phone, to ask before replacing them.
+    var loss by remember { mutableStateOf<CloudLoss?>(null) }
 
     Column(Modifier.padding(top = 8.dp, start = 4.dp, end = 4.dp)) {
         Icon(Icons.Outlined.CloudSync, null, Modifier.size(48.dp), tint = MaterialTheme.colorScheme.primary)
@@ -240,15 +245,34 @@ private fun ConnectForm() {
                 onClick = {
                     busy = true
                     scope.launch {
-                        val problem = cloud.test(url, token)
+                        error = cloud.test(url, token)
+                        if (error == null) runCatching { cloud.wouldLose(url, token) }
+                            .onSuccess { if (it == null) cloud.connect(url, token) else loss = it }
+                            .onFailure { error = "Couldn't check what's already in the cloud: ${it.message ?: it::class.simpleName}" }
                         busy = false
-                        if (problem == null) cloud.connect(url, token) else error = problem
                     }
                 },
             ) { Text("Connect") }
         }
     }
+
+    loss?.let { l ->
+        AlertDialog(
+            onDismissRequest = { loss = null },
+            title = { Text("Replace the cloud copy?") },
+            text = {
+                Text(
+                    "The cloud has ${workoutCount(l.cloud)}, this phone has ${workoutCount(l.phone)}. Connecting replaces the cloud copy " +
+                        "with what's on this phone.\n\nTo keep your history, cancel and restore a backup in Settings first.",
+                )
+            },
+            confirmButton = { TextButton(onClick = { loss = null; cloud.connect(url, token) }) { Text("Replace", color = MaterialTheme.colorScheme.error) } },
+            dismissButton = { TextButton(onClick = { loss = null }) { Text("Cancel") } },
+        )
+    }
 }
+
+private fun workoutCount(n: Int) = "%,d workout%s".format(Locale.US, n, if (n == 1) "" else "s")
 
 @Composable
 private fun CloudRow(icon: ImageVector, title: String, subtitle: String, position: Pair<Int, Int>, onClick: () -> Unit) {

@@ -28,11 +28,14 @@ private class FakeServer : CloudTransport {
     val held = mutableMapOf<String, MutableSet<Long>>()
     /** The next verify answer claims one row fewer than the server really holds. */
     var lieOnce = false
+    /** Workouts it says it has when a phone is about to connect. */
+    var workouts = 0
     /** Throws on the n-th (1-based) sync request counted from now. */
     var failOn: Int? = null
     private var seen = 0
 
     override fun send(base: String, token: String, method: String, path: String, body: String?): String {
+        if (path == "/api/overview") return """{"totals":{"workouts":$workouts}}"""
         if (path != "/api/sync") return "{}"
         seen++
         if (seen == failOn) throw IOException("connection lost")
@@ -197,5 +200,13 @@ class CloudSyncRunTest {
         routine()
         assertEquals(setOf("workouts", "sets"), sync.lastRead)
         assertTrue(server.held.getValue("sets").isEmpty())
+    }
+
+    @Test fun connectingWarnsOnlyWhenTheCloudHoldsMoreWorkouts() = runBlocking {
+        addSets(1)
+        server.workouts = 214
+        assertEquals(CloudLoss(cloud = 214, phone = 1), sync.wouldLose(config.url, config.token))
+        server.workouts = 1
+        assertEquals(null, sync.wouldLose(config.url, config.token))
     }
 }

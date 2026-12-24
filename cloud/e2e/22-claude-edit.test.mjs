@@ -150,6 +150,27 @@ test('22. Claude edits my workout, then undoes it', { timeout: 300_000 }, async 
     assert.equal(log.length, 2, 'the undo is logged as an edit of its own');
     assert.equal(log.find((e) => e.id === editId).undone_by, log.find((e) => e.undo_of === editId).id);
   });
+
+  await t.test('a workout Claude adds opens under its negative id', async () => {
+    const start = Date.now() - 3_600_000;
+    const r = skill(['edit', '--apply', '--json', JSON.stringify({
+      upserts: {
+        workouts: [{ _ref: 'w', name: 'Added by Claude', started_at: start, ended_at: start + 1_800_000 }],
+        sets: [{ workout_id: '@w', exercise_id: BENCH, exercise_index: 0, set_index: 0, weight_kg: 60, reps: 8 }],
+      },
+    })]);
+    assert.equal(r.code, 0, r.err);
+    const { body } = await call(url, '/api/workouts?limit=100', { token: TOKENS.read });
+    const added = body.workouts.find((w) => w.name === 'Added by Claude');
+    assert.ok(added && added.id < 0, 'listed, with a negative id');
+    const opened = await call(url, `/api/workouts/${added.id}`, { token: TOKENS.read });
+    assert.equal(opened.status, 200);
+    assert.equal(opened.body.workout.name, 'Added by Claude');
+    assert.equal(opened.body.sets.length, 1);
+    const undone = skill(['undo', r.out.match(/Saved as edit (\d+)/)[1], '--apply']);
+    assert.equal(undone.code, 0, undone.err);
+  });
+
   await t.test('the skill keeps plates on a machine apart from kg', async () => {
     const cols = await columnsOf(url);
     const machine = (plate_kg) => row(cols, 'machines', { id: 1, name: 'Black machine', plate_kg });

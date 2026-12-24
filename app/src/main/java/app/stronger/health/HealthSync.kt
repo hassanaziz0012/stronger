@@ -181,14 +181,19 @@ class HealthSync(
         else -> null // Health Connect has no tape measurements.
     }
 
+    private fun kindOf(type: KClass<out Record>) = if (type == WeightRecord::class) MeasureKind.WEIGHT else MeasureKind.BODY_FAT
+
+    /** [m] for Health Connect, or null when it can't hold it: a tape measurement, or a value it refuses (body fat over 100%). */
     private fun measurementRecord(m: MeasurementEntity): Record? {
         val time = Instant.ofEpochMilli(m.takenAt)
         val metadata = Metadata.manualEntry(clientRecordId = measurementKey(m.id), clientRecordVersion = System.currentTimeMillis())
-        return when (m.kind) {
-            MeasureKind.WEIGHT -> WeightRecord(time, zone.rules.getOffset(time), m.value.kilograms, metadata)
-            MeasureKind.BODY_FAT -> BodyFatRecord(time, zone.rules.getOffset(time), m.value.percent, metadata)
-            else -> null
-        }
+        return runCatching {
+            when (m.kind) {
+                MeasureKind.WEIGHT -> WeightRecord(time, zone.rules.getOffset(time), m.value.kilograms, metadata)
+                MeasureKind.BODY_FAT -> BodyFatRecord(time, zone.rules.getOffset(time), m.value.percent, metadata)
+                else -> null
+            }
+        }.getOrNull()
     }
 
     // ---- Full sync ----
@@ -227,6 +232,9 @@ class HealthSync(
         runCatching { collectDaily(full = true) }
         return SyncResult(written, imported)
     }
+
+    /** Reads the last [BACKFILL_DAYS] again, say for a new preferred source. Carries on if the screen that asked is closed. */
+    fun recollect() = background { collectDaily(full = true) }
 
     private suspend fun <T : Record> removeOrphans(type: KClass<T>, keep: Set<String>) {
         val stale = readAll(type, TimeRangeFilter.after(Instant.EPOCH), setOf(DataOrigin(own)))
@@ -272,11 +280,12 @@ class HealthSync(
         // A token only covers the types granted when it was made, so a type granted later needs a fresh one.
         val typeSet = types.map { it.simpleName.orEmpty() }.sorted().joinToString(",")
         var token = settings.healthToken()
+        var expired = false
         if (dailyPrefs.getString(K_TOKEN_TYPES, null) != typeSet) token = null
         if (token != null) {
             while (true) {
                 val response = client.getChanges(token!!)
-                if (response.changesTokenExpired) { token = null; break }
+                if (response.changesTokenExpired) { token = null; expired = true; break }
                 response.changes.forEach { change ->
                     when (change) {
                         is UpsertionChange -> upsert(change.record)
@@ -293,7 +302,8 @@ class HealthSync(
             seen.clear()
             types.forEach { type -> readAll(type, TimeRangeFilter.after(Instant.EPOCH)).forEach { upsert(it) } }
             // Deletions made while the old token was expired never arrived as changes, so drop what Health Connect no longer has.
-            if (types.size == 2) dao.hcIds().filter { it !in seen }.forEach { dao.deleteByHcId(it) }
+            // Not on a first read: a new phone's Health Connect never had the readings a backup brought back.
+            if (expired) staleReadings(dao.imported(), seen, types.map(::kindOf).toSet(), System.currentTimeMillis()).forEach { dao.deleteByHcId(it) }
         }
         settings.setHealthToken(token)
         dailyPrefs.edit().putString(K_TOKEN_TYPES, typeSet).apply()
@@ -504,6 +514,16 @@ class HealthSync(
         const val BACKFILL_DAYS = 730L
         const val RECENT_DAYS = 14L
 
+        /** How far back Health Connect always lets an app read, even without the history permission. */
+        private const val READABLE_DAYS = 30L
+
+        /**
+         * Imported readings to drop after a full read that found only [seen]: of the [kinds] it read, and
+         * recent enough that Health Connect would have returned them. Older ones may just be out of its reach.
+         */
+        internal fun staleReadings(stored: List<MeasurementEntity>, seen: Set<String>, kinds: Set<MeasureKind>, now: Long): List<String> =
+            stored.filter { it.kind in kinds && it.takenAt > now - READABLE_DAYS * 86_400_000 }.mapNotNull { it.hcId }.filter { it !in seen }
+
         private val awakeStages = setOf(
             SleepSessionRecord.STAGE_TYPE_AWAKE, SleepSessionRecord.STAGE_TYPE_OUT_OF_BED, SleepSessionRecord.STAGE_TYPE_AWAKE_IN_BED,
         )
@@ -532,18 +552,21 @@ class HealthSync(
             )
         }
 
-        /** Per wake-up day, only the preferred apps' nights when there are any, so a phone's guess doesn't double a band's night. */
+        /**
+         * Per wake-up day, only the preferred apps' nights when there are any, so a phone's guess doesn't
+         * double a band's night. Of recordings that still overlap (two preferred apps, or no preference)
+         * the longest counts; naps at other times are kept.
+         */
         internal fun preferNights(nights: List<Night>, preferred: Set<String>, zone: ZoneId): List<Night> =
             nights.groupBy { Instant.ofEpochMilli(it.end).atZone(zone).toLocalDate() }.values.flatMap { day ->
                 day.filter { it.origin in preferred }.ifEmpty { day }
-            }
+            }.withoutOverlaps(preferred)
 
-        /** Mean time asleep per day (awake time left out, sessions grouped by wake-up day, as in the cloud rows); null with no sleep. */
-        internal fun averageSleepMinutes(nights: List<Night>, zone: ZoneId): Int? {
-            val perDay = nights.filter { it.asleepMinutes > 0 }
-                .groupBy { Instant.ofEpochMilli(it.end).atZone(zone).toLocalDate() }
-                .values.map { day -> day.sumOf { it.asleepMinutes } }
-            return if (perDay.isEmpty()) null else perDay.sum() / perDay.size
+        private fun List<Night>.withoutOverlaps(preferred: Set<String>): List<Night> {
+            val kept = mutableListOf<Night>()
+            sortedWith(compareByDescending<Night> { it.asleepMinutes > 0 }.thenByDescending { it.origin in preferred }.thenByDescending { it.end - it.start })
+                .forEach { n -> if (kept.none { n.start < it.end && it.start < n.end }) kept += n }
+            return kept.sortedBy { it.start }
         }
 
         /** A sleep session: when it started and ended, and the minutes actually asleep. */

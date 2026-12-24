@@ -100,6 +100,62 @@ const refuse = (message: string): never => {
   throw new Refused(message);
 };
 
+/** Refusals for deleting a row that something still refers to, per table. */
+const IN_USE: Record<string, (id: number) => string> = {
+  exercises: (id) => `exercise ${id} is used by workouts, progression steps or templates; archive it instead (is_archived: true)`,
+  progressions: (id) => `progression step ${id} is in use; archive it instead (is_archived: true)`,
+  machines: (id) => `machine ${id} is in use; archive it instead (is_archived: true)`,
+};
+
+/** Ids per table. */
+type Ids = Record<string, number[]>;
+
+const idsOf = (changes: Change[]): Ids => Object.fromEntries(EDITABLE.map((t) => [t, changes.filter((c) => c.table === t).map((c) => c.id)]));
+
+/** One query per table of [IN_USE], in its order: which rows in [deletes] are used by a row not in [ignore]. */
+function usageQueries(db: D1Database, deletes: Ids, ignore: Ids): D1PreparedStatement[] {
+  const list = (ids: number[] | undefined) => JSON.stringify(ids ?? []);
+  return [
+    db.prepare(
+      `SELECT exercise_id AS id FROM sets WHERE exercise_id IN (SELECT value FROM json_each(?1)) AND id NOT IN (SELECT value FROM json_each(?2))
+       UNION SELECT exercise_id FROM progressions WHERE exercise_id IN (SELECT value FROM json_each(?1)) AND id NOT IN (SELECT value FROM json_each(?3))
+       UNION SELECT json_extract(j.value, '$.exerciseId') FROM templates, json_each(templates.exercises) j
+             WHERE json_extract(j.value, '$.exerciseId') IN (SELECT value FROM json_each(?1)) AND templates.id NOT IN (SELECT value FROM json_each(?4))`,
+    ).bind(list(deletes.exercises), list(ignore.sets), list(ignore.progressions), list(ignore.templates)),
+    db.prepare(
+      `SELECT progression_id AS id FROM sets WHERE progression_id IN (SELECT value FROM json_each(?1)) AND id NOT IN (SELECT value FROM json_each(?2))
+       UNION SELECT current_progression_id FROM exercises WHERE current_progression_id IN (SELECT value FROM json_each(?1)) AND id NOT IN (SELECT value FROM json_each(?3))`,
+    ).bind(list(deletes.progressions), list(ignore.sets), list(ignore.exercises)),
+    db.prepare(
+      `SELECT machine_id AS id FROM sets WHERE machine_id IN (SELECT value FROM json_each(?1)) AND id NOT IN (SELECT value FROM json_each(?2))
+       UNION SELECT current_machine_id FROM exercises WHERE current_machine_id IN (SELECT value FROM json_each(?1)) AND id NOT IN (SELECT value FROM json_each(?3))`,
+    ).bind(list(deletes.machines), list(ignore.sets), list(ignore.exercises)),
+  ];
+}
+
+/** A template's exercises as given in an edit (a list, or one as JSON text), or null when it's neither. */
+function templateList(value: unknown): unknown[] | null {
+  try {
+    const list = typeof value === 'string' ? JSON.parse(value) : value;
+    return Array.isArray(list) ? list : null;
+  } catch {
+    return null;
+  }
+}
+
+const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
+
+/** The phone shows a template it can't read as empty (SessionExercise in Model.kt), so check its shape. */
+function checkTemplate(list: unknown[], exerciseExists: (id: number) => boolean) {
+  list.forEach((entry, i) => {
+    const where = `templates.exercises[${i}]`;
+    if (!isObject(entry)) return refuse(`${where} must be an object`);
+    if (!Number.isInteger(entry.exerciseId)) refuse(`${where} needs exerciseId, the id of an exercise`);
+    if (!exerciseExists(entry.exerciseId as number)) refuse(`${where}: exercises ${entry.exerciseId} doesn't exist`);
+    if (entry.sets !== undefined && !(Array.isArray(entry.sets) && entry.sets.every(isObject))) refuse(`${where}.sets must be a list of objects`);
+  });
+}
+
 async function rowsById(db: D1Database, tables: Record<string, Set<number>>): Promise<Record<string, Map<number, Row>>> {
   const names = Object.keys(tables).filter((t) => tables[t].size);
   const out: Record<string, Map<number, Row>> = Object.fromEntries(EDITABLE.map((t) => [t, new Map()]));
@@ -177,6 +233,9 @@ async function plan(db: D1Database, body: EditRequest, now: number): Promise<Cha
         want[t].add(row.id as number);
       }
       for (const [col, target] of Object.entries(REFS[t])) if (Number.isInteger(row[col])) want[target].add(row[col] as number);
+      if (t === 'templates') {
+        for (const x of templateList(row.exercises) ?? []) if (isObject(x) && Number.isInteger(x.exerciseId)) want.exercises.add(x.exerciseId as number);
+      }
     }
   }
   for (const [t, ids] of Object.entries(deletes)) {
@@ -185,37 +244,20 @@ async function plan(db: D1Database, body: EditRequest, now: number): Promise<Cha
   }
 
   const delWorkouts = deletes.workouts ?? [];
-  const delExercises = deletes.exercises ?? [];
   const delProgressions = deletes.progressions ?? [];
-  const delMachines = deletes.machines ?? [];
   const stored = await rowsById(db, want);
   const extra = await db.batch([
       // A deleted workout takes its sets with it.
       db.prepare(`SELECT * FROM sets WHERE workout_id IN (SELECT value FROM json_each(?1))`).bind(JSON.stringify(delWorkouts)),
-      // Who still uses an exercise or a progression step that would be deleted.
-      db.prepare(
-        `SELECT DISTINCT exercise_id AS id FROM sets WHERE exercise_id IN (SELECT value FROM json_each(?1))
-         UNION SELECT DISTINCT exercise_id FROM progressions WHERE exercise_id IN (SELECT value FROM json_each(?1)) AND id NOT IN (SELECT value FROM json_each(?2))
-         UNION SELECT DISTINCT json_extract(j.value, '$.exerciseId') FROM templates, json_each(templates.exercises) j
-               WHERE json_extract(j.value, '$.exerciseId') IN (SELECT value FROM json_each(?1))`,
-      ).bind(JSON.stringify(delExercises), JSON.stringify(delProgressions)),
-      db.prepare(
-        `SELECT DISTINCT progression_id AS id FROM sets WHERE progression_id IN (SELECT value FROM json_each(?1))
-         UNION SELECT current_progression_id FROM exercises WHERE current_progression_id IN (SELECT value FROM json_each(?1))`,
-      ).bind(JSON.stringify(delProgressions)),
-      db.prepare(
-        `SELECT DISTINCT machine_id AS id FROM sets WHERE machine_id IN (SELECT value FROM json_each(?1))
-         UNION SELECT current_machine_id FROM exercises WHERE current_machine_id IN (SELECT value FROM json_each(?1))`,
-      ).bind(JSON.stringify(delMachines)),
+      // Who still uses a row that would be deleted. Steps deleted along with their exercise don't count.
+      ...usageQueries(db, deletes, { progressions: delProgressions }),
       // The lowest id in use or remembered, per table, so new rows go below it.
       ...EDITABLE.map((t) =>
         db.prepare(`SELECT MIN(MIN(COALESCE((SELECT MIN(id) FROM ${t}), 0), COALESCE((SELECT MIN(row_id) FROM row_versions WHERE tbl = '${t}'), 0)), 0) AS low`),
       ),
   ]);
   const setsOfDeleted = (extra[0].results as Row[]).map((r) => tidy('sets', r));
-  const usedExercises = (extra[1].results as { id: number }[]).map((r) => r.id);
-  const usedProgressions = (extra[2].results as { id: number }[]).map((r) => r.id);
-  const usedMachines = (extra[3].results as { id: number }[]).map((r) => r.id);
+  const used: Record<string, number[]> = Object.fromEntries(Object.keys(IN_USE).map((t, i) => [t, (extra[1 + i].results as { id: number }[]).map((r) => r.id)]));
   const nextId: Record<string, number> = Object.fromEntries(EDITABLE.map((t, i) => [t, (extra[4 + i].results[0] as { low: number }).low - 1]));
 
   const changes: Change[] = [];
@@ -273,9 +315,7 @@ async function plan(db: D1Database, body: EditRequest, now: number): Promise<Cha
       if (!before) refuse(`${t} has no row ${id}`);
       if (touched.has(key(t, id))) refuse(`${t} ${id} is both changed and deleted`);
       if (t === 'measurements' && before!.hc_id) refuse(`measurement ${id} came from another app through Health Connect; delete it there`);
-      if (t === 'exercises' && usedExercises.includes(id)) refuse(`exercise ${id} is used by workouts, progression steps or templates; archive it instead (is_archived: true)`);
-      if (t === 'progressions' && usedProgressions.includes(id)) refuse(`progression step ${id} is in use; archive it instead (is_archived: true)`);
-      if (t === 'machines' && usedMachines.includes(id)) refuse(`machine ${id} is in use; archive it instead (is_archived: true)`);
+      if (used[t]?.includes(id)) refuse(IN_USE[t](id));
       if (t === 'workouts') {
         for (const set of setsOfDeleted.filter((s) => s.workout_id === id)) {
           if (touched.has(key('sets', set.id))) refuse(`set ${set.id} is changed but its workout is deleted`);
@@ -307,6 +347,9 @@ async function plan(db: D1Database, body: EditRequest, now: number): Promise<Cha
       if (given.has(col) && row[col] != null && target !== 'templates' && !exists(target, row[col] as number)) {
         refuse(`${table}.${col}: ${target} ${row[col]} doesn't exist`);
       }
+    }
+    if (table === 'templates' && given.has('exercises') && row.exercises != null) {
+      checkTemplate(templateList(row.exercises)!, (id) => exists('exercises', id));
     }
     for (const col of REQUIRED[table] ?? []) if (row[col] == null) refuse(`${table} ${change.before ? change.id : '(new)'} needs ${col}`);
     if (table === 'workouts' && (row.ended_at as number) < (row.started_at as number)) refuse(`workout ends before it starts`);
@@ -355,12 +398,20 @@ async function store(db: D1Database, changes: Change[], note: string, now: numbe
     statements.push(db.prepare(`DELETE FROM ${t} WHERE id IN (SELECT value FROM json_each(?1))`).bind(JSON.stringify(gone.map((c) => c.id))));
     statements.push(db.prepare(versionSql).bind(t, JSON.stringify(gone.map((c) => ({ id: c.id, t: c.t }))), 1));
   }
-  statements.push(
-    db.prepare(`INSERT INTO edit_log (at, note, changes, undo_of) VALUES (?1, ?2, ?3, ?4) RETURNING id, ${CURRENT_REV} AS rev`).bind(now, note, JSON.stringify(changes), undoOf),
-  );
+  // An edit undone meanwhile makes `at` NULL, which fails the whole batch: no edit is undone twice.
+  const logged = statements.push(
+    db
+      .prepare(
+        `INSERT INTO edit_log (at, note, changes, undo_of)
+         SELECT CASE WHEN EXISTS (SELECT 1 FROM edit_log WHERE id = ?4 AND undone_by IS NOT NULL) THEN NULL ELSE ?1 END, ?2, ?3, ?4
+         RETURNING id, ${CURRENT_REV} AS rev`,
+      )
+      .bind(now, note, JSON.stringify(changes), undoOf),
+  ) - 1;
+  // In the same batch, so an edit is never undone without being marked.
+  if (undoOf != null) statements.push(db.prepare(`UPDATE edit_log SET undone_by = (SELECT MAX(id) FROM edit_log) WHERE id = ?1`).bind(undoOf));
   const results = await db.batch(statements);
-  const { id, rev } = results[results.length - 1].results[0] as { id: number; rev: number };
-  if (undoOf != null) await db.prepare(`UPDATE edit_log SET undone_by = ?1 WHERE id = ?2`).bind(id, undoOf).run();
+  const { id, rev } = results[logged].results[0] as { id: number; rev: number };
   return { edit_id: id, rev };
 }
 
@@ -383,12 +434,32 @@ export async function edit(db: D1Database, body: EditRequest): Promise<Response>
   }
 }
 
-/** Puts back what edit [id] changed. Refuses if a row changed again since, unless [force]. */
+/** Why undoing [changes] would leave something pointing at a deleted row, or null. */
+async function orphans(db: D1Database, changes: Change[]): Promise<string | null> {
+  const deletes = idsOf(changes.filter((c) => !c.after));
+  // Rows the undo itself deletes or puts back don't count as users.
+  const undone = idsOf(changes);
+  const results = await db.batch([
+    ...usageQueries(db, deletes, undone),
+    db
+      .prepare(`SELECT id, workout_id FROM sets WHERE workout_id IN (SELECT value FROM json_each(?1)) AND id NOT IN (SELECT value FROM json_each(?2))`)
+      .bind(JSON.stringify(deletes.workouts), JSON.stringify(undone.sets)),
+  ]);
+  for (const [i, t] of Object.keys(IN_USE).entries()) {
+    const [used] = results[i].results as { id: number }[];
+    if (used) return IN_USE[t](used.id);
+  }
+  const [set] = results[results.length - 1].results as { id: number; workout_id: number }[];
+  return set ? `workout ${set.workout_id} has sets that weren't part of that edit (set ${set.id}); delete them first` : null;
+}
+
+/** Puts back what edit [id] changed. Refuses if a row it would delete is in use, or if one changed again since (unless [force]). */
 export async function undo(db: D1Database, body: { edit_id?: number; force?: boolean; dry_run?: boolean }): Promise<Response> {
   if (!Number.isInteger(body.edit_id)) return json({ error: 'edit_id must be a number' }, 400);
   const entry = await db.prepare(`SELECT * FROM edit_log WHERE id = ?1`).bind(body.edit_id).first<{ changes: string; undone_by: number | null }>();
   if (!entry) return json({ error: `no edit ${body.edit_id}` }, 404);
-  if (entry.undone_by != null) return json({ error: `edit ${body.edit_id} was already undone by edit ${entry.undone_by}` }, 409);
+  const alreadyUndone = (by: number) => json({ error: `edit ${body.edit_id} was already undone by edit ${by}` }, 409);
+  if (entry.undone_by != null) return alreadyUndone(entry.undone_by);
   const original = JSON.parse(entry.changes) as Change[];
 
   const tables = [...new Set(original.map((c) => c.table))];
@@ -411,10 +482,19 @@ export async function undo(db: D1Database, body: { edit_id?: number; force?: boo
   const changes: Change[] = original
     .map((c) => ({ table: c.table, id: c.id, before: rows[c.table].get(c.id) ?? null, after: c.before }))
     .filter((c) => JSON.stringify(c.before) !== JSON.stringify(c.after));
+  const orphaned = await orphans(db, changes);
+  if (orphaned) return json({ error: `can't undo edit ${body.edit_id}: ${orphaned}` }, 409);
   if (body.dry_run) return json({ dry_run: true, changes: summary(changes) });
   const now = Date.now();
-  const { edit_id, rev } = await store(db, changes, `undo edit ${body.edit_id}`, now, body.edit_id as number);
-  return json({ edit_id, rev, changes: summary(changes) });
+  try {
+    const { edit_id, rev } = await store(db, changes, `undo edit ${body.edit_id}`, now, body.edit_id as number);
+    return json({ edit_id, rev, changes: summary(changes) });
+  } catch (e) {
+    // Another undo of the same edit got in first.
+    const again = await db.prepare(`SELECT undone_by FROM edit_log WHERE id = ?1`).bind(body.edit_id).first<{ undone_by: number | null }>();
+    if (again?.undone_by != null) return alreadyUndone(again.undone_by);
+    throw e;
+  }
 }
 
 /** Recent edits, newest first; ?id=N gives one edit with every row before and after. */

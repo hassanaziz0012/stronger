@@ -361,9 +361,6 @@ interface ProgressionDao {
     @Query("UPDATE sets SET progressionId = :progressionId WHERE exerciseId = :exerciseId AND progressionId IS NULL")
     suspend fun assignUnassigned(exerciseId: Long, progressionId: Long)
 
-    @Query("UPDATE sets SET progressionId = NULL WHERE progressionId = :id")
-    suspend fun unassign(id: Long)
-
     @Query("UPDATE exercises SET currentProgressionId = :progressionId WHERE id = :exerciseId")
     suspend fun setCurrent(exerciseId: Long, progressionId: Long?)
 }
@@ -472,14 +469,14 @@ interface WorkoutDao {
     @Query(
         """SELECT s.*, w.startedAt AS startedAt, w.name AS workoutName FROM sets s
            JOIN workouts w ON w.id = s.workoutId WHERE s.exerciseId = :exerciseId
-           ORDER BY w.startedAt DESC, s.setIndex"""
+           ORDER BY w.startedAt DESC, s.workoutId, s.exerciseIndex, s.setIndex"""
     )
     fun observeExerciseSets(exerciseId: Long): Flow<List<SetWithWorkout>>
 
     @Query(
         """SELECT s.*, w.startedAt AS startedAt, w.name AS workoutName FROM sets s
            JOIN workouts w ON w.id = s.workoutId WHERE s.exerciseId IN (:exerciseIds)
-           ORDER BY w.startedAt DESC, s.setIndex"""
+           ORDER BY w.startedAt DESC, s.workoutId, s.exerciseIndex, s.setIndex"""
     )
     suspend fun exerciseSets(exerciseIds: List<Long>): List<SetWithWorkout>
 
@@ -584,8 +581,9 @@ interface MeasurementDao {
     @Query("DELETE FROM measurements WHERE id = :id")
     suspend fun delete(id: Long)
 
-    @Query("SELECT hcId FROM measurements WHERE hcId IS NOT NULL")
-    suspend fun hcIds(): List<String>
+    /** Measurements that came from Health Connect. */
+    @Query("SELECT * FROM measurements WHERE hcId IS NOT NULL")
+    suspend fun imported(): List<MeasurementEntity>
 
     @Query("DELETE FROM measurements WHERE hcId = :hcId")
     suspend fun deleteByHcId(hcId: String)

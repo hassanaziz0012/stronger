@@ -41,6 +41,10 @@ on:
         description: 'How many times to repeat the whole selection'
         type: string
         default: '1'
+      release:
+        description: 'Test 23 only: the tag to wait for, which the calling run is about to publish'
+        type: string
+        default: ''
   workflow_dispatch:
     inputs:
       tests:
@@ -255,6 +259,7 @@ jobs:
         env:
           E2E_OUT: ${{ runner.temp }}/e2e-out
           E2E_WAIT_FOR: e2e/ci-wait-for-apks.sh
+          RELEASE: ${{ inputs.release }}
         run: e2e/run.sh $TESTS
       - name: Upload what failed
         if: failure()

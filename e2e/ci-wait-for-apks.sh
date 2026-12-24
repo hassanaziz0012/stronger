@@ -1,11 +1,22 @@
 #!/usr/bin/env bash
 # For the phone jobs in e2e.yml, which start before the APKs are built: waits for them and puts them in
 # app/build/outputs/apk. Gives up when a build failed (it leaves an artifact that says so).
+# Test 23 needs no APK, only published releases: with RELEASE set to a tag it waits until that is out.
 #   e2e/ci-wait-for-apks.sh <test number...>      needs GH_TOKEN
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-[ "$*" != 23 ] || exit 0 # tests published releases only
+if [ "$*" = 23 ]; then
+  [ -n "${RELEASE:-}" ] || exit 0
+  until [ "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name 2>/dev/null)" = "$RELEASE" ]; do
+    publish=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?per_page=100" --jq '.jobs[] | select(.name == "publish") | .conclusion // empty' 2>/dev/null || true)
+    case "$publish" in '' | success) ;; *) echo "::error::$RELEASE wasn't published ($publish)"; exit 1 ;; esac
+    [ "$SECONDS" -lt 1500 ] || { echo "::error::$RELEASE isn't out after 25 minutes"; exit 1; }
+    sleep 5
+  done
+  echo "$RELEASE is out after ${SECONDS}s"
+  exit 0
+fi
 wanted=(e2e)
 case " $* " in *" 08 "*) wanted+=(release) ;; esac
 

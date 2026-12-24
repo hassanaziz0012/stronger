@@ -10,7 +10,7 @@ cd "$(dirname "$0")/.."
 
 say() { echo "[${SECONDS}s] $*"; }
 sdk=$ANDROID_HOME
-image="system-images;android-35;${E2E_IMAGE:-default};x86_64"
+image='system-images;android-35;google_apis;x86_64'
 tools=$(dirname "$(ls "$sdk"/cmdline-tools/*/bin/sdkmanager | sort -V | tail -1)")
 
 maestro() {
@@ -39,13 +39,14 @@ emulator() {
   # test, and the status bar, fixed in pixels, then takes more room.
   printf 'hw.cpu.ncore=4\nhw.ramSize=4096\n' >> "$ANDROID_AVD_HOME/e2e.avd/config.ini"
   nohup "$sdk/emulator/emulator" -port 5554 -avd e2e -no-window -no-audio -no-boot-anim -no-snapshot -no-metrics \
-    -gpu swiftshader_indirect -camera-back none -camera-front none > "$RUNNER_TEMP/emulator.log" 2>&1 &
+    -gpu ${E2E_GPU:-swiftshader_indirect} -camera-back none -camera-front none > "$RUNNER_TEMP/emulator.log" 2>&1 &
   adb=$sdk/platform-tools/adb
   booted() { [ "$("$adb" -s emulator-5554 shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]; }
   until booted; do
     [ "$SECONDS" -lt 600 ] || { echo "the emulator didn't boot"; tail -40 "$RUNNER_TEMP/emulator.log"; return 1; }
     sleep 1
   done
+  if [ "${E2E_WM:-}" = 1 ]; then "$adb" -s emulator-5554 shell 'wm size 540x1200; wm density 210; dumpsys window displays | grep -iE "cutout|stable" | head -5'; fi # TEMP
   "$adb" -s emulator-5554 shell input keyevent 82 # unlock
   say "the emulator is up"
 }

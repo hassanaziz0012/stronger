@@ -214,6 +214,8 @@ jobs:
       - name: Start the emulator and install Maestro
         env:
           MAESTRO_VERSION: 2.14.0
+          E2E_GPU: ${{ fromJSON('["","swiftshader_indirect","swangle_indirect","lavapipe","swiftshader_indirect","auto"]')[matrix.p] }} # TEMP
+          E2E_WM: ${{ matrix.p == 4 && '1' || '' }} # TEMP
         run: e2e/ci-phone.sh $TESTS
       - name: Run the tests on the emulator
         env:

@@ -40,7 +40,7 @@ if [ "$GITHUB_EVENT_NAME" = push ] && [ "$BEFORE" != "$(git rev-parse HEAD^1)" ]
 echo "$changed" >&2
 # What goes into the app or the phone tests, less the two files there that don't.
 if [ -n "$changed" ] && ! grep -vxE 'gradle/maven-mirror\.init\.gradle|e2e/README\.md' <<<"$changed" |
-  grep -qE '^(unknown$|app/|gradle/|e2e/|(build\.gradle\.kts|settings\.gradle\.kts|gradle\.properties|gradlew[^/]*)$)'; then
+  grep -qE '^(unknown$|app/|gradle/|e2e/|\.github/actions/build-apk/|(build\.gradle\.kts|settings\.gradle\.kts|gradle\.properties|gradlew[^/]*)$)'; then
   echo "no_phone=true"
   say "Nothing in the app or its phone tests changed: no phone tests."
 fi

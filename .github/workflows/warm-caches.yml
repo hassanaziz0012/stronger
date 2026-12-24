@@ -1,0 +1,31 @@
+# After a change to the app reaches master: builds its APKs and keeps the caches the next pull request
+# starts from (.github/actions/build-apk). A pull request can only read its own caches and master's, and
+# master's end-to-end run doesn't build anything when the pull request already passed with the same files.
+# Nobody waits for this, and nothing depends on it.
+name: Warm caches
+
+on:
+  push:
+    branches: [master, claude/fast-ci] # TEMP: claude/fast-ci
+    paths: ['app/**', 'gradle/**', 'gradle.properties', 'settings.gradle.kts', 'build.gradle.kts', '.github/actions/build-apk/**', '.github/workflows/warm-caches.yml']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: warm-caches-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [e2e, release]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/build-apk
+        with:
+          variant: ${{ matrix.variant }}

@@ -9,8 +9,8 @@
 #   release on top of it) has exactly the files its pull request already passed with, and the phone tests
 #   when nothing changed that goes into the app or those tests: app/, gradle/ and the root Gradle
 #   files, e2e/. So scripts, documents, workflows and the Worker (cloud/) get only unit and cloud.
-# - app builds the R8-shrunk e2e and release APKs, each on its own machine, cached on app/**, the gradle
-#   files and the version catalogue.
+# - app builds the R8-shrunk e2e and release APKs, each on its own machine (.github/actions/build-apk,
+#   which also says what is cached).
 # - lint runs the Android lint checks that belong to those builds.
 # - phone runs the shards on API 35 emulators (e2e/ci-phone.sh).
 # - unit runs the Kotlin unit tests.
@@ -139,60 +139,20 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - {variant: e2e, task: E2e}
-          - {variant: release, task: Release} # for test 8
-    env:
-      GH_TOKEN: ${{ github.token }}
-      # All of the machine for one build. R8 runs last in the JVM that compiled the Kotlin code, so
-      # there must be room left for its machine code.
-      GRADLE: >-
-        ./gradlew --no-daemon --no-configuration-cache -PslimIcons -Dorg.gradle.workers.max=4
-        "-Dorg.gradle.jvmargs=-Xms6g -Xmx10g -XX:+UseParallelGC -XX:ReservedCodeCacheSize=512m"
+        variant: [e2e, release] # release: for test 8
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 2 # the parent, to see what changed
       - name: See what's already tested
         id: known
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: e2e/already-tested.sh >> "$GITHUB_OUTPUT"
-      - name: Restore the APK
-        id: apk
+      - uses: ./.github/actions/build-apk
         if: steps.known.outputs.tested != 'true' && steps.known.outputs.no_phone != 'true' && inputs.tests != '23'
-        uses: actions/cache/restore@v4
         with:
-          path: app/build/outputs/apk/${{ matrix.variant }}
-          key: apk-${{ matrix.variant }}-${{ hashFiles('app/**', 'gradle/**', 'gradle.properties', 'settings.gradle.kts', 'build.gradle.kts') }}
-      - name: Set up Java 21
-        if: steps.apk.outcome == 'success'
-        uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '21'
-      - name: Set up Gradle
-        if: steps.apk.outcome == 'success' && steps.apk.outputs.cache-hit != 'true'
-        uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
-      - name: Use the Maven Central mirror
-        if: steps.apk.outcome == 'success' && steps.apk.outputs.cache-hit != 'true'
-        run: mkdir -p ~/.gradle/init.d && cp gradle/maven-mirror.init.gradle ~/.gradle/init.d/
-      - name: Build the APK
-        if: steps.apk.outcome == 'success' && steps.apk.outputs.cache-hit != 'true'
-        run: eval "$GRADLE assemble${{ matrix.task }} -x lintVital${{ matrix.task }}"
-      - name: Hand the APK to the phones
-        if: steps.apk.outcome == 'success'
-        uses: actions/upload-artifact@v4
-        with:
-          name: apk-${{ matrix.variant }}-${{ github.run_attempt }}
-          path: app/build/outputs/apk/${{ matrix.variant }}/app-${{ matrix.variant }}.apk
-          if-no-files-found: error
-          compression-level: 0 # it's a zip already
-          retention-days: 7
-      - name: Keep the APK for the next run
-        if: steps.apk.outcome == 'success' && steps.apk.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
-        with:
-          path: app/build/outputs/apk/${{ matrix.variant }}
-          key: ${{ steps.apk.outputs.cache-primary-key }}
+          variant: ${{ matrix.variant }}
       # Or the phones would wait for an APK that isn't coming.
       - name: Tell the phones it failed
         if: failure() || cancelled()

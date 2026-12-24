@@ -76,6 +76,9 @@ import app.stronger.data.AppSettings
 import app.stronger.data.countsVolume
 import app.stronger.data.isAssisted
 import app.stronger.data.volumeLiftedKg
+import app.stronger.data.loadUnit
+import app.stronger.data.on
+import app.stronger.data.withMachine
 import app.stronger.data.ExerciseEntity
 import app.stronger.data.SetEntity
 import app.stronger.data.TrackingType
@@ -127,7 +130,7 @@ fun buildCards(workouts: List<WorkoutEntity>, sets: List<SetEntity>, exercises: 
             lines = ws.groupBy { it.exerciseIndex }.toSortedMap().values.map { group ->
                 val e = exercises[group.first().exerciseId]
                 // Assisted: the least help on a set with reps, then the most reps.
-                val best = if (e?.isAssisted == true) group.maxWith(compareBy<SetEntity>({ (it.reps ?: 0) > 0 }, { -(it.weightKg ?: 0.0) }, { it.reps ?: 0 }))
+                val best = if (e?.isAssisted == true) group.maxWith(compareBy<SetEntity>({ (it.reps ?: 0) > 0 }, { -(it.load ?: 0.0) }, { it.reps ?: 0 }))
                     else group.maxWith(compareBy<SetEntity>({ it.oneRm }, { it.reps ?: 0 }, { it.seconds ?: 0 }, { it.distanceKm ?: 0.0 }))
                 Triple(e, group.size, best)
             },
@@ -349,6 +352,7 @@ fun WorkoutDetailScreen(id: Long, nav: Nav) {
     val sets by remember(id) { c.repo.workoutSets(id) }.collectAsStateWithLifecycle(emptyList())
     val exercises by c.repo.exerciseIndex.collectAsStateWithLifecycle(emptyMap())
     val stepIndex by c.repo.progressionIndex.collectAsStateWithLifecycle(emptyMap())
+    val machineIndex by c.repo.machineIndex.collectAsStateWithLifecycle(emptyMap())
     val settings by c.settings.settings.collectAsStateWithLifecycle(AppSettings())
     var menu by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
@@ -364,7 +368,7 @@ fun WorkoutDetailScreen(id: Long, nav: Nav) {
         if (stored == null) value = runCatching { c.health.heartRateDuring(w.startedAt, w.endedAt) }.getOrNull()
     }
     val heart = stored ?: live
-    val lastTime by produceState(emptyMap<Long, List<SetEntity>>(), exerciseIds, w.startedAt, sets.map { it.progressionId }) {
+    val lastTime by produceState(emptyMap<Long, List<SetEntity>>(), exerciseIds, w.startedAt, sets.map { it.progressionId to it.machineId }) {
         // Last time at the same step, so the focus deltas compare like with like.
         val steps = sets.groupBy { it.exerciseId }.mapValues { (_, s) -> s.first().progressionId }
         value = c.repo.previousSets(exerciseIds, before = w.startedAt, steps = steps)
@@ -462,15 +466,15 @@ fun WorkoutDetailScreen(id: Long, nav: Nav) {
                 ) {
                     Column(Modifier.padding(16.dp).fillMaxWidth()) {
                         Text(
-                            withStep(e?.name ?: "Exercise", group.first().progressionId?.let(stepIndex::get)),
+                            withMachine(withStep(e?.name ?: "Exercise", group.first().progressionId?.let(stepIndex::get)), group.first().machineId?.let(machineIndex::get)),
                             style = MaterialTheme.typography.titleMediumEmphasized, color = MaterialTheme.colorScheme.primary,
                         )
                         group.first().exerciseNote.takeIf { it.isNotBlank() }?.let {
                             Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         if (e != null) FocusChips(
-                            focusReadings(e.focus, group.map { it.metricSet() }, lastTime[e.id]?.map { it.metricSet() }),
-                            unit, Modifier.padding(top = 6.dp),
+                            focusReadings(e.focus, group.map { it.metricSet() }, lastTime.on(e.id, group.first().machineId)?.map { it.metricSet() }),
+                            group.first().loadUnit(unit), Modifier.padding(top = 6.dp),
                         )
                         VSpace(6.dp)
                         val labels = SetLabels()
@@ -478,7 +482,7 @@ fun WorkoutDetailScreen(id: Long, nav: Nav) {
                             SetSummaryRow(
                                 label = labels.next(set.type),
                                 text = formatSet(set, tracking, unit) + (set.rir?.let { " · ${rirLabel(it)}" } ?: ""),
-                                oneRm = if (tracking == TrackingType.WEIGHT_REPS && e?.isAssisted != true && set.oneRm > 0) formatOneRm(set.oneRm, unit) else null,
+                                oneRm = if (tracking == TrackingType.WEIGHT_REPS && e?.isAssisted != true && set.oneRm > 0) formatOneRm(set.oneRm, set.loadUnit(unit)) else null,
                                 record = if (set.prMask != 0) "Record: " + app.stronger.data.Pr.labels(set.prMask).joinToString() else null,
                                 verticalPadding = 3.dp,
                                 labelModifier = Modifier.size(width = 28.dp, height = 20.dp),

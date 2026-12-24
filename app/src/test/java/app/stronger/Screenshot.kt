@@ -58,6 +58,9 @@ class Screenshot : AppUi() {
             "Pull" to listOf("Deadlift (Barbell)" to 100.0, "Pull Up" to null, "Bicep Curl (Dumbbell)" to 12.5),
             "Legs" to listOf("Squat (Barbell)" to 80.0, "Leg Press" to 140.0, "Leg Extension (Machine)" to 45.0),
         )
+        // One machine with nothing written on its plates: the first time in kg, then counted in plates.
+        val unmarked = byName.getValue("Leg Extension (Machine)").id
+        val machine = c.repo.addMachine("Black machine")
         val day = 24 * 60 * 60_000L
         val now = System.currentTimeMillis()
         for (n in 11 downTo 0) {
@@ -66,12 +69,15 @@ class Screenshot : AppUi() {
             var key = 1L
             val session = Session(name = name, startedAt = start, exercises = lifts.mapNotNull { (lift, kg) ->
                 val e = byName[lift] ?: return@mapNotNull null
-                SessionExercise(key = key++, exerciseId = e.id, sets = List(3) { i ->
-                    SessionSet(key = key++, weightKg = kg?.plus((11 - n) * 1.25), reps = 10 - i, done = true)
+                val onMachine = e.id == unmarked && n < 9
+                SessionExercise(key = key++, exerciseId = e.id, machineId = machine.takeIf { onMachine }, sets = List(3) { i ->
+                    if (onMachine) SessionSet(key = key++, plates = 8.0 - n / 3, reps = 10 - i, done = true)
+                    else SessionSet(key = key++, weightKg = kg?.plus((11 - n) * 1.25), reps = 10 - i, done = true)
                 })
             })
             c.repo.finishWorkout(session, endedAt = start + (48 + n) * 60_000L)
         }
+        c.repo.setCurrentMachine(unmarked, machine)
         val long = listOf(
             "Bench Press (Barbell)", "Squat (Barbell)", "Deadlift (Barbell)", "Pull Up", "Incline Bench Press (Dumbbell)",
             "Leg Press", "Bicep Curl (Dumbbell)", "Leg Extension (Machine)", "Push Up",

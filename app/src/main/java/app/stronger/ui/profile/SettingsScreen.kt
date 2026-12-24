@@ -187,7 +187,7 @@ private fun LazyListScope.workoutSettings(settings: AppSettings, update: Update,
         {
             Row1(Icons.Outlined.FitnessCenter, "Weight unit", null, it) {
                 Row(horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween)) {
-                    WeightUnit.entries.forEachIndexed { i, u ->
+                    WeightUnit.settable.forEachIndexed { i, u ->
                         ToggleButton(
                             checked = settings.unit == u,
                             onCheckedChange = { update { s -> s.withUnit(u) } },

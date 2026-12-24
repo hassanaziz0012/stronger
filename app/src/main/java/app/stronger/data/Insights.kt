@@ -29,13 +29,14 @@ data class ProgressStatus(val trend: Trend, val sessionsSinceBest: Int, val best
  * How well a session went: best est. 1RM, or most reps or seconds when there's no weight. Reps in
  * reserve count as reps, so the same weight feeling harder shows up as a drop before it shows in
  * the numbers. [assisted] lifts go by the load moved (see [movedKg]), so they need [bodyKg]; without
- * it they score 0 and aren't judged.
+ * it they score 0 and aren't judged. Sets on a machine score in plates, so [sets] must all be from
+ * the same machine, or all in kg.
  */
 fun sessionScore(sets: List<SetEntity>, tracking: TrackingType, assisted: Boolean = false, bodyKg: Double? = null): Double {
     val working = sets.filter { it.type != SetType.WARMUP }
     return when (tracking) {
         TrackingType.WEIGHT_REPS -> working.maxOfOrNull { s ->
-            movedKg(s.weightKg, assisted, bodyKg)?.let { effortOneRepMax(it, s.straightReps, s.rir) } ?: 0.0
+            (if (assisted) s.movedKg(true, bodyKg) else s.load ?: 0.0)?.let { effortOneRepMax(it, s.straightReps, s.rir) } ?: 0.0
         } ?: 0.0
         TrackingType.REPS -> working.maxOfOrNull { (it.straightReps + (it.rir ?: 0)).toDouble() } ?: 0.0
         TrackingType.DURATION -> working.maxOfOrNull { (it.seconds ?: 0).toDouble() } ?: 0.0
@@ -72,7 +73,8 @@ fun progressStatus(
 
 /**
  * Status for every exercise that has enough recent history to judge. [assisted] exercise ids are
- * scored against [bodyKg] (see [sessionScore]).
+ * scored against [bodyKg] (see [sessionScore]). An exercise is judged on its machine in
+ * [currentMachine] only, or by its sets in kg when it has none: switching isn't a gain or a drop.
  */
 fun progressByExercise(
     sets: List<SetEntity>,
@@ -82,12 +84,14 @@ fun progressByExercise(
     assisted: Set<Long> = emptySet(),
     bodyKg: Double? = null,
     currentStep: Map<Long, Long> = emptyMap(),
+    currentMachine: Map<Long, Long> = emptyMap(),
 ): Map<Long, ProgressStatus> =
     sets.groupBy { it.exerciseId }.mapNotNull { (exId, all) ->
         val t = tracking[exId] ?: return@mapNotNull null
         val a = exId in assisted
         // With a progression, only the step you're on counts: a harder step starting lower isn't a regression.
-        val exSets = currentStep[exId]?.let { step -> all.filter { it.progressionId == step } } ?: all
+        val atStep = currentStep[exId]?.let { step -> all.filter { it.progressionId == step } } ?: all
+        val exSets = atStep.filter { it.machineId == currentMachine[exId] }
         val sessions = exSets.groupBy { it.workoutId }.mapNotNull { (wid, s) -> startedAt[wid]?.let { it to sessionScore(s, t, a, bodyKg) } }
         progressStatus(sessions, now)?.let { exId to it }
     }.toMap()
@@ -232,7 +236,8 @@ data class MonthRecap(
     val records: Int,
     /**
      * Exercise id to est. 1RM gain in kg over its best in the 3 months before, biggest first.
-     * Assisted lifts go by the load moved at your latest body weight (see [movedKg]).
+     * Assisted lifts go by the load moved at your latest body weight (see [movedKg]). Each machine is
+     * held against itself, and counts only once its plates have a weight; the biggest gain stands for the exercise.
      */
     val gains: List<Pair<Long, Double>>,
     /** Change in smoothed body weight over the month, in kg. */
@@ -267,18 +272,20 @@ fun monthRecap(
     val monthIds = inMonth.map { it.id }.toSet()
     val monthSets = sets.filter { it.workoutId in monthIds }
     val bodyKg = bodyWeights.maxByOrNull { it.first }?.second
-    val setsByExercise = sets.groupBy { it.exerciseId }
+    val setsByExercise = sets.groupBy { it.exerciseId to it.machineId }
     val gains = monthSets.filter { tracking[it.exerciseId] == TrackingType.WEIGHT_REPS && it.type != SetType.WARMUP }
-        .groupBy { it.exerciseId }
-        .mapNotNull { (exId, exSets) ->
+        .groupBy { it.exerciseId to it.machineId }
+        .mapNotNull { (key, exSets) ->
+            val exId = key.first
             val a = exId in assisted
-            val before = (setsByExercise[exId] ?: emptyList()).filter {
+            val before = (setsByExercise[key] ?: emptyList()).filter {
                 it.type != SetType.WARMUP && (startedAt[it.workoutId] ?: 0) in baseFrom until from
             }.maxOfOrNull { it.strengthKg(a, bodyKg) } ?: return@mapNotNull null
             val gain = exSets.maxOf { it.strengthKg(a, bodyKg) } - before
             if (before > 0 && gain > 0.05) exId to gain else null
         }
         .sortedByDescending { it.second }
+        .distinctBy { it.first }
     val trend = smoothedTrend(bodyWeights)
     val weightStart = trend.lastOrNull { it.first < from }?.second
     val weightEnd = trend.lastOrNull { it.first < to }?.second
@@ -380,7 +387,7 @@ data class SessionStrength(val workoutId: Long, val startedAt: Long, val ratio: 
 /**
  * How strong each workout in the [days] before [now] was, as the average of its exercises' scores
  * (see [sessionScore]) over their median in that window. Only exercises done 3 or more times count,
- * so one-offs don't skew it. [sleepByDay] is minutes asleep keyed by the epoch day you woke up, so
+ * so one-offs don't skew it; each machine counts as its own exercise. [sleepByDay] is minutes asleep keyed by the epoch day you woke up, so
  * a workout's own day holds the night before it.
  */
 fun sessionStrengths(
@@ -395,7 +402,8 @@ fun sessionStrengths(
     bodyKg: Double? = null,
 ): List<SessionStrength> {
     val inWindow = workouts.filter { it.startedAt in (now - days * DAY)..now }.associateBy { it.id }
-    val scores = sets.filter { it.workoutId in inWindow }.groupBy { it.exerciseId }.mapNotNull { (exId, exSets) ->
+    val scores = sets.filter { it.workoutId in inWindow }.groupBy { it.exerciseId to it.machineId }.mapNotNull { (key, exSets) ->
+        val exId = key.first
         val t = tracking[exId]?.takeIf { it != TrackingType.DISTANCE_DURATION } ?: return@mapNotNull null
         val byWorkout = exSets.groupBy { it.workoutId }.mapValues { (_, s) -> sessionScore(s, t, exId in assisted, bodyKg) }.filterValues { it > 0 }
         if (byWorkout.size < 3) return@mapNotNull null

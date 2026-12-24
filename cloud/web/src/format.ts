@@ -3,8 +3,14 @@ import type { Exercise, SetWithWorkout, Tracking, WorkoutSet } from './api';
 
 export type Unit = 'KG' | 'LB';
 export const LB_PER_KG = 2.2046226218;
-export const unitLabel = (u: Unit) => (u === 'KG' ? 'kg' : 'lbs');
-export const fromKg = (kg: number, u: Unit) => (u === 'KG' ? kg : kg * LB_PER_KG);
+/** What a set's load is shown in: the unit from settings, or plates on a machine, whose numbers show as they are. */
+export type LoadUnit = Unit | 'PLATES';
+export const unitLabel = (u: LoadUnit) => (u === 'PLATES' ? 'plates' : u === 'KG' ? 'kg' : 'lbs');
+export const fromKg = (load: number, u: LoadUnit) => (u === 'LB' ? load * LB_PER_KG : load);
+
+/** What records and progress go by, in the set's own unit: plates on a machine, else kg. As SetEntity.load in the app. */
+export const load = (s: WorkoutSet) => (s.machine_id != null ? s.plates : s.weight_kg);
+export const loadUnit = (s: WorkoutSet, u: Unit): LoadUnit => (s.machine_id != null ? 'PLATES' : u);
 
 export function clean(v: number, decimals = 2): string {
   const f = 10 ** decimals;
@@ -12,8 +18,11 @@ export function clean(v: number, decimals = 2): string {
   return String(r);
 }
 
-export const formatWeight = (kg: number | null, u: Unit) => (kg == null ? '' : clean(fromKg(kg, u), 2));
-export const formatOneRm = (kg: number, u: Unit) => clean(fromKg(kg, u), 1);
+export const formatWeight = (kg: number | null, u: LoadUnit) => (kg == null ? '' : clean(fromKg(kg, u), 2));
+export const formatOneRm = (kg: number, u: LoadUnit) => clean(fromKg(kg, u), 1);
+
+/** A weight or a number of plates with its unit: "62.5 kg", "1 plate". */
+export const formatLoad = (v: number, u: LoadUnit) => `${formatWeight(v, u)} ${u === 'PLATES' && v === 1 ? 'plate' : unitLabel(u)}`;
 
 export function formatCompact(v: number): string {
   if (v >= 1_000_000) return `${clean(v / 1_000_000, 1)}M`;
@@ -56,7 +65,9 @@ export function formatSet(s: WorkoutSet, tracking: Tracking, u: Unit, equipment?
   switch (tracking) {
     case 'WEIGHT_REPS': {
       const sign = equipment === 'ASSISTED_BODYWEIGHT' ? '−' : equipment === 'WEIGHTED_BODYWEIGHT' ? '+' : '';
-      return `${sign}${formatWeight(s.weight_kg ?? 0, u)} ${unitLabel(u)} × ${formatReps(s)}`;
+      // On a machine the kg follow in brackets, once a plate's weight is known.
+      const weighs = s.machine_id != null && s.weight_kg != null ? ` (${formatLoad(s.weight_kg, u)})` : '';
+      return `${sign}${formatLoad(load(s) ?? 0, loadUnit(s, u))}${weighs} × ${formatReps(s)}`;
     }
     case 'REPS': return `${formatReps(s)} reps`;
     case 'DURATION': return formatSeconds(s.seconds ?? 0);
@@ -64,15 +75,17 @@ export function formatSet(s: WorkoutSet, tracking: Tracking, u: Unit, equipment?
   }
 }
 
-/** Epley, single reps are their own max; goes by reps before any rest-pause. Copied in Kotlin (Model.kt `estimatedOneRepMax`); change both. */
+/** In the unit of [load]. Epley, single reps are their own max; goes by reps before any rest-pause. Copied in Kotlin (Model.kt `estimatedOneRepMax`); change both. */
 export function oneRm(s: WorkoutSet): number {
-  const w = s.weight_kg ?? 0;
+  const w = load(s) ?? 0;
   const reps = Math.max(0, (s.reps ?? 0) - pauseReps(s).reduce((a, b) => a + b, 0));
   if (reps <= 0 || w <= 0) return 0;
   return reps === 1 ? w : w * (1 + reps / 30);
 }
 
 export const volume = (s: WorkoutSet) => (s.weight_kg ?? 0) * (s.reps ?? 0);
+/** [load] times reps, to compare sets of one exercise on one machine. */
+export const loadVolume = (s: WorkoutSet) => (load(s) ?? 0) * (s.reps ?? 0);
 
 /**
  * Volume that means something: weight × reps on loaded exercises, not assistance. Same rule as

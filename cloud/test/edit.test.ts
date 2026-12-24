@@ -12,7 +12,7 @@ Object.defineProperty(crypto.subtle, 'timingSafeEqual', {
 
 const exercise = (id: number, extra = {}) => ({
   id, name: `Ex ${id}`, body_part: 'CHEST', equipment: 'BARBELL', tracking: 'WEIGHT_REPS', notes: '', is_custom: 0, is_archived: 0,
-  rest_seconds: null, rep_min: null, rep_max: null, increment_kg: null, focus_metrics: null, current_progression_id: null, ...extra,
+  rest_seconds: null, rep_min: null, rep_max: null, increment_kg: null, focus_metrics: null, current_progression_id: null, current_machine_id: null, ...extra,
 });
 const workout = (id: number, startedAt: number, extra = {}) => ({
   id, name: `W ${id}`, notes: '', started_at: startedAt, ended_at: startedAt + 1000, template_id: null,
@@ -21,7 +21,7 @@ const workout = (id: number, startedAt: number, extra = {}) => ({
 const set = (id: number, workoutId: number, extra = {}) => ({
   id, workout_id: workoutId, exercise_id: 1, exercise_index: 0, set_index: id, type: 'NORMAL', weight_kg: 50, reps: 5, seconds: null,
   distance_km: null, pr_mask: 0, superset_id: null, exercise_note: '', rest_seconds: null, rir: null, pause_reps: '[]', goal: null,
-  goal_kg: null, progression_id: null, ...extra,
+  goal_kg: null, progression_id: null, machine_id: null, plates: null, goal_plates: null, ...extra,
 });
 const measurement = (id: number, extra = {}) => ({ id, kind: 'WEIGHT', taken_at: 1000, value: 80, hc_id: null, ...extra });
 
@@ -251,5 +251,52 @@ describe('two-way sync', () => {
     const before = (await pull()).rev;
     await sync({ meta: { rev: '999', unit: 'kg' } });
     expect((await pull()).rev).toBe(before + 1);
+  });
+});
+
+describe('plates on a machine', () => {
+  const machine = (id: number, extra = {}) => ({ id, name: `Machine ${id}`, plate_kg: null, is_archived: 0, ...extra });
+  const plateSet = (id: number, plates: number, extra = {}) => set(id, 1, { machine_id: 1, plates, weight_kg: null, ...extra });
+
+  beforeEach(async () => {
+    await sync({ upserts: { exercises: [exercise(1, { current_machine_id: 1 })], machines: [machine(1), machine(2)], workouts: [workout(1, 1000)], sets: [set(1, 1), plateSet(2, 7)] } });
+  });
+
+  it('keeps plates apart from kg, and in the volume once a plate has a weight', async () => {
+    expect(rows('SELECT id, machine_id, plates, weight_kg FROM sets ORDER BY id')).toEqual([
+      { id: 1, machine_id: null, plates: null, weight_kg: 50 },
+      { id: 2, machine_id: 1, plates: 7, weight_kg: null },
+    ]);
+    const lifted = async () => ((await (await call('/api/overview', 'read')).json()) as any).totals.volume_kg;
+    expect(await lifted()).toBe(250);
+    await sync({ upserts: { machines: [machine(1, { plate_kg: 5 })], sets: [plateSet(2, 7, { weight_kg: 35 })] } });
+    expect(await lifted()).toBe(250 + 175);
+    expect(((await (await call('/api/exercises', 'read')).json()) as any).machines.map((m: any) => m.plate_kg)).toEqual([5, null]);
+  });
+
+  it('takes rows from an app that has never heard of plates', async () => {
+    const { machine_id, plates, goal_plates, ...old } = set(3, 1);
+    const { current_machine_id, ...oldExercise } = exercise(2);
+    expect((await sync({ upserts: { exercises: [oldExercise], sets: [old] } })).status).toBe(200);
+    expect(one('SELECT machine_id, plates FROM sets WHERE id = 3')).toEqual({ machine_id: null, plates: null });
+  });
+
+  it('adds a machine with its sets in one edit, and sends it to the phone', async () => {
+    const start = (await pull()).rev;
+    const res = await edit({ upserts: {
+      machines: [{ _ref: 'm', name: 'Tall one', plate_kg: 7.5 }],
+      sets: [{ workout_id: 1, exercise_id: 1, exercise_index: 1, set_index: 0, machine_id: '@m', plates: 4, reps: 8 }],
+    } });
+    expect(res.status).toBe(200);
+    const got = await pull(start);
+    expect(got.changes.machines[0].row).toEqual({ id: -1, name: 'Tall one', plate_kg: 7.5, is_archived: 0 });
+    expect(got.changes.sets[0].row).toMatchObject({ machine_id: -1, plates: 4 });
+  });
+
+  it('refuses plates without a machine, and deleting a machine in use', async () => {
+    expect((await edit({ upserts: { sets: [{ id: 1, plates: 7 }] } })).body.error).toContain('set machine_id too');
+    expect((await edit({ upserts: { sets: [{ id: 1, machine_id: 42 }] } })).body.error).toContain('machines 42');
+    expect((await edit({ deletes: { machines: [1] } })).body.error).toContain('archive it');
+    expect((await edit({ deletes: { machines: [2] } })).status).toBe(200);
   });
 });

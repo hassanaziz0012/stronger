@@ -41,9 +41,10 @@ VIEWS = """
 CREATE VIEW v_sets AS
 SELECT s.id AS set_id, s.workout_id, w.date, w.name AS workout, s.exercise_id, e.name AS exercise, p.name AS step, e.body_part, e.equipment,
        e.tracking, s.exercise_index, s.set_index, s.type, s.weight_kg, s.reps, s.straight_reps, s.seconds, s.distance_km, s.rir,
-       s.e1rm_kg, s.volume_kg, s.pr_labels AS prs, s.goal, s.goal_kg, s.rest_seconds, s.exercise_note
+       s.e1rm_kg, s.volume_kg, s.pr_labels AS prs, s.goal, s.goal_kg, s.rest_seconds, s.exercise_note,
+       m.name AS machine, s.plates, s.e1rm_plates
 FROM sets s JOIN workouts w ON w.id = s.workout_id LEFT JOIN exercises e ON e.id = s.exercise_id
-LEFT JOIN progressions p ON p.id = s.progression_id;
+LEFT JOIN progressions p ON p.id = s.progression_id LEFT JOIN machines m ON m.id = s.machine_id;
 
 CREATE VIEW v_progressions AS
 SELECT e.name AS exercise, p.position + 1 AS step_number, p.name AS step, p.id = e.current_progression_id AS is_current,
@@ -160,7 +161,7 @@ def build(data: dict, path: Path):
     exercises = {e["id"]: e for e in tables.get("exercises", [])}
     extra = {
         "workouts": ["date", "weekday", "start_local", "end_local", "duration_min"],
-        "sets": ["straight_reps", "e1rm_kg", "volume_kg", "pr_labels"],
+        "sets": ["straight_reps", "e1rm_kg", "e1rm_plates", "volume_kg", "pr_labels"],
         "measurements": ["date", "time_local"],
         "health_days": ["weekday", "sleep_start_local", "sleep_end_local"],
         "health_sessions": ["date", "start_local", "duration_min"],
@@ -193,7 +194,8 @@ def build(data: dict, path: Path):
                 reps, w = r.get("reps") or 0, r.get("weight_kg") or 0
                 r["straight_reps"] = max(reps - sum(pause), 0) if r.get("reps") is not None else None
                 sr = r["straight_reps"] or 0
-                r["e1rm_kg"] = round(w if sr == 1 else w * (1 + sr / 30), 1) if w > 0 and sr > 0 else None
+                e1rm = lambda load: round(load if sr == 1 else load * (1 + sr / 30), 1) if load > 0 and sr > 0 else None
+                r["e1rm_kg"], r["e1rm_plates"] = e1rm(w), e1rm(r.get("plates") or 0)
                 ex = exercises.get(r["exercise_id"], {})
                 counts = ex.get("tracking") == "WEIGHT_REPS" and ex.get("equipment") != "ASSISTED_BODYWEIGHT" and r["type"] != "WARMUP"
                 r["volume_kg"] = round(w * reps, 1) if counts else None
@@ -204,7 +206,11 @@ def build(data: dict, path: Path):
     # Exports from before progressions existed: give the views empty columns to join.
     if "progressions" not in tables:
         db.execute("CREATE TABLE progressions (id INTEGER PRIMARY KEY, exercise_id, position, name, notes, start_goal, advance_goal, is_archived)")
-    for table, col in (("sets", "progression_id"), ("exercises", "current_progression_id")):
+    # And from before plates.
+    if "machines" not in tables:
+        db.execute("CREATE TABLE machines (id INTEGER PRIMARY KEY, name, plate_kg, is_archived)")
+    for table, col in (("sets", "progression_id"), ("exercises", "current_progression_id"), ("exercises", "current_machine_id"),
+                       ("sets", "machine_id"), ("sets", "plates"), ("sets", "goal_plates")):
         if col not in [r[1] for r in db.execute(f"PRAGMA table_info({table})")]:
             db.execute(f"ALTER TABLE {table} ADD COLUMN {col}")
     db.execute("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT)")
@@ -462,7 +468,7 @@ def cmd_workout(args):
     for s in sets:
         if s["exercise_index"] != current:
             current = s["exercise_index"]
-            print(f"\n{s['exercise']} ({s['tracking']})" + (f"  note: {s['exercise_note']}" if s["exercise_note"] else ""))
+            print(f"\n{s['exercise']} ({s['tracking']})" + (f" on {s['machine']}" if s["machine"] else "") + (f"  note: {s['exercise_note']}" if s["exercise_note"] else ""))
         print("  " + describe_set(s))
 
 
@@ -470,7 +476,9 @@ def describe_set(s) -> str:
     parts = [f"{s['set_index'] + 1}."]
     if s["type"] != "NORMAL":
         parts.append(s["type"].lower())
-    if s["weight_kg"] is not None:
+    if s["plates"] is not None:
+        parts.append(f"{fmt(s['plates'])} plates" + (f" ({fmt(s['weight_kg'])} kg)" if s["weight_kg"] is not None else ""))
+    elif s["weight_kg"] is not None:
         parts.append(f"{fmt(s['weight_kg'])} kg")
     if s["reps"] is not None:
         parts.append(f"x {s['reps']}" + (f" ({s['straight_reps']} straight + rest-pause)" if s["straight_reps"] != s["reps"] else ""))
@@ -480,7 +488,9 @@ def describe_set(s) -> str:
         parts.append(f"{fmt(s['distance_km'])} km")
     if s["rir"] is not None:
         parts.append(f"RIR {s['rir']}")
-    if s["e1rm_kg"]:
+    if s["e1rm_plates"]:
+        parts.append(f"e1RM {fmt(s['e1rm_plates'])} plates")
+    elif s["e1rm_kg"]:
         parts.append(f"e1RM {fmt(s['e1rm_kg'])}")
     if s["goal"] is not None:
         parts.append(f"goal {s['goal']}" + (f" @ {fmt(s['goal_kg'])} kg" if s["goal_kg"] is not None else ""))
@@ -516,6 +526,36 @@ def cmd_exercise(args):
     ex = find_exercise(db, args.name)
     tr = ex["tracking"]
     print(f"# {ex['name']} ({ex['equipment']}, tracked as {tr})")
+    # Plates on one machine compare with nothing else, so each machine gets its own table and bests.
+    machines = db.execute("SELECT DISTINCT s.machine_id AS id, m.name, m.plate_kg FROM sets s LEFT JOIN machines m ON m.id = s.machine_id "
+                          "WHERE s.exercise_id = ? AND s.machine_id IS NOT NULL ORDER BY m.name", (ex["id"],)).fetchall()
+    in_kg = db.execute("SELECT 1 FROM sets WHERE exercise_id = ? AND machine_id IS NULL LIMIT 1", (ex["id"],)).fetchone()
+    if in_kg or not machines:
+        if machines:
+            print("\n## In kg")
+        exercise_table(db, ex, args)
+    for m in machines:
+        weighs = f"one plate = {fmt(m['plate_kg'])} kg" if m["plate_kg"] is not None else "plate weight not known"
+        print(f"\n## On {m['name'] or 'machine ' + str(m['id'])}, in plates ({weighs})")
+        plates_table(db, ex, m["id"], args)
+
+
+def plates_table(db, ex, machine_id, args):
+    b = db.execute("""SELECT v.date, v.plates, v.reps, v.e1rm_plates FROM v_sets v JOIN sets s ON s.id = v.set_id
+                      WHERE s.exercise_id = ? AND s.machine_id = ? AND v.type != 'WARMUP' AND v.e1rm_plates IS NOT NULL
+                      ORDER BY v.e1rm_plates DESC LIMIT 1""", (ex["id"], machine_id)).fetchone()
+    if b and ex["equipment"] != "ASSISTED_BODYWEIGHT":
+        print(f"Best e1RM {fmt(b['e1rm_plates'])} plates ({fmt(b['plates'])} x {b['reps']}, on {b['date']})")
+    table(db.execute("""SELECT date, workout_id, COUNT(*) AS sets, MAX(plates) AS top_plates, MAX(e1rm_plates) AS best_e1rm_plates, SUM(reps) AS reps,
+                        ROUND(SUM(volume_kg)) AS volume_kg, GROUP_CONCAT(printf('%g', plates) || 'x' || COALESCE(reps, 0), ' ') AS detail,
+                        GROUP_CONCAT(prs, '; ') AS prs
+                        FROM (SELECT v.* FROM v_sets v JOIN sets s ON s.id = v.set_id
+                              WHERE s.exercise_id = ? AND s.machine_id = ? AND v.type != 'WARMUP' ORDER BY v.set_index)
+                        GROUP BY workout_id ORDER BY date DESC LIMIT ?""", (ex["id"], machine_id, args.limit)), out_format=args.format)
+
+
+def exercise_table(db, ex, args):
+    tr = ex["tracking"]
     best = {"WEIGHT_REPS": "MAX(weight_kg) AS top_kg, MAX(e1rm_kg) AS best_e1rm, SUM(reps) AS reps, ROUND(SUM(volume_kg)) AS volume_kg",
             "REPS": "MAX(reps) AS best_reps, SUM(reps) AS reps",
             "DURATION": "MAX(seconds) AS best_s, SUM(seconds) AS total_s",
@@ -524,15 +564,15 @@ def cmd_exercise(args):
                           GROUP_CONCAT(CASE WHEN weight_kg IS NOT NULL THEN printf('%g', weight_kg) || 'x' ELSE '' END ||
                                        COALESCE(reps, seconds || 's', distance_km || 'km'), ' ') AS detail,
                           GROUP_CONCAT(prs, '; ') AS prs
-                          FROM (SELECT * FROM v_sets WHERE exercise_id = ? AND type != 'WARMUP' ORDER BY set_index)
+                          FROM (SELECT * FROM v_sets WHERE exercise_id = ? AND machine IS NULL AND plates IS NULL AND type != 'WARMUP' ORDER BY set_index)
                           GROUP BY workout_id ORDER BY date DESC LIMIT ?""", (ex["id"], args.limit)).fetchall()
     if not rows:
         print("Never logged.")
         return
     if tr == "WEIGHT_REPS":
-        b = db.execute("SELECT date, weight_kg, reps, straight_reps, e1rm_kg FROM v_sets WHERE exercise_id = ? AND e1rm_kg IS NOT NULL "
+        b = db.execute("SELECT date, weight_kg, reps, straight_reps, e1rm_kg FROM v_sets WHERE exercise_id = ? AND plates IS NULL AND e1rm_kg IS NOT NULL "
                        "ORDER BY e1rm_kg DESC LIMIT 1", (ex["id"],)).fetchone()
-        h = db.execute("SELECT date, weight_kg, reps FROM v_sets WHERE exercise_id = ? AND reps > 0 ORDER BY weight_kg DESC, reps DESC LIMIT 1",
+        h = db.execute("SELECT date, weight_kg, reps FROM v_sets WHERE exercise_id = ? AND plates IS NULL AND reps > 0 ORDER BY weight_kg DESC, reps DESC LIMIT 1",
                        (ex["id"],)).fetchone()
         if b:
             rp = f", {b['straight_reps']} straight + rest-pause" if b["straight_reps"] != b["reps"] else ""
@@ -554,7 +594,7 @@ def cmd_exercises(args):
 
 def cmd_prs(args):
     db = ensure(args)
-    table(db.execute("""SELECT date, exercise, weight_kg, reps, seconds, distance_km, e1rm_kg, prs FROM v_sets
+    table(db.execute("""SELECT date, exercise, machine, plates, weight_kg, reps, seconds, distance_km, e1rm_kg, prs FROM v_sets
                         WHERE prs IS NOT NULL AND date >= ? ORDER BY date DESC, exercise_index, set_index""",
                      (since(db, args.days),)), out_format=args.format)
 

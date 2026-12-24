@@ -1,5 +1,5 @@
 import type { Workout, WorkoutSet } from '../api';
-import { liftedKg, formatCompact, formatDate, formatDurationShort, formatOneRm, formatSet, formatTime, fromKg, groupByExercise, oneRm, prLabels, SET_SHORT, unitLabel, workoutMs } from '../format';
+import { loadUnit, liftedKg, formatCompact, formatDate, formatDurationShort, formatOneRm, formatSet, formatTime, fromKg, groupByExercise, oneRm, prLabels, SET_SHORT, unitLabel, workoutMs } from '../format';
 import { Icon } from '../icons';
 import { Async, Link, Stat, TopBar, useApp, useLoad } from '../ui';
 
@@ -24,7 +24,7 @@ export function SetRows({ sets, tracking, equipment }: { sets: WorkoutSet[]; tra
             </td>
             <td class="r muted num">
               {s.pr_mask ? <span class="pr label-m" title={prLabels(s.pr_mask).join(', ')}><Icon name="trophy" size={16} filled />{prLabels(s.pr_mask)[0]}</span>
-                : tracking === 'WEIGHT_REPS' && oneRm(s) > 0 && equipment !== 'ASSISTED_BODYWEIGHT' ? `${formatOneRm(oneRm(s), unit)} 1RM` : ''}
+                : tracking === 'WEIGHT_REPS' && oneRm(s) > 0 && equipment !== 'ASSISTED_BODYWEIGHT' ? `${formatOneRm(oneRm(s), loadUnit(s, unit))} 1RM` : ''}
             </td>
           </tr>
         ))}
@@ -34,7 +34,7 @@ export function SetRows({ sets, tracking, equipment }: { sets: WorkoutSet[]; tra
 }
 
 export function WorkoutPage({ id }: { id: number }) {
-  const { unit, exercises } = useApp();
+  const { unit, exercises, machines } = useApp();
   const l = useLoad<{ workout: Workout; sets: WorkoutSet[] }>(`/workouts/${id}`);
   return (
     <Async l={l}>
@@ -61,10 +61,11 @@ export function WorkoutPage({ id }: { id: number }) {
                 const e = exercises.get(g.exerciseId);
                 const note = g.sets.find((s) => s.exercise_note)?.exercise_note;
                 const superset = g.sets[0].superset_id;
+                const machine = g.sets[0].machine_id != null ? machines.get(g.sets[0].machine_id) : undefined;
                 return (
                   <div class="card" key={g.index}>
                     <div class="row between" style="margin-bottom:8px">
-                      <Link href={`/exercises/${g.exerciseId}`} class="title-m primary">{e?.name ?? 'Unknown exercise'}</Link>
+                      <Link href={`/exercises/${g.exerciseId}`} class="title-m primary">{e?.name ?? 'Unknown exercise'}{machine && ` · ${machine.name}`}</Link>
                       {superset != null && <span class="badge">Superset</span>}
                     </div>
                     {note && <p class="body-m muted" style="margin:0 0 8px;white-space:pre-wrap">{note}</p>}

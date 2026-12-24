@@ -9,7 +9,7 @@
  */
 
 import { changes, edit, edits, undo } from './edit';
-import { BUMP_REV, CURRENT_REV, REQUIRED, TABLES, columnsOf, isEditable, json, upsertSql, type Row } from './shared';
+import { BUMP_REV, CURRENT_REV, OPTIONAL, REQUIRED, TABLES, columnsOf, isEditable, json, upsertSql, type Row } from './shared';
 
 export { TABLES };
 
@@ -32,7 +32,7 @@ const MAX_ROWS_PER_REQUEST = 10_000;
 /** The first problem with a row, or null. A missing key would otherwise upsert NULL over the stored value. */
 function rowProblem(table: string, cols: string[], row: Row): string | null {
   if (!row || typeof row !== 'object' || !Number.isInteger(row.id)) return 'bad id';
-  const missing = cols.find((c) => !Object.hasOwn(row, c));
+  const missing = cols.find((c) => !Object.hasOwn(row, c) && !OPTIONAL[table]?.includes(c));
   if (missing) return `missing column ${missing}`;
   const empty = (REQUIRED[table] ?? []).find((c) => row[c] == null);
   return empty ? `${empty} must not be null` : null;
@@ -215,6 +215,7 @@ async function read(env: Env, path: string, params: URLSearchParams): Promise<Re
                 (SELECT COALESCE(SUM(MAX(ended_at - started_at - COALESCE(paused_ms, 0), 0)), 0) FROM workouts) AS duration_ms,
                 (SELECT MIN(started_at) FROM workouts) AS first_at,
                 COUNT(*) AS sets,
+                -- Sets in plates have a weight_kg, and count, once a plate's weight is known.
                 -- Volume lifted: same rule as countsVolume() in SessionOps.kt and web/src/format.ts.
                 COALESCE(SUM(CASE WHEN e.tracking = 'WEIGHT_REPS' AND e.equipment != 'ASSISTED_BODYWEIGHT' AND s.type != 'WARMUP' THEN s.weight_kg * s.reps END), 0) AS volume_kg
          FROM sets s LEFT JOIN exercises e ON e.id = s.exercise_id`,
@@ -262,14 +263,15 @@ async function read(env: Env, path: string, params: URLSearchParams): Promise<Re
   }
 
   if (path === '/api/exercises') {
-    const [exercises, usage] = await db.batch([
+    const [exercises, usage, machines] = await db.batch([
       db.prepare('SELECT * FROM exercises ORDER BY name COLLATE NOCASE'),
       db.prepare(
         `SELECT s.exercise_id, COUNT(DISTINCT s.workout_id) AS workouts, COUNT(*) AS sets, MAX(w.started_at) AS last_at
          FROM sets s JOIN workouts w ON w.id = s.workout_id GROUP BY s.exercise_id`,
       ),
+      db.prepare('SELECT * FROM machines ORDER BY name COLLATE NOCASE'),
     ]);
-    return json({ exercises: exercises.results, usage: usage.results });
+    return json({ exercises: exercises.results, usage: usage.results, machines: machines.results });
   }
 
   if ((m = path.match(/^\/api\/exercises\/(\d+)$/))) {

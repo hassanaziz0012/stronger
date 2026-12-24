@@ -63,20 +63,28 @@ import kotlinx.serialization.json.put
 // ---------------- Pure parts: rows, diffing, batching ----------------
 
 /** Tables mirrored to the cloud, in the order they're sent. */
-val CloudTables = listOf("exercises", "progressions", "workouts", "sets", "templates", "measurements", "health_days", "health_sessions")
+val CloudTables = listOf("exercises", "progressions", "machines", "workouts", "sets", "templates", "measurements", "health_days", "health_sessions")
 
 private fun Boolean.bit() = if (this) 1 else 0
+
+// Columns for counting plates are left out while unused, so rows without them are sent exactly as before:
+// nothing is sent again after the update, and a server from before plates keeps accepting them.
 
 fun ExerciseEntity.cloudRow() = buildJsonObject {
     put("id", id); put("name", name); put("body_part", bodyPart.name); put("equipment", equipment.name)
     put("tracking", tracking.name); put("notes", notes); put("is_custom", isCustom.bit()); put("is_archived", isArchived.bit())
     put("rest_seconds", restSeconds); put("rep_min", repMin); put("rep_max", repMax); put("increment_kg", incrementKg)
     put("focus_metrics", focusMetrics); put("current_progression_id", currentProgressionId)
+    if (currentMachineId != null) put("current_machine_id", currentMachineId)
 }
 
 fun ProgressionEntity.cloudRow() = buildJsonObject {
     put("id", id); put("exercise_id", exerciseId); put("position", position); put("name", name); put("notes", notes)
     put("start_goal", startGoal); put("advance_goal", advanceGoal); put("is_archived", isArchived.bit())
+}
+
+fun MachineEntity.cloudRow() = buildJsonObject {
+    put("id", id); put("name", name); put("plate_kg", plateKg); put("is_archived", isArchived.bit())
 }
 
 fun WorkoutEntity.cloudRow() = buildJsonObject {
@@ -91,6 +99,9 @@ fun SetEntity.cloudRow() = buildJsonObject {
     put("distance_km", distanceKm); put("pr_mask", prMask); put("superset_id", supersetId); put("exercise_note", exerciseNote)
     put("rest_seconds", restSeconds); put("rir", rir); put("pause_reps", JsonArray(pauseReps.map(::JsonPrimitive)))
     put("goal", goal); put("goal_kg", goalKg); put("progression_id", progressionId)
+    if (machineId != null) put("machine_id", machineId)
+    if (plates != null) put("plates", plates)
+    if (goalPlates != null) put("goal_plates", goalPlates)
 }
 
 /** The exercises column holds the template's JSON as text, so the server stores it as-is. */
@@ -245,11 +256,16 @@ fun exerciseFromCloud(r: JsonObject) = ExerciseEntity(
     equipment = Equipment.valueOf(r.text("equipment")!!), notes = r.text("notes") ?: "", isCustom = r.bool("is_custom"),
     isArchived = r.bool("is_archived"), restSeconds = r.int("rest_seconds"), repMin = r.int("rep_min"), repMax = r.int("rep_max"),
     incrementKg = r.double("increment_kg"), focusMetrics = r.text("focus_metrics"), currentProgressionId = r.long("current_progression_id"),
+    currentMachineId = r.long("current_machine_id"),
 )
 
 fun progressionFromCloud(r: JsonObject) = ProgressionEntity(
     id = r.long("id")!!, exerciseId = r.long("exercise_id")!!, position = r.int("position")!!, name = r.text("name")!!,
     notes = r.text("notes") ?: "", startGoal = r.int("start_goal"), advanceGoal = r.int("advance_goal"), isArchived = r.bool("is_archived"),
+)
+
+fun machineFromCloud(r: JsonObject) = MachineEntity(
+    id = r.long("id")!!, name = r.text("name")!!, plateKg = r.double("plate_kg"), isArchived = r.bool("is_archived"),
 )
 
 fun workoutFromCloud(r: JsonObject) = WorkoutEntity(
@@ -264,6 +280,7 @@ fun setFromCloud(r: JsonObject) = SetEntity(
     seconds = r.int("seconds"), distanceKm = r.double("distance_km"), prMask = r.int("pr_mask") ?: 0, supersetId = r.int("superset_id"),
     exerciseNote = r.text("exercise_note") ?: "", restSeconds = r.int("rest_seconds"), rir = r.int("rir"), pauseReps = r.ints("pause_reps"),
     goal = r.int("goal"), goalKg = r.double("goal_kg"), progressionId = r.long("progression_id"),
+    machineId = r.long("machine_id"), plates = r.double("plates"), goalPlates = r.double("goal_plates"),
 )
 
 fun templateFromCloud(r: JsonObject) = TemplateEntity(
@@ -334,6 +351,9 @@ suspend fun applyCloudChanges(db: AppDatabase, changes: JsonObject): CloudApplie
             "progressions" -> decoded.mapNotNull { (c, r) -> runCatching { progressionFromCloud(r) }.getOrNull()?.let { c to it } }.let { ok ->
                 dao.upsertProgressions(ok.map { it.second }); ok.forEach { (c, p) -> done(table, c); exerciseIds += p.exerciseId }
             }
+            "machines" -> decoded.mapNotNull { (c, r) -> runCatching { machineFromCloud(r) }.getOrNull()?.let { c to it } }.let { ok ->
+                dao.upsertMachines(ok.map { it.second }); ok.forEach { (c, _) -> done(table, c) }
+            }
             "workouts" -> decoded.mapNotNull { (c, r) -> runCatching { workoutFromCloud(r) }.getOrNull()?.let { c to it } }.let { ok ->
                 dao.upsertWorkouts(ok.map { it.second }); ok.forEach { (c, w) -> done(table, c); workoutsSaved += w.id }
             }
@@ -365,6 +385,7 @@ suspend fun applyCloudChanges(db: AppDatabase, changes: JsonObject): CloudApplie
             when (table) {
                 "exercises" -> { dao.deleteExercises(part); exerciseIds -= part.toSet() }
                 "progressions" -> dao.deleteProgressions(part)
+                "machines" -> dao.deleteMachines(part)
                 "workouts" -> {
                     // Deleting a workout takes its sets (the cascade); their exercises' records change.
                     db.workouts().let { w -> part.forEach { id -> w.sets(id).forEach { s -> exerciseIds += s.exerciseId } } }
@@ -787,6 +808,7 @@ class CloudSync(
             buildMap {
                 if ("exercises" in tables) put("exercises", db.exercises().all().map { it.id to { it.cloudRow().toString() } })
                 if ("progressions" in tables) put("progressions", db.progressions().all().map { it.id to { it.cloudRow().toString() } })
+                if ("machines" in tables) put("machines", db.machines().all().map { it.id to { it.cloudRow().toString() } })
                 if ("workouts" in tables) put("workouts", db.workouts().all().map { it.id to { it.cloudRow().toString() } })
                 if ("sets" in tables) put("sets", db.workouts().allSets().map { it.id to { it.cloudRow().toString() } })
                 if ("templates" in tables) put("templates", db.templates().all().map { it.id to { it.cloudRow().toString() } })
@@ -877,6 +899,9 @@ private fun httpRequest(base: String, token: String, method: String, path: Strin
         if (code in 200..299) return text
         val error = runCatching { Json.parseToJsonElement(text).jsonObject["error"]?.jsonPrimitive?.content }.getOrNull()
         throw when (code) {
+            // A server from before a feature doesn't know its table; everything waits here until it's updated.
+            400 if error?.startsWith("unknown table") == true ->
+                CloudException("Your Stronger server needs an update before it can take this ($error). Nothing is lost: it syncs once the server is updated.", retry = false, code)
             401 -> CloudException("The server didn't accept the token", retry = false, code)
             403 -> CloudException("That token can't sync. The phone needs the sync token.", retry = false, code)
             404 -> CloudException("No Stronger server at that address", retry = false, code)

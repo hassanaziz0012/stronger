@@ -48,11 +48,12 @@ fun encodeFocus(metrics: List<FocusMetric>): String = metrics.joinToString(",") 
 /**
  * The parts of a set the metrics read, from either a live set or a saved one. [straightReps] is the reps before the first
  * rest-pause: strength metrics (1RM, top weight, max reps) go by it, volume and total reps by [reps].
+ * [weightKg] is the set's load: plates for sets on a machine (see [SetEntity.load]).
  */
 data class MetricSet(val type: SetType, val weightKg: Double?, val reps: Int?, val seconds: Int?, val distanceKm: Double?, val straightReps: Int? = reps)
 
-fun SetEntity.metricSet() = MetricSet(type, weightKg, reps, seconds, distanceKm, straightReps)
-fun SessionSet.metricSet() = MetricSet(type, weightKg, reps, seconds, distanceKm, straightReps)
+fun SetEntity.metricSet() = MetricSet(type, load, reps, seconds, distanceKm, straightReps)
+fun SessionSet.metricSet() = MetricSet(type, load, reps, seconds, distanceKm, straightReps)
 
 /** The metric's value over [sets] (warm-ups left out), or null when no set has the numbers it needs. */
 fun FocusMetric.value(sets: List<MetricSet>): Double? {

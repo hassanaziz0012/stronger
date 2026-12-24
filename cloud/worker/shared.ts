@@ -2,12 +2,14 @@
 
 /** Columns the phone may write, per table. `id` first. */
 export const TABLES: Record<string, string[]> = {
-  exercises: ['id', 'name', 'body_part', 'equipment', 'tracking', 'notes', 'is_custom', 'is_archived', 'rest_seconds', 'rep_min', 'rep_max', 'increment_kg', 'focus_metrics', 'current_progression_id'],
+  exercises: ['id', 'name', 'body_part', 'equipment', 'tracking', 'notes', 'is_custom', 'is_archived', 'rest_seconds', 'rep_min', 'rep_max', 'increment_kg', 'focus_metrics', 'current_progression_id', 'current_machine_id'],
   progressions: ['id', 'exercise_id', 'position', 'name', 'notes', 'start_goal', 'advance_goal', 'is_archived'],
+  machines: ['id', 'name', 'plate_kg', 'is_archived'],
   workouts: ['id', 'name', 'notes', 'started_at', 'ended_at', 'template_id', 'heart_rate_min', 'heart_rate_avg', 'heart_rate_max', 'paused_ms'],
   sets: [
     'id', 'workout_id', 'exercise_id', 'exercise_index', 'set_index', 'type', 'weight_kg', 'reps', 'seconds', 'distance_km',
     'pr_mask', 'superset_id', 'exercise_note', 'rest_seconds', 'rir', 'pause_reps', 'goal', 'goal_kg', 'progression_id',
+    'machine_id', 'plates', 'goal_plates',
   ],
   templates: ['id', 'name', 'notes', 'exercises', 'created_at', 'last_used_at', 'position', 'is_pool', 'pool_draw'],
   measurements: ['id', 'kind', 'taken_at', 'value', 'hc_id'],
@@ -23,12 +25,22 @@ export const TABLES: Record<string, string[]> = {
 export const REQUIRED: Record<string, string[]> = {
   exercises: ['name', 'body_part', 'equipment', 'tracking'],
   progressions: ['exercise_id', 'position', 'name'],
+  machines: ['name'],
   workouts: ['name', 'started_at', 'ended_at'],
   sets: ['workout_id', 'exercise_id', 'exercise_index', 'set_index', 'type'],
   templates: ['name', 'created_at'],
   measurements: ['kind', 'taken_at', 'value'],
   health_days: ['date'],
   health_sessions: ['hc_id', 'title', 'exercise_type', 'type_label', 'started_at', 'ended_at', 'source'],
+};
+
+/**
+ * Columns a phone row may leave out, meaning NULL: the app only sends them when they hold something,
+ * and one from before plates doesn't know them. Any other missing column is a mistake.
+ */
+export const OPTIONAL: Record<string, string[]> = {
+  exercises: ['current_machine_id'],
+  sets: ['machine_id', 'plates', 'goal_plates'],
 };
 
 export type Row = Record<string, unknown> & { id: number };
@@ -56,7 +68,7 @@ export function json(body: unknown, status = 200): Response {
  * version in row_versions (migration 0007), so the newest change wins whichever side made it.
  * Health tables aren't here: the phone rebuilds them from Health Connect.
  */
-export const EDITABLE = ['exercises', 'progressions', 'workouts', 'sets', 'templates', 'measurements'];
+export const EDITABLE = ['exercises', 'progressions', 'machines', 'workouts', 'sets', 'templates', 'measurements'];
 
 export const isEditable = (table: string): boolean => EDITABLE.includes(table);
 

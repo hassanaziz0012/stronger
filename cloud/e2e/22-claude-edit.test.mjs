@@ -8,8 +8,8 @@ import { spawnSync } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { call, CLOUD_DIR, startWorker, TOKENS } from './harness.mjs';
-import { BENCH, HEAVY_ID, loadHistory } from './data.mjs';
+import { call, CLOUD_DIR, columnsOf, row, startWorker, TOKENS } from './harness.mjs';
+import { BENCH, HEAVY_ID, loadHistory, UNUSED } from './data.mjs';
 
 const PORT = Number(process.env.E2E_CLOUD_PORT_22 ?? 8792);
 const SCRIPT = join(CLOUD_DIR, '..', '.claude', 'skills', 'stronger-data', 'scripts', 'stronger.py');
@@ -149,5 +149,34 @@ test('22. Claude edits my workout, then undoes it', { timeout: 300_000 }, async 
     const log = await editLog();
     assert.equal(log.length, 2, 'the undo is logged as an edit of its own');
     assert.equal(log.find((e) => e.id === editId).undone_by, log.find((e) => e.undo_of === editId).id);
+  });
+  await t.test('the skill keeps plates on a machine apart from kg', async () => {
+    const cols = await columnsOf(url);
+    const machine = (plate_kg) => row(cols, 'machines', { id: 1, name: 'Black machine', plate_kg });
+    const sets = (plateKg) => [
+      row(cols, 'sets', { id: 900, workout_id: HEAVY_ID, exercise_id: UNUSED, exercise_index: 2, set_index: 0, weight_kg: 20, reps: 10 }),
+      row(cols, 'sets', {
+        id: 901, workout_id: HEAVY_ID, exercise_id: UNUSED, exercise_index: 3, set_index: 0, machine_id: 1, plates: 6, reps: 10, pr_mask: 3,
+        weight_kg: plateKg == null ? null : 6 * plateKg,
+      }),
+    ];
+    const send = async (plateKg) => {
+      const { status, body } = await call(url, '/api/sync', { token: TOKENS.sync, method: 'POST', body: { upserts: { machines: [machine(plateKg)], sets: sets(plateKg) } } });
+      assert.equal(status, 200, JSON.stringify(body));
+    };
+    const read = (...args) => {
+      const r = skill([...args, '--refresh']);
+      assert.equal(r.code, 0, r.err);
+      return r.out;
+    };
+    await send(null);
+    const page = read('exercise', 'Zottman Curl');
+    assert.match(page, /## In kg/);
+    assert.match(page, /## On Black machine, in plates \(plate weight not known\)/);
+    assert.match(page, /Best e1RM 8 plates \(6 x 10/);
+    assert.match(read('workout', String(HEAVY_ID)), /on Black machine[\s\S]*1\. 6 plates x 10 .*e1RM 8 plates/);
+    await send(5);
+    assert.match(read('exercise', 'Zottman Curl'), /one plate = 5 kg/);
+    assert.match(read('workout', String(HEAVY_ID)), /6 plates \(30 kg\) x 10/);
   });
 });

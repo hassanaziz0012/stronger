@@ -1,6 +1,6 @@
 import { render } from 'preact';
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
-import { api, clearCache, getToken, setToken, Unauthorized, type Exercise, type Meta } from './api';
+import { api, clearCache, getToken, setToken, Unauthorized, type Exercise, type Machine, type Meta } from './api';
 import { formatDate, formatTime, relativeDay, type Unit } from './format';
 import { Icon, type IconName } from './icons';
 import { applyTheme, DEFAULT_SEED } from './theme';
@@ -90,16 +90,18 @@ function Shell({ token, onSignOut }: { token: string; onSignOut: () => void }) {
   const path = usePath();
   const [meta, setMeta] = useState<Meta | null>(null);
   const [exercises, setExercises] = useState<Map<number, Exercise> | null>(null);
+  const [machines, setMachines] = useState<Map<number, Machine>>(new Map());
   const [error, setError] = useState<string | null>(null);
   const [unit, setUnitState] = useState<Unit | null>(() => localStorage.getItem('unit') as Unit | null);
   const [settings, setSettings] = useState(false);
 
   useEffect(() => {
-    Promise.all([api<{ meta: Meta }>('/meta', token), api<{ exercises: Exercise[] }>('/exercises', token)]).then(
+    Promise.all([api<{ meta: Meta }>('/meta', token), api<{ exercises: Exercise[]; machines: Machine[] }>('/exercises', token)]).then(
       ([m, e]) => {
         setMeta(m.meta);
         if (m.meta.seed_color) applyTheme(m.meta.seed_color);
         setExercises(new Map(e.exercises.map((x) => [x.id, x])));
+        setMachines(new Map(e.machines.map((x) => [x.id, x])));
       },
       (e) => (e instanceof Unauthorized ? onSignOut() : setError(e.message)),
     );
@@ -110,9 +112,10 @@ function Shell({ token, onSignOut }: { token: string; onSignOut: () => void }) {
     setUnit: (u) => { localStorage.setItem('unit', u); setUnitState(u); },
     meta,
     exercises,
+    machines,
     signOut: onSignOut,
     openSettings: () => setSettings(true),
-  }, [meta, exercises, unit]);
+  }, [meta, exercises, machines, unit]);
 
   let page;
   let m: RegExpMatchArray | null;

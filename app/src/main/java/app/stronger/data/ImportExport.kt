@@ -1,14 +1,18 @@
 package app.stronger.data
 
 import androidx.room.withTransaction
+import kotlinx.serialization.EncodeDefault
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.Serializable
 
 /** The newest backup format this app writes and can restore. */
-const val BACKUP_VERSION = 3
+const val BACKUP_VERSION = 4
 
+@OptIn(ExperimentalSerializationApi::class)
 @Serializable
 data class Backup(
-    val version: Int = BACKUP_VERSION,
+    // Always written, though it's the default: an older app must see it can't hold everything in here.
+    @EncodeDefault val version: Int = BACKUP_VERSION,
     val exportedAt: Long = System.currentTimeMillis(),
     val settings: AppSettings,
     val exercises: List<ExerciseEntity>,
@@ -18,6 +22,8 @@ data class Backup(
     val measurements: List<MeasurementEntity> = emptyList(),
     /** Added in format 3. */
     val progressions: List<ProgressionEntity> = emptyList(),
+    /** Added in format 4, with the sets' plates. */
+    val machines: List<MachineEntity> = emptyList(),
 )
 
 class BackupManager(private val repo: Repository) {
@@ -32,6 +38,7 @@ class BackupManager(private val repo: Repository) {
                 templates = db.templates().all(),
                 measurements = db.measurements().all(),
                 progressions = db.progressions().all(),
+                machines = db.machines().all(),
             )
         )
     }
@@ -44,9 +51,10 @@ class BackupManager(private val repo: Repository) {
         val db = repo.database
         val m = db.maintenance()
         db.withTransaction {
-            m.clearSets(); m.clearWorkouts(); m.clearTemplates(); m.clearProgressions(); m.clearExercises(); m.clearMeasurements()
+            m.clearSets(); m.clearWorkouts(); m.clearTemplates(); m.clearProgressions(); m.clearMachines(); m.clearExercises(); m.clearMeasurements()
             m.insertExercises(backup.exercises)
             m.insertProgressions(backup.progressions)
+            m.insertMachines(backup.machines)
             m.insertWorkouts(backup.workouts)
             m.insertSets(backup.sets)
             m.insertTemplates(backup.templates)

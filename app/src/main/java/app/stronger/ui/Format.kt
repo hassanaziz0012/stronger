@@ -5,6 +5,7 @@ import app.stronger.data.SetEntity
 import app.stronger.data.SessionSet
 import app.stronger.data.TrackingType
 import app.stronger.data.WeightUnit
+import app.stronger.data.loadUnit
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -53,7 +54,9 @@ fun formatMeasure(kind: MeasureKind, value: Double, unit: WeightUnit, withUnit: 
     return if (!withUnit) n else if (kind == MeasureKind.BODY_FAT) "$n%" else "$n ${measureUnit(kind, unit)}"
 }
 
-fun formatWeightWithUnit(kg: Double, unit: WeightUnit) = "${formatWeight(kg, unit)} ${unit.label}"
+/** A weight, or a number of plates, with its unit: "62.5 kg", "1 plate". */
+fun formatWeightWithUnit(load: Double, unit: WeightUnit) =
+    "${formatWeight(load, unit)} ${if (unit == WeightUnit.PLATES && load == 1.0) "plate" else unit.label}"
 
 /** Big numbers in compact form: 12 400 kg -> "12.4k". */
 fun formatCompact(v: Double): String = when {
@@ -96,11 +99,12 @@ fun digitsToSeconds(digits: String): Int? {
 
 fun formatSeconds(sec: Int): String = if (sec >= 60) formatClock(sec.toLong()) else "${sec}s"
 
+/** A set as done: "60 kg × 8", or "7 plates × 10" on a machine, with the kg in brackets once a plate's weight is known. */
 fun formatSet(set: SetEntity, tracking: TrackingType, unit: WeightUnit): String =
-    formatSetValues(set.weightKg, set.reps, set.seconds, set.distanceKm, tracking, unit, set.pauseReps)
+    formatSetValues(set.load, set.reps, set.seconds, set.distanceKm, tracking, set.loadUnit(unit), set.pauseReps, set.weightKg?.takeIf { set.machineId != null }?.let { formatWeightWithUnit(it, unit) })
 
 fun formatSet(set: SessionSet, tracking: TrackingType, unit: WeightUnit): String =
-    formatSetValues(set.weightKg, set.reps, set.seconds, set.distanceKm, tracking, unit, set.pauseReps)
+    formatSetValues(set.load, set.reps, set.seconds, set.distanceKm, tracking, if (set.plates != null) WeightUnit.PLATES else unit, set.pauseReps)
 
 /** Reps as done: "12", or "8+1+3" when rest-paused. */
 fun formatReps(reps: Int?, pauses: List<Int>): String {
@@ -110,10 +114,10 @@ fun formatReps(reps: Int?, pauses: List<Int>): String {
 }
 
 fun formatSetValues(
-    weightKg: Double?, reps: Int?, seconds: Int?, distanceKm: Double?, tracking: TrackingType, unit: WeightUnit, pauses: List<Int> = emptyList(),
+    load: Double?, reps: Int?, seconds: Int?, distanceKm: Double?, tracking: TrackingType, unit: WeightUnit, pauses: List<Int> = emptyList(), alsoWeighs: String? = null,
 ): String =
     when (tracking) {
-        TrackingType.WEIGHT_REPS -> "${formatWeight(weightKg ?: 0.0, unit)} ${unit.label} × ${formatReps(reps, pauses)}"
+        TrackingType.WEIGHT_REPS -> "${formatWeightWithUnit(load ?: 0.0, unit)}${alsoWeighs?.let { " ($it)" }.orEmpty()} × ${formatReps(reps, pauses)}"
         TrackingType.REPS -> "${formatReps(reps, pauses)} reps"
         TrackingType.DURATION -> formatSeconds(seconds ?: 0)
         TrackingType.DISTANCE_DURATION -> "${(distanceKm ?: 0.0).clean()} km · ${formatClock((seconds ?: 0).toLong())}"

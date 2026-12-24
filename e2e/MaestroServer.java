@@ -166,7 +166,8 @@ public class MaestroServer {
     }
 
     static TreeNode focused(TreeNode node) {
-        if (node == null) return null;
+        // The keyboard's own keys can have a focus too.
+        if (node == null || node.getAttributes().getOrDefault("resource-id", "").contains(".inputmethod.")) return null;
         for (TreeNode child : node.getChildren()) {
             TreeNode found = focused(child);
             if (found != null) return found;

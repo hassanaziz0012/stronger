@@ -104,6 +104,12 @@ public class MaestroServer {
 
             @Override
             public Object invoke(Object proxy, Method method, Object[] a) throws Throwable {
+                long t0 = System.nanoTime();
+                try { return invoke2(proxy, method, a); } finally {
+                    System.err.printf("TIME %s %d%n", method.getName(), (System.nanoTime() - t0) / 1000000);
+                }
+            }
+            Object invoke2(Object proxy, Method method, Object[] a) throws Throwable {
                 String name = method.getName();
                 if (name.equals("tap")) {
                     tapped = (Point) a[0];
@@ -114,7 +120,7 @@ public class MaestroServer {
                 if (name.startsWith("waitForAppToSettle")) {
                     aimed = a[1] != null; // only the wait before a tap names the app
                     landed = justTapped;
-                    if (justTapped) waitForChange();
+                    if (justTapped) { long t = System.nanoTime(); waitForChange(); System.err.printf("TIME change %d%n", (System.nanoTime() - t) / 1000000); }
                     justTapped = false;
                     a[1] = null; // (screen, app id, timeout): without an app id it compares screens
                 }

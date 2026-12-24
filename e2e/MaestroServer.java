@@ -25,8 +25,8 @@ import maestro.orchestra.yaml.YamlCommandReader;
  * Three things differ:
  * - Before a tap Maestro waits for the screen to be still by asking Android for window updates for at least
  *   0.75 s, even when nothing moves. It has a second way, which it always uses after a tap: read the screen
- *   until two readings are the same. This uses that one for both, and after a tap first gives the screen
- *   half a second to start changing, so "still" can't mean "not started yet".
+ *   until two readings are the same. This does that for both, and after a tap first gives the screen half a
+ *   second to start changing, so "still" can't mean "not started yet".
  * - Maestro types by pressing one key at a time and waiting in between, up to 0.4 s a letter. This has
  *   Android press the same keys in one go (`input text`, `input keyevent`), once the field that was
  *   tapped has the focus (without that wait, a number now and then lands in the field before it), and goes on
@@ -111,12 +111,12 @@ public class MaestroServer {
                     justTapped = true;
                     aimed = false;
                 }
-                if (name.startsWith("waitForAppToSettle")) {
+                if (name.startsWith("waitForAppToSettle")) { // (screen, app id, timeout)
                     aimed = a[1] != null; // only the wait before a tap names the app
                     landed = justTapped;
-                    if (justTapped) waitForChange();
+                    TreeNode before = justTapped ? changed() : (TreeNode) a[0];
                     justTapped = false;
-                    a[1] = null; // (screen, app id, timeout): without an app id it compares screens
+                    return screen = settled(before);
                 }
                 // (sink, compressed): the ones a flow asks for aren't compressed.
                 if (name.equals("takeScreenshot") && (aimed || landed) && (boolean) a[1]) {
@@ -144,9 +144,21 @@ public class MaestroServer {
                 }
             }
 
-            void waitForChange() throws InterruptedException {
-                for (long end = System.currentTimeMillis() + 500; System.currentTimeMillis() < end; Thread.sleep(30)) {
-                    if (!android.contentDescriptor(false).equals(screen)) return;
+            // At most 3 s, as in Maestro: a screen with a fast clock on it never is.
+            TreeNode settled(TreeNode before) throws InterruptedException {
+                TreeNode now = null;
+                for (long end = System.currentTimeMillis() + 3000; System.currentTimeMillis() < end; before = now) {
+                    now = android.contentDescriptor(false);
+                    if (now.equals(before)) break;
+                    Thread.sleep(30);
+                }
+                return now;
+            }
+
+            TreeNode changed() throws InterruptedException {
+                for (long end = System.currentTimeMillis() + 500; ; Thread.sleep(30)) {
+                    TreeNode now = android.contentDescriptor(false);
+                    if (!now.equals(screen) || System.currentTimeMillis() > end) return now;
                 }
             }
 

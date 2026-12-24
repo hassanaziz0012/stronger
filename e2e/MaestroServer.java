@@ -97,6 +97,7 @@ public class MaestroServer {
         return (Driver) Proxy.newProxyInstance(Driver.class.getClassLoader(), new Class<?>[] {Driver.class}, new InvocationHandler() {
             TreeNode screen; // as last read
             Point tapped; // since the last typing
+            String hadFocus; // before that tap
             boolean justTapped;
             boolean aimed, landed; // where in a tap Maestro is: about to tap, or done with it
 
@@ -105,6 +106,7 @@ public class MaestroServer {
                 String name = method.getName();
                 if (name.equals("tap")) {
                     tapped = (Point) a[0];
+                    hadFocus = label(focused(screen));
                     justTapped = true;
                     aimed = false;
                 }
@@ -146,30 +148,44 @@ public class MaestroServer {
                 }
             }
 
+            // The field that was tapped has the focus when it's where the tap was, or when it isn't the one that
+            // had it before: the keyboard coming up can move the page.
             void waitForFocus() throws InterruptedException {
                 if (tapped == null) return;
-                long start = System.currentTimeMillis();
-                while (!focused(android.contentDescriptor(false), tapped)) {
-                    if (System.currentTimeMillis() - start > 3000) {
-                        System.err.println("typing, though nothing at " + tapped + " has the focus");
+                for (long end = System.currentTimeMillis() + 2000; ; Thread.sleep(30)) {
+                    TreeNode field = focused(android.contentDescriptor(false));
+                    if (field != null && (covers(field, tapped) || !label(field).equals(hadFocus))) break;
+                    if (System.currentTimeMillis() > end) {
+                        System.err.println("typing, though " + label(field) + " has the focus and not what's at " + tapped);
                         break;
                     }
-                    Thread.sleep(30);
                 }
                 tapped = null;
             }
         });
     }
 
+    static TreeNode focused(TreeNode node) {
+        if (node == null) return null;
+        for (TreeNode child : node.getChildren()) {
+            TreeNode found = focused(child);
+            if (found != null) return found;
+        }
+        return Boolean.TRUE.equals(node.getFocused()) ? node : null;
+    }
+
+    static String label(TreeNode node) {
+        if (node == null) return "nothing";
+        Map<String, String> a = node.getAttributes();
+        return a.get("accessibilityText") + "/" + a.get("text") + "/" + a.get("hintText") + "/" + a.get("resource-id");
+    }
+
     static final Pattern BOUNDS = Pattern.compile("\\[(-?\\d+),(-?\\d+)]\\[(-?\\d+),(-?\\d+)]");
 
-    static boolean focused(TreeNode node, Point at) {
+    static boolean covers(TreeNode node, Point at) {
         Matcher m = BOUNDS.matcher(node.getAttributes().getOrDefault("bounds", ""));
-        if (Boolean.TRUE.equals(node.getFocused()) && m.matches()
-            && Integer.parseInt(m.group(1)) <= at.getX() && at.getX() <= Integer.parseInt(m.group(3))
-            && Integer.parseInt(m.group(2)) <= at.getY() && at.getY() <= Integer.parseInt(m.group(4))) return true;
-        for (TreeNode child : node.getChildren()) if (focused(child, at)) return true;
-        return false;
+        return m.matches() && Integer.parseInt(m.group(1)) <= at.getX() && at.getX() <= Integer.parseInt(m.group(3))
+            && Integer.parseInt(m.group(2)) <= at.getY() && at.getY() <= Integer.parseInt(m.group(4));
     }
 
     static void adb(String serial, String command) throws Exception {

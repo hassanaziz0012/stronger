@@ -36,7 +36,7 @@ appId: ${APP_ID}
     env:
       EXERCISE: 'Deadlift \(Barbell\)'
       SEARCH: "Deadlift (Barbel"
-# Delete Squat's second set, then take it back with Undo.
+# Delete Squat's second set, then take it back with Undo (04-messy-workout.sh keeps it up longer).
 - tapOn: 'Squat \(Barbell\) set 2 type, .*'
 - tapOn: "Delete set"
 - extendedWaitUntil:

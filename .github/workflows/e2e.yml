@@ -3,9 +3,11 @@
 # - plan works out which tests exist, turns the `tests` input into a list and spreads it over at
 #   most 12 emulator shards of about equal length (each repeat is a separate full pass), using the
 #   times in e2e/durations.txt. It leaves everything out when a push to master (or a release on top of
-#   it) has exactly the files its pull request already passed with, and the phone tests when only documents changed.
+#   it) has exactly the files its pull request already passed with, and leaves out the phone tests
+#   when nothing changed that goes into the app or those tests: app/, gradle/ and the root Gradle
+#   files, e2e/. So scripts, documents, workflows and the Worker (cloud/) get only unit and cloud.
 # - build builds the R8-shrunk e2e and release APKs once, cached on app/**, the gradle files and the version
-#   catalogue.
+#   catalogue. Skipped when there are no phone tests to run.
 # - phone runs the shards on API 35 emulators (the API 36 google_apis image lacks
 #   Notification.Builder.setRequestPromotedOngoing, which crashes the app on start).
 # - unit runs the Kotlin unit tests.
@@ -71,6 +73,7 @@ jobs:
         id: known
         env:
           GH_TOKEN: ${{ github.token }}
+          BEFORE: ${{ github.event.before }}
           FULL: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || inputs.tests != '' }}
         run: |
           [ "$FULL" = true ] && exit 0
@@ -94,18 +97,23 @@ jobs:
             done
           fi
           # On a pull request HEAD is the merge commit, so this is the whole pull request.
-          changed=$(git diff --name-only HEAD^1 HEAD || echo unknown)
+          # --no-renames also lists the old path of a file that moved out of app/.
+          changed=$(git -c core.quotePath=false diff --name-only --no-renames HEAD^1 HEAD || echo unknown)
+          # A push of several commits: the last one alone doesn't tell what changed.
+          if [ "$GITHUB_EVENT_NAME" = push ] && [ "$BEFORE" != "$(git rev-parse HEAD^1)" ]; then changed=unknown; fi
           echo "$changed"
-          if [ -n "$changed" ] && ! grep -qvE '^(docs/.*|[^/]+\.md|e2e/README\.md)$' <<<"$changed"; then
-            echo "docs=true" >> "$GITHUB_OUTPUT"
-            echo "Only documents changed: no phone tests." | tee -a "$GITHUB_STEP_SUMMARY"
+          # What goes into the app or the phone tests, less the two files there that don't.
+          if [ -n "$changed" ] && ! grep -vxE 'gradle/maven-mirror\.init\.gradle|e2e/README\.md' <<<"$changed" |
+            grep -qE '^(unknown$|app/|gradle/|e2e/|(build\.gradle\.kts|settings\.gradle\.kts|gradle\.properties|gradlew[^/]*)$)'; then
+            echo "no_phone=true" >> "$GITHUB_OUTPUT"
+            echo "Nothing in the app or its phone tests changed: no phone tests." | tee -a "$GITHUB_STEP_SUMMARY"
           fi
       - name: Work out the shards
         id: plan
         env:
           TESTS: ${{ inputs.tests || (github.event_name == 'schedule' && '24') || '' }}
           REPEAT: ${{ inputs.repeat || '1' }}
-          SKIP: ${{ steps.known.outputs.tested || steps.known.outputs.docs }}
+          SKIP: ${{ steps.known.outputs.tested || steps.known.outputs.no_phone }}
         run: |
           python3 - <<'PY' >> "$GITHUB_OUTPUT"
           import glob, json, os, re, sys
@@ -148,7 +156,7 @@ jobs:
 
   build:
     needs: plan
-    if: needs.plan.outputs.tested != 'true'
+    if: needs.plan.outputs.count != '0'
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:

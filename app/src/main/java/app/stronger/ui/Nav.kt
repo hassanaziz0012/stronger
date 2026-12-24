@@ -52,6 +52,8 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
 import app.stronger.container
 import app.stronger.data.Session
+import app.stronger.data.elapsedMillis
+import app.stronger.data.isPaused
 import app.stronger.ui.components.HSpace
 import app.stronger.ui.exercises.ExerciseDetailScreen
 import app.stronger.ui.exercises.ExercisesScreen
@@ -210,7 +212,7 @@ private fun WorkoutMiniBar(session: Session, onOpen: () -> Unit) {
             Column(Modifier.weight(1f)) {
                 Text(session.name, style = MaterialTheme.typography.titleMediumEmphasized, maxLines = 1)
                 Text(
-                    formatClock((now - session.startedAt) / 1000),
+                    (if (session.isPaused) "Paused · " else "") + formatClock(session.elapsedMillis(now) / 1000),
                     style = MaterialTheme.typography.bodyMedium,
                 )
             }

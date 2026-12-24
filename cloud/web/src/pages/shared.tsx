@@ -1,5 +1,5 @@
 import type { Workout, WorkoutSet } from '../api';
-import { liftedKg, formatCompact, formatDate, formatDurationShort, formatSet, formatTime, fromKg, groupByExercise, oneRm, unitLabel } from '../format';
+import { liftedKg, formatCompact, formatDate, formatDurationShort, formatSet, formatTime, fromKg, groupByExercise, oneRm, unitLabel, workoutMs } from '../format';
 import { Icon } from '../icons';
 import { Link, useApp } from '../ui';
 
@@ -26,7 +26,7 @@ export function WorkoutCard({ workout, sets }: { workout: Workout; sets: Workout
         {prs > 0 && <span class="badge"><Icon name="trophy" size={16} filled />{prs}</span>}
       </div>
       <div class="row wrap body-m muted" style="gap:16px;margin:12px 0">
-        <span class="row" style="gap:6px"><Icon name="timer" size={18} />{formatDurationShort(workout.ended_at - workout.started_at)}</span>
+        <span class="row" style="gap:6px"><Icon name="timer" size={18} />{formatDurationShort(workoutMs(workout))}</span>
         {vol > 0 && <span class="row" style="gap:6px"><Icon name="fitness" size={18} />{formatCompact(fromKg(vol, unit))} {unitLabel(unit)}</span>}
         <span>{sets.length} sets</span>
       </div>

@@ -82,6 +82,7 @@ fun ProgressionEntity.cloudRow() = buildJsonObject {
 fun WorkoutEntity.cloudRow() = buildJsonObject {
     put("id", id); put("name", name); put("notes", notes); put("started_at", startedAt); put("ended_at", endedAt); put("template_id", templateId)
     put("heart_rate_min", heartRateMin); put("heart_rate_avg", heartRateAvg); put("heart_rate_max", heartRateMax)
+    put("paused_ms", pausedMs)
 }
 
 fun SetEntity.cloudRow() = buildJsonObject {
@@ -254,7 +255,7 @@ fun progressionFromCloud(r: JsonObject) = ProgressionEntity(
 fun workoutFromCloud(r: JsonObject) = WorkoutEntity(
     id = r.long("id")!!, name = r.text("name")!!, notes = r.text("notes") ?: "", startedAt = r.long("started_at")!!,
     endedAt = r.long("ended_at")!!, templateId = r.long("template_id"), heartRateMin = r.long("heart_rate_min"),
-    heartRateAvg = r.long("heart_rate_avg"), heartRateMax = r.long("heart_rate_max"),
+    heartRateAvg = r.long("heart_rate_avg"), heartRateMax = r.long("heart_rate_max"), pausedMs = r.long("paused_ms") ?: 0,
 )
 
 fun setFromCloud(r: JsonObject) = SetEntity(

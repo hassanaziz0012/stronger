@@ -48,7 +48,7 @@ If `exercise` prints "matches N exercises" (exit code 2), rerun it with one exac
 
 Only when no command above answers it. Run `schema` first (it is authoritative; the column lists below may lag), then query the **views** (they already have local dates, names and units):
 
-- `v_workouts`: one row per workout: `id, date, weekday, start_local, name, duration_min, exercises, working_sets, volume_kg, pr_sets, hr_avg, hr_max, notes`
+- `v_workouts`: one row per workout: `id, date, weekday, start_local, name, duration_min, exercises, working_sets, volume_kg, pr_sets, hr_avg, hr_max, notes` (`duration_min` leaves out time paused, `workouts.paused_ms`)
 - `v_sets`: one row per set with `date, workout, exercise, step, body_part, tracking, type, weight_kg, reps, straight_reps, seconds, distance_km, rir, e1rm_kg, volume_kg, prs`
 - `v_health`: one row per day: `date, steps, sleep_h, sleep_start, sleep_end, deep_min, light_min, rem_min, awake_min, resting_hr, hr_min, hr_avg, hr_max, hrv_ms, spo2, active_kcal, distance_km, exercise_minutes`
 - `v_measurements`: `date, time_local, kind, value`

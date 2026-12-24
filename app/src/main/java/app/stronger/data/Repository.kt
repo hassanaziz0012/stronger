@@ -299,6 +299,7 @@ class Repository(private val db: AppDatabase, val settings: SettingsStore, priva
         val workout = WorkoutEntity(
             name = session.name.ifBlank { "Workout" }, notes = session.notes,
             startedAt = session.startedAt, endedAt = endedAt, templateId = session.templateId,
+            pausedMs = session.pausedMillis(endedAt),
         )
         val sets = toSetEntities(session, 0)
         val (id, isNew) = workoutDao.insertFinished(workout, sets)
@@ -324,6 +325,7 @@ class Repository(private val db: AppDatabase, val settings: SettingsStore, priva
             name = session.name.ifBlank { w.name }, notes = session.notes, startedAt = session.startedAt, endedAt = endedAt,
             heartRateMin = w.heartRateMin.takeUnless { moved }, heartRateAvg = w.heartRateAvg.takeUnless { moved },
             heartRateMax = w.heartRateMax.takeUnless { moved },
+            pausedMs = w.pausedMs.coerceIn(0, (endedAt - session.startedAt).coerceAtLeast(0)),
         )
         workoutDao.replace(updated, toSetEntities(session, id))
         health.workoutSaved(id)

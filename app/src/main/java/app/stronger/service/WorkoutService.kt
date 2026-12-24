@@ -9,11 +9,6 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.graphics.drawable.Icon
-import android.media.AudioAttributes
-import android.media.AudioFocusRequest
-import android.media.AudioManager
-import android.media.MediaPlayer
-import android.media.RingtoneManager
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
@@ -26,7 +21,9 @@ import app.stronger.data.FORGOTTEN_AFTER_MS
 import app.stronger.data.Session
 import app.stronger.data.SetTimer
 import app.stronger.data.SetType
+import app.stronger.data.elapsedMillis
 import app.stronger.data.estimatedEnd
+import app.stronger.data.isPaused
 import app.stronger.data.lastActivityAt
 import app.stronger.ui.formatClock
 import app.stronger.ui.formatDate
@@ -52,6 +49,7 @@ class WorkoutService : Service() {
     /** The last-activity time already asked about, so "Still training?" goes out once per lull. */
     private var askedAbout = 0L
     private var wakeLock: PowerManager.WakeLock? = null
+    private val chime by lazy { Chime(this) }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -64,6 +62,8 @@ class WorkoutService : Service() {
             ACTION_PAUSE -> active.pauseSetTimer()
             ACTION_RESUME -> active.resumeSetTimer()
             ACTION_DONE -> active.finishSetTimer()
+            ACTION_PAUSE_WORKOUT -> active.pause()
+            ACTION_RESUME_WORKOUT -> active.resume()
         }
         val session = active.session.value
         if (session == null) {
@@ -90,6 +90,11 @@ class WorkoutService : Service() {
                 return@collectLatest
             }
             nm.notify(ONGOING_ID, build(session))
+            if (session.isPaused) {
+                releaseAwake()
+                nm.cancel(IDLE_ID)
+                return@collectLatest
+            }
             session.setTimer?.let { return@collectLatest watchSetTimer(it) }
             val endsAt = session.restEndsAt ?: run { releaseAwake(); return@collectLatest askIfStillTraining(session) }
             // Coroutine delays don't advance while the CPU sleeps, so keep it awake until rest ends.
@@ -104,9 +109,9 @@ class WorkoutService : Service() {
                 }
             }
             if (currentCoroutineContext().isActive) {
-                releaseAwake()
                 // A rest that ran out while the app was dead isn't worth buzzing about.
                 if (System.currentTimeMillis() - endsAt < 5_000) restOver()
+                releaseAwake()
                 active.skipRest()
             }
         }
@@ -136,13 +141,13 @@ class WorkoutService : Service() {
         delay(goalAt - System.currentTimeMillis())
         val s = container.settings.current()
         if (s.timerVibrate) vibrate(longArrayOf(0, 250, 120, 250))
-        if (s.timerSound) playChime()
+        if (s.timerSound) chime.play()
     }
 
     private suspend fun setStarted(timer: SetTimer) {
         val s = container.settings.current()
         if (s.timerVibrate) vibrate(longArrayOf(0, 400))
-        if (s.timerSound) playChime()
+        if (s.timerSound) chime.play()
         nm.notify(
             ALERT_ID,
             Notification.Builder(this, ALERT_CHANNEL)
@@ -198,7 +203,7 @@ class WorkoutService : Service() {
                 .setContentTitle("Still training?")
                 .setContentText(
                     if (done == 0) "${session.name} has been open for an hour with nothing logged."
-                    else "Your last set was ${(System.currentTimeMillis() - last) / 60_000} minutes ago. Finish to save it; it'll end at your last set."
+                    else "No set ticked for ${(System.currentTimeMillis() - last) / 60_000} minutes. Finish to save it; it'll end at your last set."
                 )
                 .setStyle(Notification.BigTextStyle())
                 .setContentIntent(openApp())
@@ -210,7 +215,7 @@ class WorkoutService : Service() {
     private suspend fun restOver() {
         val s = container.settings.current()
         if (s.timerVibrate) vibrate(longArrayOf(0, 250, 120, 250, 120, 450))
-        if (s.timerSound) playChime()
+        if (s.timerSound) chime.play()
         nm.notify(
             ALERT_ID,
             Notification.Builder(this, ALERT_CHANNEL)
@@ -223,32 +228,6 @@ class WorkoutService : Service() {
                 .setCategory(Notification.CATEGORY_ALARM)
                 .build(),
         )
-    }
-
-    /**
-     * Plays the notification sound as a notification event (alarm usage mutes media on headphones
-     * while it plays) and asks other apps to duck rather than pause until it's done.
-     */
-    private fun playChime() {
-        val attrs = AudioAttributes.Builder()
-            .setUsage(AudioAttributes.USAGE_NOTIFICATION_EVENT)
-            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-            .build()
-        val audio = getSystemService(AudioManager::class.java)
-        val focus = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK).setAudioAttributes(attrs).build()
-        val player = MediaPlayer()
-        val done = { player.release(); audio.abandonAudioFocusRequest(focus); Unit }
-        runCatching {
-            player.setAudioAttributes(attrs)
-            player.setDataSource(this, RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION))
-            player.setOnCompletionListener { done() }
-            player.setOnErrorListener { _, _, _ -> done(); true }
-            player.setOnPreparedListener {
-                audio.requestAudioFocus(focus)
-                it.start()
-            }
-            player.prepareAsync()
-        }.onFailure { done() }
     }
 
     private fun nextSetText(session: Session?): String? {
@@ -277,7 +256,12 @@ class WorkoutService : Service() {
         session.estimatedEnd(active.pace.value, now)?.let { b.setSubText("Done ~" + it.formatDate("h:mm a")) }
 
         val timer = session.setTimer
-        if (timer != null) {
+        if (session.isPaused) {
+            b.setContentTitle("Workout paused")
+                .setContentText("${session.name} · ${formatClock(session.elapsedMillis(now) / 1000)}")
+                .setUsesChronometer(false).setShowWhen(false)
+                .addAction(action("Resume workout", ACTION_RESUME_WORKOUT, 9))
+        } else if (timer != null) {
             val goal = timer.targetSeconds?.let { " · goal ${formatClock(it.toLong())}" } ?: ""
             b.setContentText(setTimerName(timer) + goal)
             if (timer.paused) {
@@ -312,14 +296,16 @@ class WorkoutService : Service() {
         } else {
             b.setContentTitle(session.name)
                 .setContentText(next ?: "All sets done. Finish when you're ready")
-                .setWhen(session.startedAt)
+                .setWhen(now - session.elapsedMillis(now))
                 .setChronometerCountDown(false)
             if (next != null) b.addAction(action("Complete set", ACTION_COMPLETE, 4))
+            b.addAction(action("Pause workout", ACTION_PAUSE_WORKOUT, 8))
         }
         if (Build.VERSION.SDK_INT >= 36) {
             b.setRequestPromotedOngoing(true)
             // A running stopwatch shows its chronometer in the status chip; a paused one its time.
-            if (timer != null) { if (timer.paused) b.setShortCriticalText(formatClock(timer.elapsedMillis(now) / 1000)) }
+            if (session.isPaused) b.setShortCriticalText("Paused")
+            else if (timer != null) { if (timer.paused) b.setShortCriticalText(formatClock(timer.elapsedMillis(now) / 1000)) }
             else if (restEnds == null) b.setShortCriticalText(plural(session.exercises.sumOf { e -> e.sets.count { it.done } }, "set"))
         }
         return b.build()
@@ -338,6 +324,7 @@ class WorkoutService : Service() {
     )
 
     override fun onDestroy() {
+        chime.stop()
         releaseAwake()
         scope.cancel()
         super.onDestroy()
@@ -376,6 +363,8 @@ class WorkoutService : Service() {
         private const val ACTION_PAUSE = "pause"
         private const val ACTION_RESUME = "resume"
         private const val ACTION_DONE = "done"
+        private const val ACTION_PAUSE_WORKOUT = "pause_workout"
+        private const val ACTION_RESUME_WORKOUT = "resume_workout"
 
         fun start(context: Context) {
             runCatching { context.startForegroundService(Intent(context, WorkoutService::class.java)) }

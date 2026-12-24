@@ -120,7 +120,10 @@ import app.stronger.data.removeSection
 import app.stronger.data.renameSection
 import androidx.compose.material.icons.filled.ViewAgenda
 import app.stronger.data.doneSetCount
+import app.stronger.data.elapsedMillis
 import app.stronger.data.estimatedEnd
+import app.stronger.data.isPaused
+import app.stronger.data.pausedSince
 import app.stronger.data.replaceExercise
 import app.stronger.data.tracksEffort
 import app.stronger.data.updateSet
@@ -215,7 +218,7 @@ fun SessionEditorRoute(mode: EditorMode, nav: Nav) {
         LaunchedEffect(Unit) {
             if (Build.VERSION.SDK_INT >= 33) notifPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
-        if (settings.keepScreenOn) {
+        if (settings.keepScreenOn && session?.isPaused != true) {
             val view = LocalView.current
             DisposableEffect(Unit) {
                 view.keepScreenOn = true
@@ -330,7 +333,8 @@ fun SessionEditorScreen(
                 title = {
                     when (mode) {
                         EditorMode.Live -> Text(
-                            formatClock((now - session.startedAt) / 1000),
+                            formatClock(session.elapsedMillis(now) / 1000),
+                            color = if (session.isPaused) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.onSurface,
                             style = MaterialTheme.typography.titleLargeEmphasized.copy(fontFeatureSettings = "tnum"),
                         )
                         is EditorMode.Template -> Text(if (mode.id > 0) "Edit template" else "New template")
@@ -339,6 +343,9 @@ fun SessionEditorScreen(
                 },
                 actions = {
                     if (live) {
+                        IconButton(onClick = { if (session.isPaused) c.active.resume() else c.active.pause() }) {
+                            if (session.isPaused) Icon(Icons.Filled.PlayArrow, "Resume workout") else Icon(Icons.Filled.Pause, "Pause workout")
+                        }
                         IconButton(onClick = { timerSheet = true }) {
                             Icon(if (session.restEndsAt != null) Icons.Filled.Timer else Icons.Outlined.Timer, "Rest timer")
                         }
@@ -504,6 +511,16 @@ fun SessionEditorScreen(
             ) {
             SnackbarHost(snackbar)
             if (live) {
+                // Holds the pause while sliding away, so its clock doesn't jump.
+                var shownPause by remember { mutableStateOf(session.pausedSince) }
+                session.pausedSince?.let { shownPause = it }
+                AnimatedVisibility(
+                    session.isPaused,
+                    enter = slideInVertically { it } + fadeIn(),
+                    exit = slideOutVertically { it } + fadeOut(),
+                ) {
+                    shownPause?.let { PausedToolbar(it, now) }
+                }
                 AnimatedVisibility(
                     session.setTimer == null && session.restEndsAt != null && session.restEndsAt > now,
                     enter = slideInVertically { it } + fadeIn(),
@@ -515,7 +532,7 @@ fun SessionEditorScreen(
                 var shownTimer by remember { mutableStateOf(session.setTimer) }
                 session.setTimer?.let { shownTimer = it }
                 AnimatedVisibility(
-                    session.setTimer != null,
+                    session.setTimer != null && !session.isPaused,
                     enter = slideInVertically { it } + fadeIn(),
                     exit = slideOutVertically { it } + fadeOut(),
                 ) {
@@ -835,6 +852,33 @@ private fun SetTimerToolbar(timer: SetTimer, now: Long, title: String) {
                     },
                     style = MaterialTheme.typography.labelMedium,
                 )
+            }
+        }
+    }
+}
+
+/** Shown while the workout is paused: how long it's been, and the way back in. */
+@Composable
+private fun PausedToolbar(since: Long, now: Long) {
+    val active = LocalContext.current.container.active
+    Surface(
+        shape = MaterialTheme.shapes.extraLarge,
+        color = MaterialTheme.colorScheme.secondaryContainer,
+        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+        shadowElevation = 6.dp,
+        modifier = Modifier.padding(horizontal = 16.dp),
+    ) {
+        Row(Modifier.padding(start = 24.dp, end = 12.dp, top = 12.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.padding(end = 24.dp)) {
+                Text("Workout paused", style = MaterialTheme.typography.titleMediumEmphasized)
+                Text(
+                    "for ${formatClock(((now - since) / 1000).coerceAtLeast(0))}",
+                    style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
+                )
+            }
+            Button(onClick = { active.resume() }, shapes = ButtonDefaults.shapes()) {
+                Icon(Icons.Filled.PlayArrow, null, Modifier.size(18.dp))
+                Text(" Resume")
             }
         }
     }

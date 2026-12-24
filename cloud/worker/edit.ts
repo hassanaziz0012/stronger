@@ -38,7 +38,7 @@ export const KINDS: Record<string, Record<string, Kind>> = {
   },
   workouts: {
     id: 'int', name: 'text', notes: 'text', started_at: 'int', ended_at: 'int', template_id: 'int',
-    heart_rate_min: 'int', heart_rate_avg: 'int', heart_rate_max: 'int',
+    heart_rate_min: 'int', heart_rate_avg: 'int', heart_rate_max: 'int', paused_ms: 'int',
   },
   sets: {
     id: 'int', workout_id: 'int', exercise_id: 'int', exercise_index: 'int', set_index: 'int', type: SET_TYPES, weight_kg: 'real',
@@ -56,7 +56,7 @@ export const KINDS: Record<string, Record<string, Kind>> = {
 const DEFAULTS: Record<string, (now: number) => Record<string, unknown>> = {
   exercises: () => ({ notes: '', is_custom: 1, is_archived: 0 }),
   progressions: () => ({ notes: '', is_archived: 0 }),
-  workouts: () => ({ notes: '' }),
+  workouts: () => ({ notes: '', paused_ms: 0 }),
   // pr_mask: the phone works records out again when it applies the change.
   sets: () => ({ type: 'NORMAL', pr_mask: 0, exercise_note: '', pause_reps: '[]' }),
   templates: (now) => ({ notes: '', exercises: '[]', created_at: now, position: 0, is_pool: 0 }),

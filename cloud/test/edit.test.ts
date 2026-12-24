@@ -16,7 +16,7 @@ const exercise = (id: number, extra = {}) => ({
 });
 const workout = (id: number, startedAt: number, extra = {}) => ({
   id, name: `W ${id}`, notes: '', started_at: startedAt, ended_at: startedAt + 1000, template_id: null,
-  heart_rate_min: null, heart_rate_avg: null, heart_rate_max: null, ...extra,
+  heart_rate_min: null, heart_rate_avg: null, heart_rate_max: null, paused_ms: 0, ...extra,
 });
 const set = (id: number, workoutId: number, extra = {}) => ({
   id, workout_id: workoutId, exercise_id: 1, exercise_index: 0, set_index: id, type: 'NORMAL', weight_kg: 50, reps: 5, seconds: null,

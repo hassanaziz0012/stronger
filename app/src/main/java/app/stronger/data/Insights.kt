@@ -154,9 +154,9 @@ fun millisPerSet(workouts: List<WorkoutEntity>, setCounts: Map<Long, Int>, templ
     return pool.map { it.durationMillis / setCounts.getValue(it.id) }.median()
 }
 
-/** When a workout in progress should be done, at your usual pace for its remaining sets. */
+/** When a workout in progress should be done, at your usual pace for its remaining sets. Null while paused. */
 fun Session.estimatedEnd(millisPerSet: Long?, now: Long): Long? {
-    val pace = millisPerSet ?: return null
+    val pace = millisPerSet?.takeUnless { isPaused } ?: return null
     val left = exercises.sumOf { ex -> ex.sets.count { !it.done } }
     return if (left == 0) null else now + left * pace
 }

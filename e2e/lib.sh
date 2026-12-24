@@ -51,6 +51,7 @@ fresh_app() {
   [ -f "$apk" ] || die "APK not found: $apk (build it with ./gradlew assembleE2e)"
   adb_ uninstall "$APP_ID" >/dev/null 2>&1 || true
   adb_ install -r "$apk" >/dev/null || die "install failed: $apk"
+  case "${E2E_AOT:-}" in *app*) local t0=$SECONDS; adb_ shell cmd package compile -m speed -f "$APP_ID"; echo "compiled in $((SECONDS-t0))s" ;; esac
   grant_notifications
 }
 

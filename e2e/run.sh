@@ -73,6 +73,14 @@ warm_up() {
     tail -5 "$E2E_OUT/maestro-server.log"
     sleep 5
   done
+  case "${E2E_AOT:-}" in *sys*)
+    local p t0
+    for p in com.google.android.inputmethod.latin com.google.android.documentsui com.android.systemui; do
+      t0=$SECONDS; echo "$p: $(adb -s "$E2E_SERIAL" shell cmd package compile -m speed -f $p) $((SECONDS-t0))s"
+    done
+    adb -s "$E2E_SERIAL" shell am force-stop com.google.android.inputmethod.latin
+    ;;
+  esac
   # Android's file picker takes 6 s to come up the first time. It's no part of the app.
   adb -s "$E2E_SERIAL" shell am start -W -a android.intent.action.OPEN_DOCUMENT -c android.intent.category.OPENABLE -t '*/*' >/dev/null 2>&1 || true
   adb -s "$E2E_SERIAL" shell input keyevent KEYCODE_HOME >/dev/null 2>&1 || true

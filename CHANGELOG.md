@@ -2,6 +2,19 @@
 
 What changed in each release. `scripts/release.sh --publish` adds a section here and puts the same notes in the GitHub release, which the app's Settings > Changelog shows.
 
+## 1.0.12 (2026-12-25)
+
+- Set timer: open it full screen for a big clock inside a ring that fills towards your goal
+- Finishing a workout spread evenly over six or more body parts no longer crashes
+- Connecting to cloud sync warns you before replacing a cloud copy that has more workouts than this phone
+- Weight and body fat from your scale are no longer lost after restoring a backup on a new phone
+- Sleep recorded by two apps on the same night counts once
+- Unsaved changes to a template or past workout come back if Android closes the app
+- "Sync now" works straight away after a failed sync
+- Replacing an exercise no longer keeps the old one's goals
+- Templates added by Claude no longer show up empty
+- Better exercise guesses, screen reader support, and many small fixes
+
 ## 1.0.11 (2026-12-24)
 
 - Count plates on machines with no weights written on them. Choose "Count plates" in the exercise's menu, name the machine once, then log "7 plates × 10". Records, targets and progress are kept per machine, apart from your sets in kg.

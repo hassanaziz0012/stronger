@@ -1,4 +1,4 @@
-# Restores the seed on the phone, then connects Settings > Cloud sync to a server.
+# Connects Settings > Cloud sync to a server.
 # env:
 #   SERVER_URL  e.g. http://10.0.2.2:8787 (the e2e build allows plain http to 10.0.2.2 only)
 #   SYNC_TOKEN  the Worker's sync token

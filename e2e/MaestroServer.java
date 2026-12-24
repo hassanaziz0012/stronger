@@ -104,12 +104,6 @@ public class MaestroServer {
 
             @Override
             public Object invoke(Object proxy, Method method, Object[] a) throws Throwable {
-                long t0 = System.nanoTime();
-                try { return invoke2(proxy, method, a); } finally {
-                    System.err.printf("TIME %s %d%n", method.getName(), (System.nanoTime() - t0) / 1000000);
-                }
-            }
-            Object invoke2(Object proxy, Method method, Object[] a) throws Throwable {
                 String name = method.getName();
                 if (name.equals("tap")) {
                     tapped = (Point) a[0];
@@ -120,7 +114,7 @@ public class MaestroServer {
                 if (name.startsWith("waitForAppToSettle")) {
                     aimed = a[1] != null; // only the wait before a tap names the app
                     landed = justTapped;
-                    if (justTapped) { trace(); long t = System.nanoTime(); waitForChange(); System.err.printf("TIME change %d%n", (System.nanoTime() - t) / 1000000); }
+                    if (justTapped) waitForChange();
                     justTapped = false;
                     a[1] = null; // (screen, app id, timeout): without an app id it compares screens
                 }
@@ -150,18 +144,6 @@ public class MaestroServer {
                 }
             }
 
-            static void flat(TreeNode n, List<String> out) { out.add(n.getAttributes().toString()); for (TreeNode c : n.getChildren()) flat(c, out); }
-            void trace() throws Exception {
-                long t0 = System.nanoTime(); List<String> prev = new ArrayList<>(); if (screen != null) flat(screen, prev); int same = 0;
-                for (int i = 0; i < 40 && same < 3; i++) {
-                    long r0 = System.nanoTime(); List<String> now = new ArrayList<>(); flat(android.contentDescriptor(false), now); long r1 = System.nanoTime();
-                    List<String> d = new ArrayList<>(now); d.removeAll(prev); List<String> g = new ArrayList<>(prev); g.removeAll(now);
-                    same = d.isEmpty() && g.isEmpty() ? same + 1 : 0;
-                    System.err.printf("SETTLE read %d at %d (%dms) +%d -%d %s | %s%n", i, (r1 - t0) / 1000000, (r1 - r0) / 1000000, d.size(), g.size(), d.isEmpty() ? "" : brief(d.get(0)), g.isEmpty() ? "" : brief(g.get(0)));
-                    prev = now;
-                }
-            }
-            static String brief(String a) { StringBuilder b = new StringBuilder(); for (String k : new String[] {"text", "accessibilityText", "bounds", "resource-id", "focused", "checked"}) { Matcher m = Pattern.compile("\\b" + k + "=([^=]*)(, |}$)").matcher(a); if (m.find()) b.append(m.group(1)).append(' '); } return b.toString(); }
             void waitForChange() throws InterruptedException {
                 for (long end = System.currentTimeMillis() + 500; System.currentTimeMillis() < end; Thread.sleep(30)) {
                     if (!android.contentDescriptor(false).equals(screen)) return;

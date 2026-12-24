@@ -2,6 +2,12 @@
 
 What changed in each release. `scripts/release.sh --publish` adds a section here and puts the same notes in the GitHub release, which the app's Settings > Changelog shows.
 
+## 1.0.13 (2026-12-24)
+
+- Dark mode is properly dark again: the full-screen set timer no longer turns pale pink
+- Cards, badges and buttons that came out too light in dark mode, depending on your wallpaper, are darker too
+- On the full-screen timer in dark mode, the "last time" mark stays visible after you pass it
+
 ## 1.0.12 (2026-12-25)
 
 - Set timer: open it full screen for a big clock inside a ring that fills towards your goal

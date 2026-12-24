@@ -262,7 +262,7 @@ jobs:
           RELEASE: ${{ inputs.release }}
         run: e2e/run.sh $TESTS
       - name: Upload what failed
-        if: failure()
+        if: always() # TEMP
         uses: actions/upload-artifact@v4
         with:
           name: e2e-out-p${{ matrix.p }}-s${{ matrix.shard }}

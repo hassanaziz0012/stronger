@@ -27,7 +27,7 @@ server_no_trophy() { [ "$(server_set_pr "$NAME")" = 0 ]; }
 server_count_is() { [ "$(server_count "$1")" = "$2" ]; }
 
 worker_start || exit 1
-put_seed cloud_small
+load_seed cloud_small
 
 # 1. Connect.
 flow "$SH/cloud-connect.yaml" -e SERVER_URL="$E2E_WORKER_PHONE_URL" -e SYNC_TOKEN="$E2E_SYNC_TOKEN"

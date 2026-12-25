@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Ship the current branch: check, push, open a PR against the default branch, wait for GitHub's
-# checks (unit, end-to-end and cloud tests, about 15-20 minutes), squash-merge it.
+# checks (unit, end-to-end and cloud tests, about 5 minutes), squash-merge it.
 #
 #   scripts/ship.sh "Title" ["Body"]    commit your work first; run from a feature branch
 #   scripts/ship.sh --no-check "Title"  skip scripts/check.sh (when it just ran)
@@ -56,7 +56,7 @@ if [ "$wait" = 1 ]; then
     echo "waiting for the checks: https://github.com/$repo/actions/runs/$run"
     failures=0
     while :; do
-        # One failed request must not end a 20-minute wait; ten in a row do.
+        # One failed request must not end the wait; ten in a row do.
         if state=$(gh api "repos/$repo/actions/runs/$run" --jq '.status + " " + (.conclusion // "")'); then
             failures=0
             case "$state" in
@@ -67,7 +67,7 @@ if [ "$wait" = 1 ]; then
             failures=$((failures + 1))
             [ "$failures" -lt 10 ] || { echo "can't reach GitHub to follow run $run; not merging" >&2; exit 1; }
         fi
-        sleep 30
+        sleep 10
     done
 fi
 # sha: refuse if someone pushed to the branch after the checks.

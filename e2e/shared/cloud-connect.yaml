@@ -1,14 +1,13 @@
-# Restores the seed on the phone, then connects Settings > Cloud sync to a server.
+# Connects Settings > Cloud sync to a server.
 # env:
 #   SERVER_URL  e.g. http://10.0.2.2:8787 (the e2e build allows plain http to 10.0.2.2 only)
 #   SYNC_TOKEN  the Worker's sync token
-# Needs the seed file on the phone (run.sh or put_seed). Starts from a fresh install; launches the app.
+# Needs the seed in the app (load_seed). Launches the app.
 # Ends on the Cloud sync screen once the first upload has finished ("Synced just now").
 appId: ${APP_ID}
 ---
 - runFlow: launch.yaml
-- runFlow: restore-seed.yaml
-# restore-seed.yaml ends on Settings.
+- runFlow: go-to-settings.yaml
 - scrollUntilVisible:
     element: "Cloud sync"
     direction: DOWN

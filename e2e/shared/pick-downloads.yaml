@@ -1,25 +1,25 @@
 # In Android's file picker, goes to Downloads through the roots drawer. Nothing to pass.
 # The picker opens on Recent. A tap while the drawer is still sliding in lands beside "Downloads"
 # and closes it again, so this goes round until the Downloads folder is really open.
+# (Not `repeat: while: notVisible`: that takes 7 s to notice that it's done.)
 appId: ${APP_ID}
 ---
 - extendedWaitUntil:
     visible: "Show roots"
     timeout: 30000
-- repeat:
-    times: 5
-    while:
-      notVisible: "Files in Downloads"
+- retry:
+    maxRetries: 3
     commands:
       - tapOn:
           text: "Show roots"
           optional: true
       - waitForAnimationToEnd:
           timeout: 2000
+      # The drawer's entry. When the picker opens in Downloads, that is its title too.
       - tapOn:
+          id: "android:id/title"
           text: "Downloads"
           optional: true
       - extendedWaitUntil:
           visible: "Files in Downloads"
           timeout: 4000
-          optional: true

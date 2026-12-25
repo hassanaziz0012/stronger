@@ -1,5 +1,5 @@
 # 10. Rest timer and lock-screen buttons.
-# Default rest is 60 s and last time was 3 x 60 kg x 8. Tick set 1, open the notification shade:
+# Default rest is 30 s and last time was 3 x 60 kg x 8. Tick set 1, open the notification shade:
 # "Resting". +15s adds time, Skip ends the rest, "Complete set" ticks set 2 in the app, a rest left
 # to run out gives "Rest over", and finishing takes the notification away.
 BENCH='Bench Press \(Barbell\)'
@@ -41,8 +41,8 @@ tap_action() {
 }
 ours() { adb_ shell dumpsys notification --noredact | grep -c "NotificationRecord(.*pkg=$APP_ID " || true; }
 
-put_seed rest-timer
-flow "$S/restore-and-go-home.yaml"
+load_seed rest-timer
+flow "$S/launch.yaml"
 flow "$S/start-empty.yaml"
 flow "$S/add-exercise.yaml" -e "EXERCISE=$BENCH" -e "SEARCH=Bench Press"
 flow "$S/add-set.yaml" -e "EXERCISE=$BENCH" -e SET=2

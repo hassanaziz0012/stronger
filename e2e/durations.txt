@@ -1,24 +1,24 @@
 # Seconds each phone test takes on GitHub (test number, seconds). The E2E workflow uses these to give
 # every emulator about the same amount of work. Rough is fine; a test that's missing counts as 200.
 # Fresh numbers are in the summary table of any E2E run.
-01 135
-02 190
-03 185
-04 255
-05 200
-06 125
-07 295
-08 240
-09 285
-10 265
-11 235
-12 125
-13 85
-14 160
-15 185
-16 165
-17 135
-18 65
-19 160
-20 295
-25 355
+01 53
+02 72
+03 95
+04 132
+05 98
+06 52
+07 132
+08 112
+09 100
+10 68
+11 47
+12 58
+13 29
+14 97
+15 116
+16 76
+17 56
+18 30
+19 78
+20 97
+25 115

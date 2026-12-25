@@ -1,4 +1,8 @@
 import java.util.Properties
+import java.util.zip.ZipEntry
+import java.util.zip.ZipFile
+import java.util.zip.ZipInputStream
+import java.util.zip.ZipOutputStream
 
 plugins {
     alias(libs.plugins.android.application)
@@ -87,7 +91,44 @@ kotlin {
     }
 }
 
+// -PslimIcons (the GitHub workflows): only the icons the code imports, out of the 11,000 classes of
+// material-icons-extended, which R8 would otherwise read just to throw away. The APK comes out the same.
+// Import each icon by name: this finds them by their import lines.
+@CacheableTask
+abstract class SlimIcons : DefaultTask() {
+    @get:InputFiles @get:PathSensitive(PathSensitivity.NONE) abstract val aar: ConfigurableFileCollection
+    @get:InputFiles @get:PathSensitive(PathSensitivity.NONE) abstract val sources: ConfigurableFileCollection
+    @get:OutputFile abstract val jar: RegularFileProperty
+
+    @TaskAction
+    fun run() {
+        // import androidx.compose.material.icons.filled.Add -> androidx/compose/material/icons/filled/AddKt.class
+        val import = Regex("^import (androidx\\.compose\\.material\\.icons\\.\\S+)", RegexOption.MULTILINE)
+        val wanted = sources.files.flatMap { f -> import.findAll(f.readText()).map { it.groupValues[1].replace('.', '/') + "Kt.class" } }.toSet()
+        ZipFile(aar.singleFile).use { zip ->
+            ZipInputStream(zip.getInputStream(zip.getEntry("classes.jar"))).use { classes ->
+                ZipOutputStream(jar.get().asFile.outputStream()).use { out ->
+                    for (entry in generateSequence { classes.nextEntry }) {
+                        if (entry.name !in wanted && !entry.name.endsWith(".kotlin_module")) continue
+                        out.putNextEntry(ZipEntry(entry.name).apply { time = 0 })
+                        classes.copyTo(out)
+                    }
+                }
+            }
+        }
+    }
+}
+
+val iconsAar = configurations.create("iconsAar")
+val slimIcons = tasks.register<SlimIcons>("slimIcons") {
+    aar.from(iconsAar)
+    sources.from(fileTree("src") { include("**/*.kt") })
+    jar = layout.buildDirectory.file("slim-icons/icons.jar")
+}
+
 dependencies {
+    iconsAar(platform(libs.androidx.compose.bom))
+    iconsAar("androidx.compose.material:material-icons-extended-android@aar")
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.lifecycle.runtime.compose)
@@ -98,7 +139,12 @@ dependencies {
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.compose.ui)
     implementation(libs.androidx.compose.material3)
-    implementation(libs.androidx.compose.material.icons.extended)
+    if (providers.gradleProperty("slimIcons").isPresent) {
+        implementation(libs.androidx.compose.material.icons.core)
+        implementation(files(slimIcons.flatMap { it.jar }))
+    } else {
+        implementation(libs.androidx.compose.material.icons.extended)
+    }
     debugImplementation(libs.androidx.compose.ui.tooling)
 
     implementation(libs.androidx.room.runtime)
@@ -121,6 +167,8 @@ dependencies {
 
 // Robolectric downloads its android-all jar from Maven Central, which rate-limits cloud IPs (429).
 tasks.withType<Test>().configureEach {
+    // -PtestForks=3 (the GitHub workflows): that many test classes at a time, each in its own JVM.
+    providers.gradleProperty("testForks").orNull?.let { maxParallelForks = it.toInt() }
     systemProperty(
         "robolectric.dependency.repo.url",
         "https://maven-central.storage-download.googleapis.com/maven2/",

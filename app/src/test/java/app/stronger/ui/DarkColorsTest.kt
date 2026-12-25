@@ -26,7 +26,6 @@ import com.github.takahirom.roborazzi.RoborazziOptions
 import com.github.takahirom.roborazzi.RoborazziTaskType
 import com.github.takahirom.roborazzi.captureScreenRoboImage
 import java.io.File
-import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -94,7 +93,7 @@ class DarkColorsTest : AppUi() {
         offline()
         compose.mainClock.autoAdvance = false
         settle()
-        val id = runBlocking { c.repo.insertExercise(ExerciseEntity(name = "Front Lever", bodyPart = BodyPart.CORE, equipment = Equipment.DURATION)) }
+        val id = await { c.repo.insertExercise(ExerciseEntity(name = "Front Lever", bodyPart = BodyPart.CORE, equipment = Equipment.DURATION)) }
         c.active.start(
             Session(name = "Core", exercises = listOf(SessionExercise(key = 1, exerciseId = id, sets = List(3) { SessionSet(key = it + 2L, seconds = 30, done = it == 0) }))),
         )

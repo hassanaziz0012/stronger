@@ -19,7 +19,6 @@ import com.github.takahirom.roborazzi.RoborazziOptions
 import com.github.takahirom.roborazzi.RoborazziTaskType
 import com.github.takahirom.roborazzi.captureScreenRoboImage
 import java.io.File
-import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -82,7 +81,7 @@ class TimerFocusTest : AppUi() {
         offline()
         compose.mainClock.autoAdvance = false
         settle()
-        val id = runBlocking { c.repo.insertExercise(ExerciseEntity(name = "Side Plank", bodyPart = BodyPart.CORE, equipment = Equipment.DURATION)) }
+        val id = await { c.repo.insertExercise(ExerciseEntity(name = "Side Plank", bodyPart = BodyPart.CORE, equipment = Equipment.DURATION)) }
         c.active.start(
             Session(name = "Core", exercises = listOf(SessionExercise(key = 1, exerciseId = id, sets = listOf(
                 SessionSet(key = 2, seconds = 60, done = true), SessionSet(key = 3, seconds = 60), SessionSet(key = 4, seconds = 60),

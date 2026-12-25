@@ -1,5 +1,6 @@
 package app.stronger
 
+import android.app.Application
 import android.content.Context
 import android.media.AudioManager
 import android.media.MediaPlayer
@@ -23,7 +24,8 @@ import org.robolectric.shadows.util.DataSource
 /** Music is lowered while [Chime] holds the audio focus, so every way a sound can end has to give it back. */
 @RunWith(RobolectricTestRunner::class)
 // SDK 35 like Screenshot, which runs next: loading Robolectric's native code for 34 first makes its 35 fail.
-@Config(sdk = [35])
+// Without the app itself: its startup would still be saving settings when a test here ends (see AppUi.letSettingsBeSaved).
+@Config(sdk = [35], application = Application::class)
 class ChimeTest {
     private val context = ApplicationProvider.getApplicationContext<Context>()
     private val audio = shadowOf(context.getSystemService(AudioManager::class.java))

@@ -16,7 +16,7 @@ sync_failed() { [ "$(proxy_stat failed)" -ge 1 ]; }
 
 worker_start || exit 1
 proxy_start || exit 1
-put_seed cloud_small
+load_seed cloud_small
 
 flow "$SH/cloud-connect.yaml" -e SERVER_URL="$E2E_PROXY_PHONE_URL" -e SYNC_TOKEN="$E2E_SYNC_TOKEN"
 wait_until 60 server_count_is 'Earlier bench' 1 || fail "the first sync never reached the server"

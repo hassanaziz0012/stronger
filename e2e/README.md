@@ -10,7 +10,8 @@ is [`E2E_tests.md`](../E2E_tests.md).
   `05 13`), set `repeat` to run the whole selection several times. Leave `tests` empty for every
   test except 23 and 24. The workflow also runs on every pull request, on pushes to `master` and
   before a release. Test 23 runs after a release is published and test 24 every night.
-  The tests are spread over up to 12 emulators by the times in `durations.txt`. A push to `master`
+  The tests are spread over up to 15 emulators by the times in `durations.txt`, which boot while the
+  APKs are still building. A push to `master`
   with exactly the files its pull request passed with isn't tested again (nor is the release commit on top). The phone tests
   run only when something changed that goes into the app or into them: `app/`, `gradle/` and the root
   Gradle files, or `e2e/` (not this file). Changes to scripts, documents, workflows or the Worker
@@ -25,15 +26,32 @@ is [`E2E_tests.md`](../E2E_tests.md).
   e2e/run.sh               # everything present, except 23 and 24
   ```
 
-  Needs `adb`, `maestro` (2.14.0 on CI), `python3` and `curl` on `PATH`. `E2E_APK`, `E2E_SERIAL` and `E2E_OUT` (default `e2e/out`) are overridable.
+  Needs `adb`, `maestro` (2.14.0 on CI), `java` (17+), `python3` and `curl` on `PATH`. `E2E_APK`, `E2E_SERIAL` and `E2E_OUT` (default `e2e/out`) are overridable.
 
 Each test gets a fresh install of `app.stronger.e2e`, the notification permission granted, its
 logcat cleared, then runs. It fails on a Maestro failure **or** a crash/ANR naming the app in
 logcat. Nothing is retried. On failure `$E2E_OUT/NN/` holds `run.log`, `junit.xml`, `screen.png`,
 `logcat.txt`, `hierarchy.txt` (one line per node with text, description or id, plus bounds and
 enabled/checked/selected: that is how to see the screen when reading a failure) and Maestro's
-`maestro/` debug output. Every test also writes `$E2E_OUT/NN/junit.xml`, and the summary table is
+output for each flow in `maestro/` (`commands.json` says how long each step took). Every test also writes `$E2E_OUT/NN/junit.xml`, and the summary table is
 printed and appended to the job summary.
+
+## How it stays fast
+
+The whole run is meant to finish in 5 minutes. What that rests on, so a change doesn't undo it:
+
+- The phone jobs don't wait for the build: `ci-phone.sh` boots the emulator, `run.sh` warms Maestro up,
+  and only then does `ci-wait-for-apks.sh` wait for the APKs.
+- One Maestro stays open for the whole run (`MaestroServer.java`). A new `maestro test` or
+  `maestro hierarchy` for every step cost 5 to 15 s each. It runs the same flow files with Maestro's
+  own code; its header comment says what differs.
+- The APK builds reuse the compile state of the last one (`.github/actions/build-apk`), which
+  `warm-caches.yml` keeps up to date on `master`.
+- A test starts with its data loaded (`load_seed`), not restored by tapping.
+- No flow waits for something that isn't coming. `when: visible:`, `optional: true` and
+  `repeat: while: notVisible:` all take 7 s to decide that something isn't there, so use them only
+  where it usually is.
+- `durations.txt` is up to date. The run is as long as its slowest shard.
 
 ## Layout
 
@@ -42,6 +60,10 @@ e2e/
   run.sh      the runner (device guard, fresh install, logcat, JUnit, artifacts, summary)
   lib.sh      adb_, fresh_app, put_seed, flow, worker_start/stop, api, wait_until, expect_*
   lib-cloud.sh   helpers for the cloud sync tests (9, 20, 25): connect the app, read the server
+  MaestroServer.java, maestro.py   the one Maestro of a run, and how lib.sh talks to it
+  ci-phone.sh            gets a GitHub runner's emulator, Maestro and Worker ready
+  ci-wait-for-apks.sh    waits for the APKs the other jobs build
+  already-tested.sh      which jobs of a run have nothing to do
   proxy.py    stands between the phone and the Worker and fails sync uploads on demand
   shared/     the repeated steps, as sub-flows
   flows/      NN-name.yaml (Maestro) and optionally NN-name.sh
@@ -55,9 +77,8 @@ e2e/
 1. Add `e2e/flows/NN-name.yaml`. If it needs the host, add `e2e/flows/NN-name.sh` instead; it is
    sourced by `run.sh` with `lib.sh` already loaded, and running under `set -e`.
 2. If it needs seeded history, put `# seed: <scenario>` in the YAML header (the first lines,
-   before `---`). `run.sh` runs `python3 e2e/seed.py <scenario>` and pushes the file to
-   `/sdcard/Download/stronger-seed.json` before the flow. The flow then does
-   `runFlow: ../shared/restore-seed.yaml`.
+   before `---`): the app then starts with that scenario of `e2e/seed.py` in it. A `.sh` test
+   calls `load_seed <scenario>` instead.
 3. Prefer the shared flows below. Use `extendedWaitUntil` on specific text instead of sleeps:
    the app has endless clocks, so `waitForAnimationToEnd` never returns.
 4. Add its time to `durations.txt` once it has run on GitHub.
@@ -103,8 +124,12 @@ For `.sh` tests (all shell helpers run against `adb -s "$E2E_SERIAL"` only):
 - `adb_ ...` — adb with the emulator serial.
 - `fresh_app` / `app_clear` — uninstall+install `app.stronger.e2e` (or wipe its data), grant
   `POST_NOTIFICATIONS`.
-- `put_seed <scenario>` — generate a seed and push it to `/sdcard/Download/stronger-seed.json`.
-- `flow <file> [-e K=V ...]` — run a Maestro flow (always passes `-e APP_ID=...`).
+- `load_seed <scenario>` — generate a seed and put it in the app, through a door only the e2e build
+  has (`app/src/e2e`). It ends in the same restore code as Settings → *Restore a backup*, whose
+  screens tests 7 and 8 go through.
+- `put_seed <scenario>` — only push the seed to `/sdcard/Download/stronger-seed.json`, for
+  `shared/restore-seed.yaml` to restore through the screens.
+- `flow <file> [-e K=V ...]` — run a Maestro flow (always passes `APP_ID`).
 - `worker_start` / `worker_stop` — run the real Worker from `cloud/` locally on port 8787 with
   made-up tokens (`e2e-sync-token`, `e2e-edit-token`, `e2e-read-token`), a fresh `--persist-to`
   temp dir and `wrangler d1 migrations apply stronger --local`. The phone reaches it at

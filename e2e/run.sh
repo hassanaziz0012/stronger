@@ -6,7 +6,7 @@
 #   e2e/run.sh 01 05 13     # several
 #
 # Needs: adb on PATH with one emulator-* device (or E2E_SERIAL set), the e2e APK
-# (app/build/outputs/apk/e2e/app-e2e.apk, or E2E_APK), maestro on PATH, python3, curl.
+# (app/build/outputs/apk/e2e/app-e2e.apk, or E2E_APK), maestro on PATH, java 17+, python3, curl.
 # It refuses to run against anything that is not an emulator: the Pixel holds real data.
 #
 # Writes $E2E_OUT/NN/run.log, junit.xml and (on failure) screen.png, hierarchy.txt, logcat.txt
@@ -27,7 +27,7 @@ esac
 
 die() { echo "e2e: $*" >&2; exit 1; }
 
-for tool in adb python3 curl; do
+for tool in adb java python3 curl; do
   command -v "$tool" >/dev/null || die "$tool is not on PATH"
 done
 
@@ -65,12 +65,12 @@ warm_up() {
   dir=$(mktemp -d)
   printf 'appId: com.android.settings\n---\n- launchApp\n' > "$dir/warm-up.yaml"
   for n in 1 2 3 4; do
-    if timeout 120 maestro --device "$E2E_SERIAL" test "$dir/warm-up.yaml" > "$dir/log" 2>&1; then
+    if maestro_start && maestro_ flow "$dir/warm-up.yaml" "$dir/out"; then
       echo "e2e: Maestro is ready (try $n)"
       break
     fi
     echo "e2e: Maestro isn't ready yet (try $n)"
-    tail -5 "$dir/log"
+    tail -5 "$E2E_OUT/maestro-server.log"
     sleep 5
   done
   adb -s "$E2E_SERIAL" shell am force-stop com.android.settings >/dev/null 2>&1 || true
@@ -158,6 +158,12 @@ run_one() {
   seed=$(sed -n 's/^# *seed: *//p' "$yaml" 2>/dev/null | head -1 | tr -d '\r')
   [ "$seed" = "none" ] && seed=""
 
+  # Between tests only: a Maestro that dies during a test fails that test.
+  if ! maestro_ready; then
+    echo "e2e: Maestro stopped after the last test; starting it again"
+    maestro_start || true
+  fi
+
   echo "::group::e2e $id - $name"
   started=$(date +%s)
   (
@@ -170,11 +176,10 @@ run_one() {
     adb_ shell cmd statusbar collapse >/dev/null 2>&1 || true
     adb_ shell input keyevent KEYCODE_HOME >/dev/null 2>&1 || true
     adb_ uninstall app.stronger >/dev/null 2>&1 || true # tests 8 and 23
-    fresh_app
+    [ "$id" = 23 ] || fresh_app # 23 has only published releases
     logcat_clear
     if [ -n "$seed" ]; then
-      put_seed "$seed"
-      echo "seed: $seed -> $SEED_DEVICE_PATH"
+      load_seed "$seed"
     fi
     if [ -n "$sh" ]; then
       echo "+ $sh"
@@ -224,7 +229,12 @@ run_one() {
   return 0
 }
 
+trap maestro_stop EXIT
 warm_up
+# On GitHub the emulator starts while the APKs are still being built.
+if [ -n "${E2E_WAIT_FOR:-}" ]; then
+  "$E2E_WAIT_FOR" "${ids[@]}" || die "no APKs to test"
+fi
 
 failed=0
 # Not `run_one ... || ...`: that would switch `set -e` off inside the test, so a failed step in a

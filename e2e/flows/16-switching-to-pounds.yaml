@@ -9,7 +9,7 @@
 appId: ${APP_ID}
 ---
 - runFlow: ../shared/launch.yaml
-- runFlow: ../shared/restore-seed.yaml
+- runFlow: ../shared/go-to-settings.yaml
 - scrollUntilVisible:
     element: "lbs"
     direction: UP

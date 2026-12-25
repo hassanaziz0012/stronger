@@ -12,6 +12,9 @@ cd "$(dirname "$0")/.."
 
 say() { echo "$*" >&2; [ -z "${GITHUB_STEP_SUMMARY:-}" ] || echo "$*" >> "$GITHUB_STEP_SUMMARY"; }
 
+# The jobs that ask must get the same answer, so one failed request mustn't change it.
+api() { gh api "$@" || { sleep 3; gh api "$@"; } || { sleep 10; gh api "$@"; }; }
+
 [ "${FULL:-}" = true ] && exit 0
 if [ "$GITHUB_EVENT_NAME" = push ]; then
   commit=$(git rev-parse HEAD)
@@ -22,9 +25,9 @@ if [ "$GITHUB_EVENT_NAME" = push ]; then
     commit=$(git rev-parse HEAD^1)
   fi
   tree=$(git rev-parse "$commit^{tree}")
-  for head in $(gh api "repos/$GITHUB_REPOSITORY/commits/$commit/pulls" --jq '.[] | select(.merged_at != null) | .head.sha' || true); do
-    [ "$(gh api "repos/$GITHUB_REPOSITORY/git/commits/$head" --jq .tree.sha || true)" = "$tree" ] || continue
-    run=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/e2e.yml/runs?head_sha=$head&event=pull_request&status=success" --jq '.workflow_runs[0].html_url // empty' || true)
+  for head in $(api "repos/$GITHUB_REPOSITORY/commits/$commit/pulls" --jq '.[] | select(.merged_at != null) | .head.sha' || true); do
+    [ "$(api "repos/$GITHUB_REPOSITORY/git/commits/$head" --jq .tree.sha || true)" = "$tree" ] || continue
+    run=$(api "repos/$GITHUB_REPOSITORY/actions/workflows/e2e.yml/runs?head_sha=$head&event=pull_request&status=success" --jq '.workflow_runs[0].html_url // empty' || true)
     if [ -n "$run" ]; then
       echo "tested=true"
       say "Exactly these files already passed in $run"

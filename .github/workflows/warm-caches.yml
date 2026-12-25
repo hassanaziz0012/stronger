@@ -6,8 +6,11 @@ name: Warm caches
 
 on:
   push:
-    branches: [master]
+    branches: [master, claude/fast-ci] # TEMP: claude/fast-ci
     paths: ['app/**', 'gradle/**', 'gradle.properties', 'settings.gradle.kts', 'build.gradle.kts', '.github/actions/build-apk/**', '.github/workflows/warm-caches.yml']
+  schedule:
+    - cron: '37 20 * * *' # GitHub drops a cache nobody used for a week
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -29,3 +32,28 @@ jobs:
       - uses: ./.github/actions/build-apk
         with:
           variant: ${{ matrix.variant }}
+
+  # Never replaced while the key stays the same, so every run gets the same emulator. To move to a newer one,
+  # raise the number here and in e2e.yml.
+  emulator:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache/restore@v4
+        id: cache
+        with:
+          path: |
+            /usr/local/lib/android/sdk/emulator
+            /usr/local/lib/android/sdk/system-images/android-35
+          key: emulator-api35-google_apis-1
+          lookup-only: true
+      - if: steps.cache.outputs.cache-hit != 'true'
+        run: e2e/ci-phone.sh --install
+      - if: steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            /usr/local/lib/android/sdk/emulator
+            /usr/local/lib/android/sdk/system-images/android-35
+          key: emulator-api35-google_apis-1

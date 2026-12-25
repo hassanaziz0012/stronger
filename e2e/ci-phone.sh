@@ -2,6 +2,7 @@
 # Gets a GitHub runner ready for run.sh: the emulator booted, Maestro and (for the cloud tests) the
 # Worker's dependencies installed, all at the same time. Only for GitHub's runners.
 #   e2e/ci-phone.sh <test number...>      needs MAESTRO_VERSION
+#   e2e/ci-phone.sh --install             only the emulator and its system image, for e2e.yml to cache
 # API 35, since the API 36 google_apis image lacks Notification.Builder.setRequestPromotedOngoing,
 # which crashes the app on start.
 set -euo pipefail
@@ -13,17 +14,34 @@ sdk=$ANDROID_HOME
 image='system-images;android-35;google_apis;x86_64'
 tools=$(dirname "$(ls "$sdk"/cmdline-tools/*/bin/sdkmanager | sort -V | tail -1)")
 
+install() {
+  if [ -x "$sdk/emulator/emulator" ] && [ -f "$sdk/${image//;//}/system.img" ]; then
+    say "the emulator came from the cache"
+    return
+  fi
+  yes 2>/dev/null | "$tools/sdkmanager" --licenses >/dev/null || true
+  "$tools/sdkmanager" --install emulator "$image" >/dev/null
+  say "the emulator is installed"
+}
+if [ "${1:-}" = --install ]; then install; exit; fi
+
 maestro() {
   curl -fsSL --retry 3 -o "$RUNNER_TEMP/maestro.zip" "https://github.com/mobile-dev-inc/Maestro/releases/download/cli-$MAESTRO_VERSION/maestro.zip"
   unzip -q "$RUNNER_TEMP/maestro.zip" -d "$RUNNER_TEMP/maestro"
   rm "$RUNNER_TEMP/maestro.zip"
-  say "Maestro installed"
+  # maestro_start in lib.sh uses this instead of compiling it itself.
+  javac -proc:none -cp "$RUNNER_TEMP/maestro/maestro/lib/*" -d "$RUNNER_TEMP/maestro/server" e2e/MaestroServer.java
+  say "Maestro is installed"
 }
 
 # Tests 9, 20 and 25 run the real Worker locally (wrangler dev).
 worker() {
-  (cd cloud && npm ci --no-audit --no-fund --prefer-offline)
-  say "the Worker's dependencies installed"
+  cd cloud
+  npm ci --no-audit --no-fund --prefer-offline
+  # Its first start takes 10 s, later ones less.
+  npx --no-install wrangler --version
+  npx --no-install wrangler d1 migrations apply stronger --local --persist-to "$RUNNER_TEMP/wrangler" >/dev/null
+  say "the Worker's dependencies are installed"
 }
 
 emulator() {
@@ -31,9 +49,7 @@ emulator() {
   echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules >/dev/null
   sudo udevadm control --reload-rules
   sudo udevadm trigger --name-match=kvm
-  yes 2>/dev/null | "$tools/sdkmanager" --licenses >/dev/null || true
-  "$tools/sdkmanager" --install emulator platform-tools "$image" >/dev/null
-  say "system image installed"
+  install
   echo no | "$tools/avdmanager" create avd -n e2e -k "$image" -d pixel_7 >/dev/null
   # All the cores the runner has. The screen stays the real size: a smaller one saves only a few seconds a
   # test, and the status bar, fixed in pixels, then takes more room.
@@ -52,11 +68,11 @@ emulator() {
 
 export ANDROID_AVD_HOME=$HOME/.android/avd
 mkdir -p "$ANDROID_AVD_HOME"
-# As in emulator-runner, whose job this does: adb and the emulator aren't on the runner's PATH.
+# adb and the emulator aren't on the runner's PATH.
 { echo "$sdk/platform-tools"; echo "$RUNNER_TEMP/maestro/maestro/bin"; } >> "$GITHUB_PATH"
+echo "E2E_MAESTRO_CLASSES=$RUNNER_TEMP/maestro/server" >> "$GITHUB_ENV"
 
 maestro & jobs=($!)
 emulator & jobs+=($!)
 case " $* " in *" 09 "* | *" 20 "* | *" 25 "*) worker & jobs+=($!) ;; esac
-nohup vmstat -t 2 > "$RUNNER_TEMP/vmstat.log" 2>&1 & # TEMP
 for job in "${jobs[@]}"; do wait "$job"; done

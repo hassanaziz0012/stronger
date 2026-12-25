@@ -73,9 +73,6 @@ warm_up() {
     tail -5 "$E2E_OUT/maestro-server.log"
     sleep 5
   done
-  # Android's file picker takes 6 s to come up the first time. It's no part of the app.
-  adb -s "$E2E_SERIAL" shell am start -W -a android.intent.action.OPEN_DOCUMENT -c android.intent.category.OPENABLE -t '*/*' >/dev/null 2>&1 || true
-  adb -s "$E2E_SERIAL" shell input keyevent KEYCODE_HOME >/dev/null 2>&1 || true
   adb -s "$E2E_SERIAL" shell am force-stop com.android.settings >/dev/null 2>&1 || true
   rm -rf "$dir"
 }
@@ -234,8 +231,6 @@ run_one() {
 
 trap maestro_stop EXIT
 warm_up
-# The first start of wrangler (tests 9, 20 and 25) takes 10 s, later ones less.
-case " ${ids[*]} " in *" 09 "* | *" 20 "* | *" 25 "*) E2E_TEST_OUT="$E2E_OUT" worker_start && worker_stop || true ;; esac
 # On GitHub the emulator starts while the APKs are still being built.
 if [ -n "${E2E_WAIT_FOR:-}" ]; then
   "$E2E_WAIT_FOR" "${ids[@]}" || die "no APKs to test"

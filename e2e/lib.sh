@@ -199,7 +199,9 @@ maestro_start() {
   local home
   home=$(dirname "$(dirname "$(readlink -f "$(command -v maestro)")")")
   maestro_stop
-  java -cp "$home/lib/*" "$E2E_DIR/MaestroServer.java" "$E2E_SERIAL" "$E2E_MAESTRO_SOCKET" >> "$E2E_OUT/maestro-server.log" 2>&1 &
+  local server=("$home/lib/*" "$E2E_DIR/MaestroServer.java")
+  [ -z "${E2E_MAESTRO_CLASSES:-}" ] || server=("$E2E_MAESTRO_CLASSES:$home/lib/*" MaestroServer) # compiled already
+  java -cp "${server[@]}" "$E2E_SERIAL" "$E2E_MAESTRO_SOCKET" >> "$E2E_OUT/maestro-server.log" 2>&1 &
   echo $! > "$E2E_OUT/.maestro-pid"
   maestro_up() { maestro_ready || ! kill -0 "$(cat "$E2E_OUT/.maestro-pid")" 2>/dev/null; }
   wait_until 120 maestro_up && maestro_ready

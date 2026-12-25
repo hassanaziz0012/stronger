@@ -4,7 +4,7 @@
 # still building, and take them the moment they are there (e2e/ci-wait-for-apks.sh).
 #
 # - plan works out which tests exist, turns the `tests` input into a list and spreads it over at
-#   most 14 emulator shards of about equal length (each repeat is a separate full pass), using the
+#   most 15 emulator shards of about equal length (each repeat is a separate full pass), using the
 #   times in e2e/durations.txt. e2e/already-tested.sh leaves everything out when a push to master (or a
 #   release on top of it) has exactly the files its pull request already passed with, and the phone tests
 #   when nothing changed that goes into the app or those tests: app/, gradle/ and the root Gradle
@@ -12,13 +12,12 @@
 # - app builds the R8-shrunk e2e and release APKs, each on its own machine (.github/actions/build-apk,
 #   which also says what is cached). GitHub's machines differ a lot: the same build takes 2 minutes on one
 #   and 3 on another. So two of them build the e2e APK, and the phones take the first.
-# - lint runs the Android lint checks that belong to those builds.
 # - phone runs the shards on API 35 emulators (e2e/ci-phone.sh).
 # - unit runs the Kotlin unit tests.
-# - cloud runs cloud/e2e (tests 21 and 22) with no emulator.
+# - cloud runs cloud/e2e (tests 21 and 22) with no emulator, then the Android lint checks of those builds.
 # - e2e is the single status check to require for merges: red if anything above failed.
 #
-# A GitHub account gets 20 jobs at a time: 14 phones, 3 APKs, lint, unit and cloud. More shards
+# A GitHub account gets 20 jobs at a time: 15 phones, 3 APKs, unit and cloud. More shards
 # would wait for each other.
 #
 # Test 23 (the in-app updater) runs from release.yml after a release, test 24 nightly.
@@ -118,7 +117,7 @@ jobs:
           times = dict(l.split()[:2] for l in open("e2e/durations.txt") if l.strip() and not l.startswith("#"))
           cost = lambda t: int(times.get(t, 200))
           # Longest first, each to the shard with the least work so far.
-          parts = [[] for _ in range(min(14, len(wanted)))]
+          parts = [[] for _ in range(min(15, len(wanted)))]
           for t in sorted(wanted, key=cost, reverse=True):
               min(parts, key=lambda p: sum(map(cost, p))).append(t)
           shards = len(parts)
@@ -168,32 +167,6 @@ jobs:
           name: failed-${{ matrix.variant }}-${{ github.run_attempt }}-${{ matrix.copy }}
           path: ${{ runner.temp }}/failed
           retention-days: 1
-
-  # Part of assembleRelease and assembleE2e, but the phones needn't wait for it.
-  lint:
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 2
-      - name: See what's already tested
-        id: known
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: e2e/already-tested.sh >> "$GITHUB_OUTPUT"
-      - uses: actions/setup-java@v4
-        if: steps.known.outputs.tested != 'true' && steps.known.outputs.no_phone != 'true'
-        with:
-          distribution: temurin
-          java-version: '21'
-      - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
-        if: steps.known.outputs.tested != 'true' && steps.known.outputs.no_phone != 'true'
-      - name: Run Android lint's release checks
-        if: steps.known.outputs.tested != 'true' && steps.known.outputs.no_phone != 'true'
-        run: |
-          mkdir -p ~/.gradle/init.d && cp gradle/maven-mirror.init.gradle ~/.gradle/init.d/
-          ./gradlew lintVitalRelease lintVitalE2e -PslimIcons --no-daemon --no-configuration-cache -Dorg.gradle.workers.max=4 "-Dorg.gradle.jvmargs=-Xmx6g -XX:+UseParallelGC -XX:TieredStopAtLevel=1 -XX:ReservedCodeCacheSize=512m"
 
   phone:
     needs: plan
@@ -284,6 +257,7 @@ jobs:
           scripts/schema-guard.sh
 
   cloud:
+    name: cloud and lint
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -303,11 +277,25 @@ jobs:
           npm test
           npx playwright install --with-deps chromium
           npm run test:e2e
+      # Lint is part of assembleRelease and assembleE2e, but the phones needn't wait for it. It's in this job because
+      # this one is short, and a job of its own would take a phone's place.
+      - uses: actions/setup-java@v4
+        if: steps.known.outputs.tested != 'true' && steps.known.outputs.no_phone != 'true'
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
+        if: steps.known.outputs.tested != 'true' && steps.known.outputs.no_phone != 'true'
+      - name: Run Android lint's release checks
+        if: steps.known.outputs.tested != 'true' && steps.known.outputs.no_phone != 'true'
+        run: |
+          mkdir -p ~/.gradle/init.d && cp gradle/maven-mirror.init.gradle ~/.gradle/init.d/
+          ./gradlew lintVitalRelease lintVitalE2e -PslimIcons --no-daemon --no-configuration-cache -Dorg.gradle.workers.max=4 "-Dorg.gradle.jvmargs=-Xmx6g -XX:+UseParallelGC -XX:TieredStopAtLevel=1 -XX:ReservedCodeCacheSize=512m"
 
   e2e:
     name: e2e
     if: always()
-    needs: [plan, app, lint, phone, unit, cloud]
+    needs: [plan, app, phone, unit, cloud]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

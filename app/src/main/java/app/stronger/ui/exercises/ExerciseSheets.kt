@@ -352,6 +352,3 @@ fun ExerciseEditorSheet(
         }
     }
 }
-
-// TEMP: an app change, to time a build that has something to compile
-internal fun ciProbe(a: Int) = a * 7

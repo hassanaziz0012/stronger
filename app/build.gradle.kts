@@ -93,6 +93,7 @@ kotlin {
 
 // -PslimIcons (the GitHub workflows): only the icons the code imports, out of the 11,000 classes of
 // material-icons-extended, which R8 would otherwise read just to throw away. The APK comes out the same.
+// Import each icon by name: this finds them by their import lines.
 @CacheableTask
 abstract class SlimIcons : DefaultTask() {
     @get:InputFiles @get:PathSensitive(PathSensitivity.NONE) abstract val aar: ConfigurableFileCollection

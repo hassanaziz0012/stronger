@@ -176,7 +176,7 @@ run_one() {
     adb_ shell cmd statusbar collapse >/dev/null 2>&1 || true
     adb_ shell input keyevent KEYCODE_HOME >/dev/null 2>&1 || true
     adb_ uninstall app.stronger >/dev/null 2>&1 || true # tests 8 and 23
-    fresh_app
+    [ "$id" = 23 ] || fresh_app # 23 has only published releases
     logcat_clear
     if [ -n "$seed" ]; then
       load_seed "$seed"

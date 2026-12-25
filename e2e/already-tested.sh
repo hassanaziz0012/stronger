@@ -13,7 +13,11 @@ cd "$(dirname "$0")/.."
 say() { echo "$*" >&2; [ -z "${GITHUB_STEP_SUMMARY:-}" ] || echo "$*" >> "$GITHUB_STEP_SUMMARY"; }
 
 # The jobs that ask must get the same answer, so one failed request mustn't change it.
-api() { gh api "$@" || { sleep 3; gh api "$@"; } || { sleep 10; gh api "$@"; }; }
+api() {
+  local out wait
+  for wait in 0 3 10; do sleep "$wait"; out=$(gh api "$@") && { printf '%s\n' "$out"; return; }; done
+  return 1
+}
 
 [ "${FULL:-}" = true ] && exit 0
 if [ "$GITHUB_EVENT_NAME" = push ]; then

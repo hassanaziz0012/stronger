@@ -22,6 +22,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
+import org.junit.After
 import org.junit.Rule
 import org.robolectric.Shadows.shadowOf
 
@@ -37,10 +39,17 @@ abstract class AppUi {
     }
 
     /**
-     * Runs [block] on the main thread and waits for it, with that thread still doing its other work. Not runBlocking,
-     * which can wait forever: DataStore makes a change on the thread that asked for it, so while the app's startup is
-     * saving a setting from the main thread, blocking that thread blocks every later change too.
+     * Ends the app's own work with the test, letting a setting that is being saved finish. There is one DataStore for all
+     * the tests in a JVM, and it makes each change on the thread that asked for it. Robolectric empties the main thread's
+     * queue between tests: with a change of the app's startup still in there, every later change would wait for ever.
      */
+    @After fun letSettingsBeSaved() {
+        val c = ApplicationProvider.getApplicationContext<StrongerApp>().container
+        c.scope.cancel()
+        await { c.settings.update { it } }
+    }
+
+    /** Runs [block] on the main thread and waits for it, with that thread still doing its other work (runBlocking would stop that, see above). */
     protected fun <T> await(block: suspend () -> T): T {
         val result = CoroutineScope(Dispatchers.Main).async { block() }
         val giveUp = System.nanoTime() + TimeUnit.SECONDS.toNanos(60)

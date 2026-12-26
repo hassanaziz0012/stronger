@@ -26,9 +26,13 @@
 name: E2E
 
 on:
+  # Documents alone don't start a run. scripts/docs-only.sh has the same list: ship.sh and release.sh use it
+  # to know that no run is coming.
   pull_request:
+    paths-ignore: ['**.md', 'docs/**', '**/LICENSE']
   push:
     branches: [master]
+    paths-ignore: ['**.md', 'docs/**', '**/LICENSE']
   schedule:
     - cron: '17 21 * * *' # nightly: test 24 (Health Connect) only
   workflow_call:

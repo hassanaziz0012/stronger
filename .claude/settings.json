@@ -6,6 +6,10 @@
       "Read(**/cloud/.secrets)",
       "Bash(cat cloud/.secrets*)",
       "Bash(cat ./cloud/.secrets*)"
+    ],
+    "ask": [
+      "Bash(*stronger.py* edit *--apply*)",
+      "Bash(*stronger.py* undo *--apply*)"
     ]
   },
   "hooks": {

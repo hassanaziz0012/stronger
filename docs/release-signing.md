@@ -1,8 +1,9 @@
 # Release signing for cloud builds
 
-Releases so far were built on arch and signed with arch's debug key
-(certificate SHA-256 `fe42cd9f…c97e88ed`). Every new release has to be signed with that same key, or
-the phone can't install it over its copy without uninstalling, which erases the app's data.
+Releases are built on GitHub (the Release workflow) or on arch (`scripts/release.sh --publish`), and all
+are signed with arch's debug key (certificate SHA-256 `fe42cd9f…c97e88ed`). Every new release has to be
+signed with that same key, or the phone can't install it over its copy without uninstalling, which erases
+the app's data.
 
 The Release workflow (`.github/workflows/release.yml`) signs with a key kept in the repository's
 Actions secrets, so a machine without the key, like a cloud agent, can ship a release:
@@ -13,11 +14,12 @@ scripts/release.sh --publish --ci     # bump, commit, push master; GitHub builds
 
 The new version number reaching `master` starts the workflow, and the tag is created with the release.
 Claude cloud sessions can't push tags, so don't add a tag push to this path. It also means a pull
-request that changes `versionName` releases when it's merged: leave the version to `release.sh`.
+request that changes `versionName` would release when merged, so the E2E checks fail one that changes it or
+`versionCode`: leave the version to `release.sh`.
 
 The workflow checks that the new APK's certificate matches the previous release's and refuses to
-publish otherwise. On arch, `scripts/release.sh --publish` still works as before; the workflow then
-sees the release already exists and doesn't publish a second one.
+publish otherwise. On arch, `scripts/release.sh --publish` makes the same check before it commits the
+version; the workflow then sees the release already exists and doesn't publish a second one.
 
 ## One-time setup on arch
 

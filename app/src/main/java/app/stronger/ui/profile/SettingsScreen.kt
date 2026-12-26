@@ -1,5 +1,7 @@
 package app.stronger.ui.profile
 
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.ViewModel
 import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.selection.selectable
 import android.net.Uri
@@ -103,8 +105,8 @@ private val lbPlates = DefaultLbPlates
 
 private typealias Update = ((AppSettings) -> AppSettings) -> Unit
 
-/** The dialogs and sheets the settings rows open, and the work in progress they report. */
-private class SettingsUi {
+/** The dialogs and sheets the settings rows open, and the work in progress they report. Kept when the phone turns. */
+private class SettingsUi : ViewModel() {
     var restSheet by mutableStateOf(false)
     var barDialog by mutableStateOf(false)
     var sourceDialog by mutableStateOf(false)
@@ -113,6 +115,15 @@ private class SettingsUi {
     var pendingRestore by mutableStateOf<Uri?>(null)
     var aboutSheet by mutableStateOf(false)
     var changelogSheet by mutableStateOf(false)
+
+    /** Runs [work] to its end even if you leave the screen, showing [busy] and then the title and text it returns. */
+    fun run(scope: CoroutineScope, busy: String, failed: String, unknown: String, work: suspend () -> Pair<String, String>) {
+        scope.launch {
+            this@SettingsUi.busy = busy
+            message = runCatching { work() }.getOrElse { failed to (it.message ?: unknown) }
+            this@SettingsUi.busy = null
+        }
+    }
 }
 
 @Composable
@@ -121,7 +132,7 @@ fun SettingsScreen(nav: Nav) {
     val c = context.container
     val settings by c.settings.settings.collectAsStateWithLifecycle(AppSettings())
     val scope = rememberCoroutineScope()
-    val ui = remember { SettingsUi() }
+    val ui = viewModel { SettingsUi() }
     val cloudStatus by c.cloud.status.collectAsStateWithLifecycle()
     val now = rememberNow(30_000)
     val granted by c.health.granted.collectAsStateWithLifecycle()
@@ -131,16 +142,14 @@ fun SettingsScreen(nav: Nav) {
         if (!ok) ui.message = "No access given" to "Stronger can't sync without Health Connect access. If the dialog didn't appear, allow Stronger in Health Connect's app permissions."
     }
 
+    val files = context.applicationContext.contentResolver
     val exportBackup = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
         uri ?: return@rememberLauncherForActivityResult
-        scope.launch {
-            ui.busy = "Backing up…"
-            ui.message = runCatching {
-                val json = withContext(Dispatchers.Default) { BackupManager(c.repo).export() }
-                withContext(Dispatchers.IO) { context.contentResolver.openOutputStream(uri)!!.use { it.write(json.toByteArray()) } }
-                "Backup saved" to "Everything's in that file. Restore it from here on any phone."
-            }.getOrElse { "Backup failed" to (it.message ?: "Couldn't write the file.") }
-            ui.busy = null
+        ui.run(c.scope, "Backing up…", "Backup failed", "Couldn't write the file.") {
+            val json = withContext(Dispatchers.Default) { BackupManager(c.repo).export() }
+            // "wt" empties the file first: writing over a longer one could leave its end behind.
+            withContext(Dispatchers.IO) { files.openOutputStream(uri, "wt")!!.use { it.write(json.toByteArray()) } }
+            "Backup saved" to "Everything's in that file. Restore it from here on any phone."
         }
     }
     val restoreBackup = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> ui.pendingRestore = uri }
@@ -160,7 +169,7 @@ fun SettingsScreen(nav: Nav) {
             workoutSettings(settings, updateSettings, ui)
             timerSettings(settings, updateSettings)
             plateSettings(settings, updateSettings, ui)
-            if (c.health.available) healthSettings(settings, updateSettings, ui, c.health, granted, connectHealth, scope)
+            if (c.health.available) healthSettings(settings, updateSettings, ui, c.health, granted, connectHealth, c.scope)
             dataSettings(
                 cloudStatus.summary(now), onCloud = { nav.cloudSync() },
                 onBackup = { exportBackup.launch("stronger-backup-${LocalDate.now()}.json") },
@@ -181,7 +190,7 @@ fun SettingsScreen(nav: Nav) {
             }
         }
     }
-    SettingsDialogs(settings, updateSettings, ui, scope)
+    SettingsDialogs(settings, updateSettings, ui)
 }
 
 private fun LazyListScope.workoutSettings(settings: AppSettings, update: Update, ui: SettingsUi) = group("Workouts") {
@@ -303,13 +312,9 @@ private fun LazyListScope.healthSettings(
             }
             add {
                 Row1(Icons.Outlined.Sync, "Sync now", "Write every workout and pull in new measurements", it, onClick = {
-                    scope.launch {
-                        ui.busy = "Syncing with Health Connect…"
-                        ui.message = runCatching {
-                            val r = health.syncAll()
-                            "Synced" to "${plural(r.workouts, "workout")} written to Health Connect. ${plural(r.imported, "new measurement")} brought in."
-                        }.getOrElse { "Sync failed" to (it.message ?: "Health Connect didn't respond.") }
-                        ui.busy = null
+                    ui.run(scope, "Syncing with Health Connect…", "Sync failed", "Health Connect didn't respond.") {
+                        val r = health.syncAll()
+                        "Synced" to "${plural(r.workouts, "workout")} written to Health Connect. ${plural(r.imported, "new measurement")} brought in."
                     }
                 })
             }
@@ -372,7 +377,7 @@ private fun UpdateRow(state: UpdateState, position: Pair<Int, Int>, onClick: () 
 }
 
 @Composable
-private fun SettingsDialogs(settings: AppSettings, update: Update, ui: SettingsUi, scope: CoroutineScope) {
+private fun SettingsDialogs(settings: AppSettings, update: Update, ui: SettingsUi) {
     val context = LocalContext.current
     val c = context.container
 
@@ -425,7 +430,7 @@ private fun SettingsDialogs(settings: AppSettings, update: Update, ui: SettingsU
             },
             confirmButton = {
                 TextButton(onClick = {
-                    text.toDoubleOrNull()?.let { v -> update { s -> s.copy(barWeightKg = s.unit.toKg(v)) } }
+                    text.toDoubleOrNull()?.takeIf { it >= 0 }?.let { v -> update { s -> s.copy(barWeightKg = s.unit.toKg(v)) } }
                     ui.barDialog = false
                 }) { Text("Save") }
             },
@@ -440,18 +445,13 @@ private fun SettingsDialogs(settings: AppSettings, update: Update, ui: SettingsU
             confirmButton = {
                 TextButton(onClick = {
                     ui.pendingRestore = null
-                    scope.launch {
-                        ui.busy = "Restoring…"
-                        ui.message = runCatching {
-                            check(!c.active.isActive) { "Finish or cancel your live workout before restoring a backup." }
-                            val text = withContext(Dispatchers.IO) {
-                                context.contentResolver.openInputStream(uri)!!.bufferedReader().use { it.readText() }
-                            }
-                            val b = withContext(Dispatchers.Default) { BackupManager(c.repo).restore(text) }
-                            c.health.syncInBackground()
-                            "Restored" to "${plural(b.workouts.size, "workout")}, ${plural(b.templates.size, "template")} and ${plural(b.exercises.size, "exercise")} are back."
-                        }.getOrElse { "Restore failed" to (it.message ?: "That file isn't a Stronger backup.") }
-                        ui.busy = null
+                    val files = context.applicationContext.contentResolver
+                    ui.run(c.scope, "Restoring…", "Restore failed", "That file isn't a Stronger backup.") {
+                        check(!c.active.isActive) { "Finish or cancel your live workout before restoring a backup." }
+                        val text = withContext(Dispatchers.IO) { files.openInputStream(uri)!!.bufferedReader().use { it.readText() } }
+                        val b = withContext(Dispatchers.Default) { BackupManager(c.repo).restore(text) }
+                        c.health.syncInBackground()
+                        "Restored" to "${plural(b.workouts.size, "workout")}, ${plural(b.templates.size, "template")} and ${plural(b.exercises.size, "exercise")} are back."
                     }
                 }) { Text("Restore", color = MaterialTheme.colorScheme.error) }
             },
@@ -534,9 +534,6 @@ private fun sourceLabel(source: String): String {
     return when (source) {
         "" -> "Your band or watch (automatic)"
         "*" -> "All apps, merged by Health Connect"
-        else -> runCatching {
-            val pm = context.packageManager
-            pm.getApplicationLabel(pm.getApplicationInfo(source, 0)).toString()
-        }.getOrDefault(source)
+        else -> appName(context, source) ?: source
     }
 }

@@ -2,7 +2,7 @@
 name: m3-expressive-compose
 description: >
   Build Material 3 Expressive UI in Jetpack Compose with code that compiles against
-  androidx.compose.material3 1.5.0-beta02. Knows which Expressive APIs are stable, which still
+  androidx.compose.material3 1.5.0-beta01 (this project's pin) and beta02. Knows which Expressive APIs are stable, which still
   need @OptIn(ExperimentalMaterial3ExpressiveApi::class), and which old APIs are deprecated.
   Use for MaterialExpressiveTheme, MotionScheme springs, MaterialShapes and shape morphing,
   emphasized typography, ButtonGroup, ToggleButton, SplitButton, FAB menu, floating toolbars,
@@ -18,19 +18,21 @@ metadata:
 M3 Expressive is an update to Material 3, not a new version. In Compose it ships in
 `androidx.compose.material3` **1.5.0**. This skill is checked against **1.5.0-beta02**. Every
 Kotlin block in `references/` is copied from a module that compiles against that version
-(`verify/` in the skill's repo).
+(`verify/` in the skill's repo). This project pins **1.5.0-beta01**, which is fine: the two betas have the
+same opt-ins (`references/api-status.md`). Don't bump it for this skill.
 
 ## Rules that matter most
 
 1. **Check the version first.** Read `material3` in `libs.versions.toml` or `build.gradle(.kts)`.
-   - `1.5.0-beta02` or newer: use the code in this skill as is.
+   - `1.5.0-beta01` or newer: use the code in this skill as is.
    - `1.4.x` stable: only `ShortNavigationBar` and `WideNavigationRail` are public. The rest of
      Expressive (theme, motion scheme, emphasized type, new shapes) is `internal` or missing and
      will not compile. Ask before bumping to 1.5.0.
    - A 1.5.0 alpha: API names and opt-ins moved between alphas. Suggest beta02.
    - A Compose BOM alone: check which material3 it resolves to (`./gradlew :app:dependencies`).
      Pin `material3` explicitly to get 1.5.0.
-2. **Don't add opt-ins you don't need.** In beta02 almost all Expressive APIs are stable. Only
+2. **Opt-ins are already on for the whole app** (`optIn` in `app/build.gradle.kts`): add no `@OptIn` lines
+   here. Elsewhere, almost all Expressive APIs are stable in both betas. Only
    `LoadingIndicator`, `ContainedLoadingIndicator`, `LoadingIndicatorDefaults`, `MaterialShapes`
    and its `toShape()` / `toPath()` helpers, and one `DropdownMenuItem` overload still need
    `@OptIn(ExperimentalMaterial3ExpressiveApi::class)`. Full table: `references/api-status.md`.

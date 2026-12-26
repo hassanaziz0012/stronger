@@ -338,49 +338,19 @@ wait_until() {
   done
 }
 
+# screen_has <regex> [seconds]  -> waits for it on the phone's current screen (default 20), false if it never shows.
+screen_has() {
+  local deadline=$(( $(date +%s) + ${2:-20} ))
+  until hierarchy_text 2>/dev/null | grep -Eq -- "$1"; do
+    [ "$(date +%s)" -lt "$deadline" ] || return 1
+    sleep 1
+  done
+}
+
 # Ends the test (each test runs in its own subshell).
 fail() { echo "FAIL: $*" >&2; exit 1; }
 
 # expect_eq <actual> <expected> [what]
 expect_eq() {
   [ "$1" = "$2" ] || fail "${3:-value}: expected '$2', got '$1'"
-}
-
-# expect_contains <text> <substring> [what]
-expect_contains() {
-  case "$1" in
-    *"$2"*) return 0 ;;
-    *) fail "${3:-output}: expected it to contain '$2', got: $1" ;;
-  esac
-}
-
-# expect_file_contains <file> <regex> [what]
-expect_file_contains() {
-  [ -f "$1" ] || fail "${3:-$1}: no such file"
-  grep -Eq -- "$2" "$1" || fail "${3:-$1}: nothing matches /$2/"
-}
-
-# expect_json <json> <python expression over d>  e.g. expect_json "$out" 'd["scope"] == "write"' "scope"
-expect_json() {
-  local json=$1 expr=$2 what=${3:-json}
-  printf '%s' "$json" | python3 -c '
-import json, sys
-d = json.load(sys.stdin)
-sys.exit(0 if ('"$expr"') else 1)
-' || fail "$what: '$expr' is false for: $json"
-}
-
-# expect_screen <regex> [timeout] [what]  -> waits for text on the phone's current screen.
-expect_screen() {
-  local pattern=$1 timeout=${2:-20} what=${3:-screen}
-  local deadline=$(( $(date +%s) + timeout )) txt
-  while :; do
-    txt=$(hierarchy_text 2>/dev/null || true)
-    if printf '%s\n' "$txt" | grep -Eq -- "$pattern"; then return 0; fi
-    if [ "$(date +%s)" -ge "$deadline" ]; then
-      printf '%s\n' "$txt" | sed -n '1,40p' >&2
-      fail "$what: /$pattern/ never appeared on screen (shown above)"
-    fi
-    sleep 1
-  done
 }

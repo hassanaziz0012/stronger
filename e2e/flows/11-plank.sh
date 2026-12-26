@@ -2,14 +2,6 @@
 # Countdown 0 and grace 0 (seeded), Plank with no goal. Start the timer, pause, the time stands
 # still, resume, Done: a ticked set with a plausible time and the rest timer running.
 S="$E2E_DIR/shared"
-
-screen_has() {
-  local deadline=$(( $(date +%s) + ${2:-20} ))
-  until hierarchy_text 2>/dev/null | grep -Eq -- "$1"; do
-    [ "$(date +%s)" -lt "$deadline" ] || return 1
-    sleep 1
-  done
-}
 # The big clock of the timer toolbar: the first m:ss after its title line.
 toolbar_clock() {
   hierarchy_text 2>/dev/null | awk '

@@ -6,14 +6,7 @@ BENCH='Bench Press \(Barbell\)'
 S="$E2E_DIR/shared"
 
 shade() { adb_ shell cmd statusbar expand-notifications; }
-# Looks for a regex in the screen; waits up to $2 seconds (default 20).
-screen_has() {
-  local deadline=$(( $(date +%s) + ${2:-20} ))
-  until hierarchy_text 2>/dev/null | grep -Eq -- "$1"; do
-    [ "$(date +%s)" -lt "$deadline" ] || return 1
-    sleep 1
-  done
-}
+# screen_has (lib.sh) the other way round.
 screen_lacks() {
   local deadline=$(( $(date +%s) + ${2:-20} ))
   while hierarchy_text 2>/dev/null | grep -Eq -- "$1"; do

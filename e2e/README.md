@@ -13,8 +13,9 @@ The phone tests live in `e2e/flows/`, one Maestro flow per test (`NN-name.yaml`)
   APKs are still building. A push to `master`
   with exactly the files its pull request passed with isn't tested again (nor is the release commit on top). The phone tests
   run only when something changed that goes into the app or into them: `app/`, `gradle/` and the root
-  Gradle files, or `e2e/` (not this file). Changes to scripts, documents, workflows or the Worker
-  (`cloud/`) alone get just the unit and cloud tests.
+  Gradle files, `e2e/` (not this file) or `e2e.yml`. A change to the server alone (`cloud/worker/`,
+  `cloud/migrations/`) runs tests 09, 20 and 25, which use it. Changes to scripts, documents, other
+  workflows or the rest of `cloud/` get just the unit and cloud tests.
   The **e2e** job is the single check to require for merges.
 - **Locally:** you can only do this on a machine with an emulator that has KVM (never the Pixel;
   `run.sh` refuses any serial that is not `emulator-*` with `ro.kernel.qemu=1`).
@@ -137,9 +138,8 @@ For `.sh` tests (all shell helpers run against `adb -s "$E2E_SERIAL"` only):
 - `api <METHOD> <path> [json]` — call the local Worker with the sync (write) token; set
   `E2E_API_TOKEN=$E2E_READ_TOKEN` (or the edit token) for other scopes.
 - `wait_until <seconds> <command...>` — retry a command once a second until it succeeds.
-- `expect_eq`, `expect_contains`, `expect_file_contains`, `expect_json`, `expect_screen <regex>
-  [timeout]`, `fail` — assertions that print what was expected and end the test. So does a `flow`
-  that doesn't pass.
+- `screen_has <regex> [seconds]` — wait for text on the phone's screen; false if it never shows.
+- `expect_eq`, `fail` — print what was expected and end the test. So does a `flow` that doesn't pass.
 - `check_backup <scenario> [workout...]` — checks the backup the app saved in Downloads against the
   seed, set for set, plus the named workouts.
 - `download_release latest|previous <dir>`, `resign_apks <dir> <apk...>` — published APKs, for tests
@@ -179,5 +179,5 @@ For `.sh` tests (all shell helpers run against `adb -s "$E2E_SERIAL"` only):
   bottom-right corner (`76%,92%`) by position.
 - Default `worker_start` creates `cloud/dist/index.html` if the web app hasn't been built
   (`dist/` is gitignored); tests 21 and 22 need the real `npm run build`.
-- Animations are disabled on the emulator by the workflow and `run.sh`, but clocks tick forever,
+- Animations are disabled on the emulator by `run.sh`, but clocks tick forever,
   so wait on text, never on idle.

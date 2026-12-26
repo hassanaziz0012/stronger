@@ -63,5 +63,3 @@ edit_set_weight() {
   E2E_API_TOKEN="$E2E_EDIT_TOKEN" api POST /api/edit "{\"note\":\"e2e edit\",\"upserts\":{\"sets\":[{\"id\":$1,\"weight_kg\":$2}]}}"
 }
 
-# on_screen <regex>: true when the phone's current screen has it.
-on_screen() { hierarchy_text 2>/dev/null | grep -Eq -- "$1"; }

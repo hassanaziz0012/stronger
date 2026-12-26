@@ -56,7 +56,8 @@ CREATE VIEW v_workouts AS
 SELECT w.id, w.date, w.weekday, w.start_local, w.name, w.duration_min,
        (SELECT COUNT(DISTINCT exercise_id) FROM sets s WHERE s.workout_id = w.id) AS exercises,
        (SELECT COUNT(*) FROM sets s WHERE s.workout_id = w.id AND s.type != 'WARMUP') AS working_sets,
-       (SELECT ROUND(COALESCE(SUM(volume_kg), 0)) FROM sets s WHERE s.workout_id = w.id) AS volume_kg,
+       (SELECT CASE WHEN COUNT(volume_kg) = 0 AND COUNT(CASE WHEN plates IS NOT NULL AND weight_kg IS NULL THEN 1 END) > 0
+               THEN NULL ELSE ROUND(COALESCE(SUM(volume_kg), 0)) END FROM sets s WHERE s.workout_id = w.id) AS volume_kg,
        (SELECT COUNT(*) FROM sets s WHERE s.workout_id = w.id AND s.pr_mask != 0) AS pr_sets,
        w.heart_rate_avg AS hr_avg, w.heart_rate_max AS hr_max, w.notes
 FROM workouts w;
@@ -82,6 +83,8 @@ HEALTH_METRICS = [
     ("Avg HR", "hr_avg", 0), ("SpO2 (%)", "spo2", 1), ("Active kcal", "active_kcal", 0), ("Distance (km)", "distance_km", 2),
     ("Exercise min", "exercise_minutes", 0),
 ]
+# These keep growing through the day, so today's part is left out of their averages (data/HealthHistory.kt).
+ONGOING = {"steps", "hr_avg", "active_kcal", "distance_km", "exercise_minutes"}
 
 
 def die(msg: str, code: int = 1):
@@ -197,12 +200,18 @@ def build(data: dict, path: Path):
                 r["straight_reps"] = max(reps - sum(pause), 0) if r.get("reps") is not None else None
                 sr = r["straight_reps"] or 0
                 e1rm = lambda load: round(load if sr == 1 else load * (1 + sr / 30), 1) if load > 0 and sr > 0 else None
-                r["e1rm_kg"], r["e1rm_plates"] = e1rm(w), e1rm(r.get("plates") or 0)
                 ex = exercises.get(r["exercise_id"], {})
-                counts = ex.get("tracking") == "WEIGHT_REPS" and ex.get("equipment") != "ASSISTED_BODYWEIGHT" and r["type"] != "WARMUP"
-                r["volume_kg"] = round(w * reps, 1) if counts else None
+                # On assisted lifts the load is the help given, so neither a 1RM nor a volume of it means anything.
+                assisted = ex.get("equipment") == "ASSISTED_BODYWEIGHT"
+                r["e1rm_kg"], r["e1rm_plates"] = (None, None) if assisted else (e1rm(w), e1rm(r.get("plates") or 0))
+                counts = ex.get("tracking") == "WEIGHT_REPS" and not assisted and r["type"] != "WARMUP"
+                # Unknown, not zero, while a plate's weight isn't known.
+                unweighed = r.get("plates") is not None and r.get("weight_kg") is None
+                r["volume_kg"] = round(w * reps, 1) if counts and not unweighed else None
                 r["pr_labels"] = ", ".join(l for b, l in PR_BITS if (r.get("pr_mask") or 0) & b) or None
-        db.execute(f"CREATE TABLE {name} ({', '.join(c + (' INTEGER PRIMARY KEY' if c == 'id' else '') for c in allcols)})")
+        # The ids that are looked up by must be INTEGER like the ids they match, or SQLite can't use their index.
+        types = {"id": " INTEGER PRIMARY KEY", "workout_id": " INTEGER", "exercise_id": " INTEGER"}
+        db.execute(f"CREATE TABLE {name} ({', '.join(c + types.get(c, '') for c in allcols)})")
         db.executemany(f"INSERT INTO {name} VALUES ({', '.join('?' * len(allcols))})",
                        [[r.get(c) for c in allcols] for r in rows])
     # Exports from before progressions existed: give the views empty columns to join.
@@ -219,6 +228,9 @@ def build(data: dict, path: Path):
     meta = dict(meta, exported_at=str(data.get("exported_at", int(time.time() * 1000))))
     db.executemany("INSERT INTO meta VALUES (?, ?)", meta.items())
     db.executescript(VIEWS)
+    # v_workouts looks sets up once per workout: without these, listing slows with the square of the history.
+    db.execute("CREATE INDEX sets_workout ON sets(workout_id)")
+    db.execute("CREATE INDEX sets_exercise ON sets(exercise_id)")
     db.commit()
     db.close()
     os.chmod(tmp, 0o600)
@@ -265,26 +277,46 @@ def fmt(v, decimals=None) -> str:
     return str(v)
 
 
+def unique(cols) -> list[str]:
+    """Later duplicates get a suffix (name, name_2), so no column hides another in any format."""
+    out: list[str] = []
+    for c in cols:
+        name, n = c, 1
+        while name in out or (n > 1 and name in cols):
+            n += 1
+            name = f"{c}_{n}"
+        out.append(name)
+    return out
+
+
 def table(rows, cols=None, out_format="table"):
-    rows = [dict(r) for r in rows]
+    """Prints a cursor, a list of sqlite3.Row (both read by position) or a list of dicts (read by name)."""
+    if isinstance(rows, sqlite3.Cursor):
+        cols = cols or [d[0] for d in rows.description]
+    rows = list(rows)
     if cols is None:
         cols = list(rows[0].keys()) if rows else []
+    values = [[r.get(c) for c in cols] if isinstance(r, dict) else list(r) for r in rows]
+    cols = unique(cols)
     if out_format == "json":
-        print(json.dumps(rows, indent=1, default=str))
+        print(json.dumps([dict(zip(cols, v)) for v in values], indent=1, default=str))
         return
     if out_format == "csv":
         w = csv.writer(sys.stdout)
         w.writerow(cols)
-        w.writerows([[r.get(c) for c in cols] for r in rows])
+        w.writerows(values)
         return
     if not rows:
         print("(no rows)")
         return
-    cells = [[fmt(r.get(c)) for c in cols] for r in rows]
-    widths = [min(max(len(c), *(len(x[i]) for x in cells)), 40) for i, c in enumerate(cols)]
+    cells = [[fmt(v) for v in row] for row in values]
+    # `detail` lists a session's sets: cutting it would drop sets from the answer.
+    limits = [None if c == "detail" else 40 for c in cols]
+    cells = [[v if not limits[i] or len(v) <= limits[i] else v[:limits[i] - 1] + "…" for i, v in enumerate(x)] for x in cells]
+    widths = [min(max(len(c), *(len(x[i]) for x in cells)), limits[i] or sys.maxsize) for i, c in enumerate(cols)]
     print("  ".join(c.ljust(widths[i]) for i, c in enumerate(cols)).rstrip())
     for x in cells:
-        print("  ".join((v if len(v) <= 40 else v[:39] + "…").ljust(widths[i]) for i, v in enumerate(x)).rstrip())
+        print("  ".join(v.ljust(widths[i]) for i, v in enumerate(x)).rstrip())
 
 
 def heading(text):
@@ -314,6 +346,12 @@ def ago(ms: str | None) -> str:
 def avg(vals):
     vals = [v for v in vals if v is not None]
     return sum(vals) / len(vals) if vals else None
+
+
+def window(t: date, days: int, col: str) -> tuple[str, str, str]:
+    """(first day of the previous period, first and last day of this one), like the app's healthSummary."""
+    end = t - timedelta(days=1) if col in ONGOING else t
+    return tuple((end - timedelta(days=d)).isoformat() for d in (2 * days - 1, days - 1, 0))
 
 
 def change(cur, prev, decimals):
@@ -409,11 +447,12 @@ def cmd_summary(args):
             "before": fmt(p[k], 0) if p[k] is not None else "-", "change": change(c[k], p[k], 0)} for k in c.keys()])
     weeks = n / 7
     print(f"Workouts per week: {c['workouts'] / weeks:.1f} (goal {m.get('weekly_goal')})")
-    heading("Health (daily averages)")
+    heading("Health (daily averages; today is left out of steps, avg HR, kcal, distance and exercise minutes)")
     rows = []
     for label, col, dec in HEALTH_METRICS:
-        a = db.execute(f"SELECT AVG({col}), COUNT({col}) FROM v_health WHERE date >= ?", (cur_from,)).fetchone()
-        b = db.execute(f"SELECT AVG({col}), COUNT({col}) FROM v_health WHERE date >= ? AND date < ?", (prev_from, cur_from)).fetchone()
+        before, first, end = window(t, n, col)
+        a = db.execute(f"SELECT AVG({col}), COUNT({col}) FROM v_health WHERE date >= ? AND date <= ?", (first, end)).fetchone()
+        b = db.execute(f"SELECT AVG({col}), COUNT({col}) FROM v_health WHERE date >= ? AND date < ?", (before, first)).fetchone()
         if a[1] or b[1]:
             rows.append({"metric": label, "now": fmt(a[0], dec), "days": a[1], "before": fmt(b[0], dec), "days_before": b[1],
                          "change": change(a[0], b[0], dec)})
@@ -433,10 +472,15 @@ def body_rows(db, days=None):
 
         def at(d):
             before = [h for h in hist if h["date"] <= (date.fromisoformat(last["date"]) - timedelta(days=d)).isoformat()]
-            return before[-1]["value"] if before else None
+            return before[-1] if before else None
+
+        def vs(d):
+            # The reading compared with can be far older than d days, so it's named.
+            old = at(d)
+            return f"{change(last['value'], old['value'], 1)} since {old['date']}" if old else "-"
         unit = "kg" if kind == "WEIGHT" else "%" if kind == "BODY_FAT" else "cm"
         rows.append({"kind": kind, "latest": f"{fmt(last['value'])} {unit}", "on": last["date"], "readings": len(hist),
-                     "vs_30d": change(last["value"], at(30), 1), "vs_90d": change(last["value"], at(90), 1)})
+                     "vs_30d": vs(30), "vs_90d": vs(90)})
     table(rows)
 
 
@@ -452,7 +496,7 @@ def cmd_workout(args):
     key = args.which
     if key == "latest":
         row = db.execute("SELECT * FROM v_workouts ORDER BY start_local DESC LIMIT 1").fetchone()
-    elif key.isdigit():
+    elif re.fullmatch(r"-?\d+", key):   # rows added in the cloud have negative ids
         row = db.execute("SELECT * FROM v_workouts WHERE id = ?", (int(key),)).fetchone()
     else:
         found = db.execute("SELECT * FROM v_workouts WHERE date = ? ORDER BY start_local", (key,)).fetchall()
@@ -530,22 +574,29 @@ def cmd_exercise(args):
     db = ensure(args)
     ex = find_exercise(db, args.name)
     tr = ex["tracking"]
-    print(f"# {ex['name']} ({ex['equipment']}, tracked as {tr})")
+    # csv and json get one table of sessions, with a machine column, and no headings or bests.
+    text = args.format == "table"
+    say = print if text else lambda *_: None
+    say(f"# {ex['name']} ({ex['equipment']}, tracked as {tr})")
+    sessions = []
     # Plates on one machine compare with nothing else, so each machine gets its own table and bests.
     machines = db.execute("SELECT DISTINCT s.machine_id AS id, m.name, m.plate_kg FROM sets s LEFT JOIN machines m ON m.id = s.machine_id "
                           "WHERE s.exercise_id = ? AND s.machine_id IS NOT NULL ORDER BY m.name", (ex["id"],)).fetchall()
     in_kg = db.execute("SELECT 1 FROM sets WHERE exercise_id = ? AND machine_id IS NULL LIMIT 1", (ex["id"],)).fetchone()
     if in_kg or not machines:
         if machines:
-            print("\n## In kg")
-        exercise_table(db, ex, args)
+            say("\n## In kg")
+        sessions += [dict(r, machine=None) for r in exercise_table(db, ex, args, say)]
     for m in machines:
         weighs = f"one plate = {fmt(m['plate_kg'])} kg" if m["plate_kg"] is not None else "plate weight not known"
-        print(f"\n## On {m['name'] or 'machine ' + str(m['id'])}, in plates ({weighs})")
-        plates_table(db, ex, m["id"], args)
+        name = m["name"] or "machine " + str(m["id"])
+        say(f"\n## On {name}, in plates ({weighs})")
+        sessions += [dict(r, machine=name) for r in plates_table(db, ex, m["id"], args, say)]
+    if not text:
+        table(sessions, list(dict.fromkeys(k for r in sessions for k in r)), args.format)
 
 
-def plates_table(db, ex, machine_id, args):
+def plates_table(db, ex, machine_id, args, say) -> list:
     b = db.execute("""SELECT v.date, v.plates, v.reps, v.e1rm_plates FROM v_sets v JOIN sets s ON s.id = v.set_id
                       WHERE s.exercise_id = ? AND s.machine_id = ? AND v.type != 'WARMUP' AND v.e1rm_plates IS NOT NULL
                       ORDER BY v.e1rm_plates DESC LIMIT 1""", (ex["id"], machine_id)).fetchone()
@@ -555,19 +606,22 @@ def plates_table(db, ex, machine_id, args):
                               WHERE s.exercise_id = ? AND s.machine_id = ? AND v.type != 'WARMUP' AND v.reps > 0 AND v.plates IS NOT NULL
                               ORDER BY v.plates, v.reps DESC, v.date DESC LIMIT 1""", (ex["id"], machine_id)).fetchone()
         if least:
-            print(f"Least assistance {fmt(least['plates'])} plates x {least['reps']} on {least['date']}")
+            say(f"Least assistance {fmt(least['plates'])} plates x {least['reps']} on {least['date']}")
     elif b:
-        print(f"Best e1RM {fmt(b['e1rm_plates'])} plates ({fmt(b['plates'])} x {b['reps']}, on {b['date']})")
+        say(f"Best e1RM {fmt(b['e1rm_plates'])} plates ({fmt(b['plates'])} x {b['reps']}, on {b['date']})")
     tops = "MIN(plates) AS least_assist_plates" if assisted else "MAX(plates) AS top_plates, MAX(e1rm_plates) AS best_e1rm_plates"
-    table(db.execute(f"""SELECT date, workout_id, COUNT(*) AS sets, {tops}, SUM(reps) AS reps,
+    rows = db.execute(f"""SELECT date, workout_id, COUNT(*) AS sets, {tops}, SUM(reps) AS reps,
                         ROUND(SUM(volume_kg)) AS volume_kg, GROUP_CONCAT(printf('%g', plates) || 'x' || COALESCE(reps, 0), ' ') AS detail,
                         GROUP_CONCAT(prs, '; ') AS prs
                         FROM (SELECT v.* FROM v_sets v JOIN sets s ON s.id = v.set_id
                               WHERE s.exercise_id = ? AND s.machine_id = ? AND v.type != 'WARMUP' ORDER BY v.set_index)
-                        GROUP BY workout_id ORDER BY date DESC LIMIT ?""", (ex["id"], machine_id, args.limit)), out_format=args.format)
+                        GROUP BY workout_id ORDER BY date DESC LIMIT ?""", (ex["id"], machine_id, args.limit)).fetchall()
+    if say is print:
+        table(rows)
+    return rows
 
 
-def exercise_table(db, ex, args):
+def exercise_table(db, ex, args, say) -> list:
     tr = ex["tracking"]
     best = {"WEIGHT_REPS": "MAX(weight_kg) AS top_kg, MAX(e1rm_kg) AS best_e1rm, SUM(reps) AS reps, ROUND(SUM(volume_kg)) AS volume_kg",
             "REPS": "MAX(reps) AS best_reps, SUM(reps) AS reps",
@@ -579,18 +633,18 @@ def exercise_table(db, ex, args):
         best = "MIN(weight_kg) AS least_assist_kg, SUM(reps) AS reps"
     rows = db.execute(f"""SELECT date, workout_id, COUNT(*) AS sets, {best},
                           GROUP_CONCAT(CASE WHEN weight_kg IS NOT NULL THEN printf('%g', weight_kg) || 'x' ELSE '' END ||
-                                       COALESCE(reps, seconds || 's', distance_km || 'km'), ' ') AS detail,
+                                       COALESCE(reps, seconds || 's' || COALESCE('/' || distance_km || 'km', ''), distance_km || 'km'), ' ') AS detail,
                           GROUP_CONCAT(prs, '; ') AS prs
                           FROM (SELECT * FROM v_sets WHERE exercise_id = ? AND machine IS NULL AND plates IS NULL AND type != 'WARMUP' ORDER BY set_index)
                           GROUP BY workout_id ORDER BY date DESC LIMIT ?""", (ex["id"], args.limit)).fetchall()
     if not rows:
-        print("Never logged.")
-        return
+        say("Never logged.")
+        return rows
     if assisted and tr == "WEIGHT_REPS":
         least = db.execute("SELECT date, weight_kg, reps FROM v_sets WHERE exercise_id = ? AND plates IS NULL AND type != 'WARMUP' AND reps > 0 "
                            "AND weight_kg IS NOT NULL ORDER BY weight_kg, reps DESC, date DESC LIMIT 1", (ex["id"],)).fetchone()
         if least:
-            print(f"Least assistance {fmt(least['weight_kg'])} kg x {least['reps']} on {least['date']}")
+            say(f"Least assistance {fmt(least['weight_kg'])} kg x {least['reps']} on {least['date']}")
     elif tr == "WEIGHT_REPS":
         b = db.execute("SELECT date, weight_kg, reps, straight_reps, e1rm_kg FROM v_sets WHERE exercise_id = ? AND plates IS NULL AND type != 'WARMUP' "
                        "AND e1rm_kg IS NOT NULL ORDER BY e1rm_kg DESC LIMIT 1", (ex["id"],)).fetchone()
@@ -598,10 +652,12 @@ def exercise_table(db, ex, args):
                        "ORDER BY weight_kg DESC, reps DESC LIMIT 1", (ex["id"],)).fetchone()
         if b:
             rp = f", {b['straight_reps']} straight + rest-pause" if b["straight_reps"] != b["reps"] else ""
-            print(f"Best e1RM {fmt(b['e1rm_kg'])} kg ({fmt(b['weight_kg'])} x {b['reps']}{rp}, on {b['date']}); "
+            say(f"Best e1RM {fmt(b['e1rm_kg'])} kg ({fmt(b['weight_kg'])} x {b['reps']}{rp}, on {b['date']}); "
                   f"heaviest {fmt(h['weight_kg'])} kg x {h['reps']} on {h['date']}")
-    print(f"Sessions (newest first, warm-ups excluded, last {args.limit}):")
-    table(rows, out_format=args.format)
+    say(f"Sessions (newest first, warm-ups excluded, last {args.limit}):")
+    if say is print:
+        table(rows)
+    return rows
 
 
 def cmd_exercises(args):
@@ -630,8 +686,9 @@ def cmd_weekly(args):
         a, b = (start + timedelta(weeks=i)).isoformat(), (start + timedelta(weeks=i + 1)).isoformat()
         w = db.execute("""SELECT COUNT(*), SUM(duration_min), SUM(working_sets), SUM(volume_kg), SUM(pr_sets)
                           FROM v_workouts WHERE date >= ? AND date < ?""", (a, b)).fetchone()
-        h = db.execute("""SELECT AVG(steps), AVG(sleep_h), AVG(resting_hr), AVG(hrv_ms) FROM v_health WHERE date >= ? AND date < ?""",
-                       (a, b)).fetchone()
+        # Today's steps are only part of a day (see ONGOING).
+        h = db.execute("""SELECT AVG(CASE WHEN date < ? THEN steps END), AVG(sleep_h), AVG(resting_hr), AVG(hrv_ms)
+                          FROM v_health WHERE date >= ? AND date < ?""", (t.isoformat(), a, b)).fetchone()
         o = db.execute("SELECT SUM(duration_min) FROM v_other_workouts WHERE date >= ? AND date < ?", (a, b)).fetchone()
         wt = db.execute("SELECT value FROM v_measurements WHERE kind = 'WEIGHT' AND date < ? ORDER BY date DESC, time_local DESC LIMIT 1",
                         (b,)).fetchone()
@@ -647,20 +704,29 @@ def cmd_health(args):
     n = args.days
     t = today(db)
     cur_from, prev_from = (t - timedelta(days=n - 1)).isoformat(), (t - timedelta(days=2 * n - 1)).isoformat()
-    print(f"Health: last {n} days ({cur_from} to {t}) vs the {n} days before. Averages are over days that have a value.")
+    daily = """SELECT date, weekday, steps, sleep_h, resting_hr, hr_avg, hr_max, hrv_ms, spo2, active_kcal, distance_km
+               FROM v_health WHERE date >= ? ORDER BY date DESC"""
+    # csv and json hold one table and nothing else: the days with --daily, else the averages.
+    if args.daily and args.format != "table":
+        table(db.execute(daily, (cur_from,)), out_format=args.format)
+        return
+    if args.format == "table":
+        print(f"Health: last {n} days ({cur_from} to {t}) vs the {n} days before. Averages are over days that have a value; "
+              "steps, avg HR, kcal, distance and exercise minutes end yesterday.")
     rows = []
     for label, col, dec in HEALTH_METRICS:
-        a = db.execute(f"SELECT AVG({col}), COUNT({col}), MIN({col}), MAX({col}) FROM v_health WHERE date >= ?", (cur_from,)).fetchone()
-        b = db.execute(f"SELECT AVG({col}) FROM v_health WHERE date >= ? AND date < ?", (prev_from, cur_from)).fetchone()
+        before, first, end = window(t, n, col)
+        a = db.execute(f"SELECT AVG({col}), COUNT({col}), MIN({col}), MAX({col}) FROM v_health WHERE date >= ? AND date <= ?",
+                       (first, end)).fetchone()
+        b = db.execute(f"SELECT AVG({col}) FROM v_health WHERE date >= ? AND date < ?", (before, first)).fetchone()
         last = db.execute(f"SELECT date, {col} FROM v_health WHERE {col} IS NOT NULL ORDER BY date DESC LIMIT 1").fetchone()
         rows.append({"metric": label, "avg": fmt(a[0], dec), "days": a[1], "min": fmt(a[2]), "max": fmt(a[3]),
                      "prev_avg": fmt(b[0], dec), "change": change(a[0], b[0], dec),
                      "latest": f"{fmt(last[1])} on {last[0]}" if last else "never"})
-    table(rows)
+    table(rows, out_format=args.format)
     if args.daily:
         heading("Daily (newest first)")
-        table(db.execute("""SELECT date, weekday, steps, sleep_h, resting_hr, hr_avg, hr_max, hrv_ms, spo2, active_kcal, distance_km
-                            FROM v_health WHERE date >= ? ORDER BY date DESC""", (cur_from,)), out_format=args.format)
+        table(db.execute(daily, (cur_from,)))
 
 
 def cmd_sleep(args):
@@ -716,6 +782,9 @@ def api(method: str, path: str, body: dict | None = None) -> dict:
     data = None if body is None else json.dumps(body).encode()
     req = urllib.request.Request(f"{base_url(s)}{path}", data=data, method=method, headers={
         "Authorization": f"Bearer {s['EDIT_TOKEN']}", "User-Agent": "stronger-data-skill", "Content-Type": "application/json"})
+    # An edit or undo that isn't a dry run: it can be stored even though the reply never arrives.
+    changes = method == "POST" and not (body or {}).get("dry_run")
+    unsure = "The change may have been saved: check `edits` before trying again."
     try:
         with urllib.request.urlopen(req, timeout=60) as r:
             return json.load(r)
@@ -727,9 +796,17 @@ def api(method: str, path: str, body: dict | None = None) -> dict:
             reason = text
         if e.code == 404 and "not found" in reason:
             reason += " (is the Worker deployed with two-way sync? cd cloud && npm run deploy)"
+        if changes and e.code >= 500:
+            forget_copy()
+            reason += f". {unsure}"
         die(f"HTTP {e.code}: {reason}", 3)
-    except (urllib.error.URLError, TimeoutError) as e:
-        die(f"could not reach the cloud: {getattr(e, 'reason', e)}")
+    # As in download(): OSError covers timeouts and dropped connections, HTTPException a reply cut short.
+    except (OSError, http.client.HTTPException, json.JSONDecodeError) as e:
+        why = f"could not reach the cloud: {getattr(e, 'reason', e)}"
+        if changes:
+            forget_copy()
+            why = f"no reply from the cloud ({getattr(e, 'reason', e)}). {unsure}"
+        die(why)
 
 
 TIME_TEXT = re.compile(r"^\d{4}-\d{2}-\d{2}([ T]\d{2}:\d{2}(:\d{2})?)?$")
@@ -902,17 +979,24 @@ def main():
     sp.add_argument("sql")
     sp.add_argument("--limit", type=int, default=200)
 
-    sp = sub.add_parser("edit", help="Add, change or delete rows in the cloud copy (dry run unless --apply).",
+    # No abbreviations (--app for --apply) and --dry-run excluding --apply: the permission rules that let dry runs
+    # through without a prompt, and prompt for --apply, match the command's text.
+    sp = sub.add_parser("edit", help="Add, change or delete rows in the cloud copy (dry run unless --apply).", allow_abbrev=False,
                         description="Add, change or delete rows in the cloud copy. Prints what would change; --apply makes the change.")
     sp.set_defaults(fn=cmd_edit)
     sp.add_argument("--json", help="the edit as JSON: {\"upserts\": {table: [rows]}, \"deletes\": {table: [ids]}}")
     sp.add_argument("--file", help="read the edit from a file, or - for stdin")
     sp.add_argument("--note", help="what the edit is for, kept in the edit log")
-    sp.add_argument("--apply", action="store_true", help="make the change (otherwise a dry run)")
-    sp = sub.add_parser("undo", help="Put back what an edit changed (dry run unless --apply).", description="Put back what an edit changed.")
+    mode = sp.add_mutually_exclusive_group()
+    mode.add_argument("--apply", action="store_true", help="make the change (otherwise a dry run)")
+    mode.add_argument("--dry-run", action="store_true", help="only show what would change (the default)")
+    sp = sub.add_parser("undo", help="Put back what an edit changed (dry run unless --apply).", description="Put back what an edit changed.",
+                        allow_abbrev=False)
     sp.set_defaults(fn=cmd_undo)
     sp.add_argument("edit_id", type=int)
-    sp.add_argument("--apply", action="store_true", help="undo it (otherwise a dry run)")
+    mode = sp.add_mutually_exclusive_group()
+    mode.add_argument("--apply", action="store_true", help="undo it (otherwise a dry run)")
+    mode.add_argument("--dry-run", action="store_true", help="only show what would change (the default)")
     sp.add_argument("--force", action="store_true", help="undo even rows that changed again since")
     sp = sub.add_parser("edits", help="Recent edits, newest first; --id N shows one in full.", description="Recent edits made through edit/undo.")
     sp.set_defaults(fn=cmd_edits)

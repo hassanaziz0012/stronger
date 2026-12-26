@@ -8,7 +8,8 @@
 #   times in e2e/durations.txt. e2e/already-tested.sh leaves everything out when a push to master (or a
 #   release on top of it) has exactly the files its pull request already passed with, and the phone tests
 #   when nothing changed that goes into the app or those tests: app/, gradle/ and the root Gradle
-#   files, e2e/. So scripts, documents, workflows and the Worker (cloud/) get only unit and cloud.
+#   files, e2e/, this workflow. So scripts, documents, other workflows and cloud/ get only unit and cloud,
+#   except the server (cloud/worker/, cloud/migrations/), which also gets the phone tests that run it.
 # - app builds the R8-shrunk e2e and release APKs, each on its own machine (.github/actions/build-apk,
 #   which also says what is cached). GitHub's machines differ a lot: the same build takes 2 minutes on one
 #   and 3 on another. So two of them build the e2e APK, and the phones take the first.
@@ -85,6 +86,16 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 2 # the parent, to see what changed
+      # Merging a new version releases it (release.yml), so only scripts/release.sh, which pushes to master
+      # itself, may change it. HEAD is the merge commit: this is the whole pull request.
+      - name: Leave the version to release.sh
+        if: github.event_name == 'pull_request'
+        run: |
+          changed=$(git diff -U0 HEAD^1 HEAD -- app/build.gradle.kts)
+          if grep -qE '^[-+] *version(Code|Name)\b' <<<"$changed"; then
+            echo "::error file=app/build.gradle.kts::this pull request changes versionCode or versionName; leave them to scripts/release.sh"
+            exit 1
+          fi
       - name: See what's already tested
         id: known
         env:
@@ -93,7 +104,7 @@ jobs:
       - name: Work out the shards
         id: plan
         env:
-          TESTS: ${{ inputs.tests || (github.event_name == 'schedule' && '24') || '' }}
+          TESTS: ${{ inputs.tests || (github.event_name == 'schedule' && '24') || steps.known.outputs.tests || '' }}
           REPEAT: ${{ inputs.repeat || '1' }}
           SKIP: ${{ steps.known.outputs.tested || steps.known.outputs.no_phone }}
         run: |
@@ -231,6 +242,7 @@ jobs:
           retention-days: 7
 
   unit:
+    if: inputs.tests != '23' # the release run that asks for test 23 has its own
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -262,6 +274,7 @@ jobs:
 
   cloud:
     name: cloud and lint
+    if: inputs.tests != '23'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -273,6 +286,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: e2e/already-tested.sh >> "$GITHUB_OUTPUT"
+      - name: Test the data skill's script
+        if: steps.known.outputs.tested != 'true'
+        run: python3 .claude/skills/stronger-data/scripts/test_stronger.py
       - name: Run the cloud tests
         if: steps.known.outputs.tested != 'true'
         working-directory: cloud
@@ -284,14 +300,14 @@ jobs:
       # Lint is part of assembleRelease and assembleE2e, but the phones needn't wait for it. It's in this job because
       # this one is short, and a job of its own would take a phone's place.
       - uses: actions/setup-java@v4
-        if: steps.known.outputs.tested != 'true' && steps.known.outputs.no_phone != 'true'
+        if: steps.known.outputs.tested != 'true' && steps.known.outputs.no_phone != 'true' && !steps.known.outputs.tests
         with:
           distribution: temurin
           java-version: '21'
       - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
-        if: steps.known.outputs.tested != 'true' && steps.known.outputs.no_phone != 'true'
+        if: steps.known.outputs.tested != 'true' && steps.known.outputs.no_phone != 'true' && !steps.known.outputs.tests
       - name: Run Android lint's release checks
-        if: steps.known.outputs.tested != 'true' && steps.known.outputs.no_phone != 'true'
+        if: steps.known.outputs.tested != 'true' && steps.known.outputs.no_phone != 'true' && !steps.known.outputs.tests
         run: |
           mkdir -p ~/.gradle/init.d && cp gradle/maven-mirror.init.gradle ~/.gradle/init.d/
           ./gradlew lintVitalRelease lintVitalE2e -PslimIcons --no-daemon --no-configuration-cache -Dorg.gradle.workers.max=4 "-Dorg.gradle.jvmargs=-Xmx6g -XX:+UseParallelGC -XX:TieredStopAtLevel=1 -XX:ReservedCodeCacheSize=512m"

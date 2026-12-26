@@ -144,5 +144,6 @@ class InsightsTest {
         assertEquals(ExerciseSessionRecord.EXERCISE_TYPE_STRENGTH_TRAINING, HealthSync.exerciseType(listOf("Bench" to Equipment.BARBELL, "Pull Up" to Equipment.REPS_ONLY)))
         assertEquals(ExerciseSessionRecord.EXERCISE_TYPE_CALISTHENICS, HealthSync.exerciseType(listOf("Pull Up" to Equipment.REPS_ONLY, "Dip" to Equipment.WEIGHTED_BODYWEIGHT)))
         assertEquals(ExerciseSessionRecord.EXERCISE_TYPE_RUNNING_TREADMILL, HealthSync.exerciseType(listOf("Running (Treadmill)" to Equipment.CARDIO)))
+        assertEquals(ExerciseSessionRecord.EXERCISE_TYPE_OTHER_WORKOUT, HealthSync.exerciseType(listOf("Running" to Equipment.CARDIO, "Cycling" to Equipment.CARDIO)))
     }
 }

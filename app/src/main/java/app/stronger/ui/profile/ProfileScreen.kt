@@ -1,5 +1,9 @@
 package app.stronger.ui.profile
 
+import androidx.compose.runtime.saveable.rememberSaveable
+import java.util.Locale
+import java.time.format.DateTimeFormatter
+import android.text.format.DateFormat
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -75,7 +79,7 @@ fun ProfileScreen(nav: Nav) {
     val settings by c.settings.settings.collectAsStateWithLifecycle(AppSettings())
     val measurements by c.repo.measurements.collectAsStateWithLifecycle(emptyList())
     var plates by remember { mutableStateOf(false) }
-    var logging by remember { mutableStateOf<MeasurementEntity?>(null) }
+    var logging by rememberSaveable(stateSaver = MeasurementSaver) { mutableStateOf<MeasurementEntity?>(null) }
     val scope = rememberCoroutineScope()
     val connect = rememberHealthConnect()
     val scroll = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
@@ -198,7 +202,8 @@ fun ProfileScreen(nav: Nav) {
 
 private data class AllTime(val hours: Long = 0, val volumeKg: Double = 0.0, val streak: Int = 0)
 
-private fun LocalDate.formatShort() = "${monthValue}/${dayOfMonth}"
+/** The day and month in the order the phone's region writes them. */
+private fun LocalDate.formatShort(): String = format(DateTimeFormatter.ofPattern(DateFormat.getBestDateTimePattern(Locale.getDefault(), "Md")))
 
 /** Segmented rows sit on a tonal container so each one reads as its own surface. */
 @Composable

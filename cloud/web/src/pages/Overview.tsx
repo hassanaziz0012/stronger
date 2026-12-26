@@ -1,30 +1,19 @@
 import type { Overview as OverviewData, Workout, WorkoutSet } from '../api';
 import { BarChart, LineChart, smooth, trendChange } from '../charts';
-import { clean, fmt, formatCompact, formatDate, formatMeasure, fromKg, prLabels, startOfDay, startOfWeek, unitLabel, formatSet, relativeDay } from '../format';
+import { clean, fmt, formatCompact, formatDate, formatMeasure, fromKg, prLabels, dayOf, firstDayOfWeek, fmtDay, weekOf, unitLabel, formatSet, relativeDay } from '../format';
 import { Icon } from '../icons';
+import { weekStreak } from '../stats';
 import { Async, Link, Section, Stat, TopBar, useApp, useLoad } from '../ui';
 import { setsByWorkout, WorkoutCard } from './shared';
 
-const WEEK = 7 * 86_400_000;
+const DAY = 86_400_000;
 
-/** Weeks in a row meeting the goal, counting this week only once it's met. */
-function weekStreak(counts: Map<number, number>, goal: number): number {
-  let week = startOfWeek(Date.now());
-  if ((counts.get(week) ?? 0) < goal) week = startOfWeek(week - WEEK / 2);
-  let n = 0;
-  // Step by calendar week, re-snapping to absorb DST shifts.
-  while ((counts.get(week) ?? 0) >= goal) { n++; week = startOfWeek(week - WEEK / 2); }
-  return n;
-}
-
-function Heatmap({ starts }: { starts: number[] }) {
-  const days = new Set(starts.map(startOfDay));
-  const end = startOfDay(Date.now());
-  const first = startOfWeek(end - 25 * WEEK);
+function Heatmap({ starts, first }: { starts: number[]; first: number }) {
+  const days = new Set(starts.map(dayOf));
+  const today = dayOf(Date.now());
   const cells = [];
-  for (let d = new Date(first); d.getTime() <= end + 6 * 86_400_000; d.setDate(d.getDate() + 1)) {
-    const t = d.getTime();
-    cells.push(<i key={t} class={t > end ? 'out' : days.has(t) ? 'on' : ''} title={fmt(t, { weekday: 'short', month: 'short', day: 'numeric' })} />);
+  for (let d = weekOf(today, first) - 25 * 7; d <= weekOf(today, first) + 6; d++) {
+    cells.push(<i key={d} class={d > today ? 'out' : days.has(d) ? 'on' : ''} title={fmtDay(d, { weekday: 'short', month: 'short', day: 'numeric' })} />);
   }
   return <div class="heat">{cells}</div>;
 }
@@ -40,10 +29,13 @@ export function Overview() {
       <Async l={o}>
         {(d) => {
           const goal = Number(meta.weekly_goal ?? d.meta.weekly_goal ?? 3);
+          const first = firstDayOfWeek(meta.first_day_of_week ?? d.meta.first_day_of_week);
+          const starts = d.starts.map(dayOf);
           const counts = new Map<number, number>();
-          for (const s of d.starts) counts.set(startOfWeek(s), (counts.get(startOfWeek(s)) ?? 0) + 1);
-          const thisWeek = counts.get(startOfWeek(Date.now())) ?? 0;
-          const weeks = Array.from({ length: 16 }, (_, i) => startOfWeek(Date.now() - (15 - i) * WEEK));
+          for (const s of starts) counts.set(weekOf(s, first), (counts.get(weekOf(s, first)) ?? 0) + 1);
+          const week = weekOf(dayOf(Date.now()), first);
+          const thisWeek = counts.get(week) ?? 0;
+          const weeks = Array.from({ length: 16 }, (_, i) => week - (15 - i) * 7);
           const weight = d.weight.map((w) => ({ x: w.taken_at, y: fromKg(w.value, unit) }));
           const trend = smooth(weight);
           const change30 = trendChange(trend, 30);
@@ -56,7 +48,7 @@ export function Overview() {
                   <div class="value num">{thisWeek}<small style="color:inherit;opacity:.8">/ {goal}</small></div>
                   <div class="body-s">{thisWeek >= goal ? 'Goal met' : `${goal - thisWeek} to go`}</div>
                 </div>
-                <Stat label="Week streak" value={String(weekStreak(counts, goal))} unit="weeks" />
+                <Stat label="Week streak" value={String(weekStreak(starts, dayOf(Date.now()), first))} unit="weeks" />
                 <Stat label="Workouts" value={d.totals.workouts.toLocaleString()} sub={d.totals.first_at ? `Since ${fmt(d.totals.first_at, { month: 'short', year: 'numeric' })}` : undefined} />
                 <Stat label="Time trained" value={clean(hours, hours < 10 ? 1 : 0)} unit="h" />
                 <Stat label="Volume lifted" value={formatCompact(fromKg(d.totals.volume_kg, unit))} unit={unitLabel(unit)} sub={`${d.totals.sets.toLocaleString()} sets`} />
@@ -66,12 +58,12 @@ export function Overview() {
                 <div class="card">
                   <div class="row between"><span class="title-m">Workouts per week</span><span class="body-s muted">Goal {goal}</span></div>
                   <div style="margin-top:12px">
-                    <BarChart goal={goal} labelEvery={3} bars={weeks.map((w) => ({ label: fmt(w, { month: 'short', day: 'numeric' }), value: counts.get(w) ?? 0, dim: (counts.get(w) ?? 0) < goal }))} />
+                    <BarChart goal={goal} labelEvery={3} bars={weeks.map((w) => ({ label: fmtDay(w, { month: 'short', day: 'numeric' }), value: counts.get(w) ?? 0, dim: (counts.get(w) ?? 0) < goal }))} />
                   </div>
                 </div>
                 <div class="card">
                   <div class="title-m" style="margin-bottom:12px">Last 26 weeks</div>
-                  <Heatmap starts={d.starts} />
+                  <Heatmap starts={d.starts} first={first} />
                 </div>
               </div>
 
@@ -84,7 +76,7 @@ export function Overview() {
                       {change30 != null && <div><div class="label-m muted">30 days</div><div class="headline-s num">{change30 > 0 ? '+' : ''}{clean(change30, 1)}</div></div>}
                       <div><div class="label-m muted">Last weighed</div><div class="title-m" style="margin-top:6px">{formatMeasure('WEIGHT', d.weight[d.weight.length - 1].value, unit)} · {relativeDay(d.weight[d.weight.length - 1].taken_at)}</div></div>
                     </div>
-                    <LineChart points={weight.filter((p) => p.x > Date.now() - 180 * 86_400_000)} trend={trend.filter((p) => p.x > Date.now() - 180 * 86_400_000)} format={(y) => `${clean(y, 1)} ${unitLabel(unit)}`} />
+                    <LineChart points={weight.filter((p) => p.x > Date.now() - 180 * DAY)} trend={trend.filter((p) => p.x > Date.now() - 180 * DAY)} format={(y) => `${clean(y, 1)} ${unitLabel(unit)}`} />
                   </div>
                 </>
               )}

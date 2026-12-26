@@ -58,7 +58,8 @@ fun TargetsSheet(exercise: ExerciseEntity, unit: WeightUnit, onSave: (ExerciseEn
     var min by remember { mutableIntStateOf(exercise.repMin ?: 8) }
     var max by remember { mutableIntStateOf(exercise.repMax ?: 12) }
     val defaultStep = unit.fromKg(defaultIncrementKg(exercise.equipment, unit)).clean(1)
-    var step by remember { mutableStateOf(exercise.incrementKg?.takeIf { !plates }?.let { unit.fromKg(it).clean(2) } ?: "") }
+    val stored = exercise.incrementKg?.takeIf { !plates }?.let { unit.fromKg(it).clean(2) } ?: ""
+    var step by remember { mutableStateOf(stored) }
 
     TextInputSheet(onDismissRequest = onDismiss) {
         Column(Modifier.padding(horizontal = 24.dp).padding(bottom = 24.dp).navigationBarsPadding().animateContentSize()) {
@@ -124,7 +125,8 @@ fun TargetsSheet(exercise: ExerciseEntity, unit: WeightUnit, onSave: (ExerciseEn
                         if (!on) exercise.copy(repMin = null, repMax = null, incrementKg = null)
                         else exercise.copy(
                             repMin = min, repMax = max,
-                            incrementKg = if (plates) exercise.incrementKg else step.toDoubleOrNull()?.takeIf { weighted && it > 0 }?.let(unit::toKg),
+                            // Left alone, it keeps its exact weight rather than the rounded one shown.
+                            incrementKg = if (plates || step == stored) exercise.incrementKg else step.toDoubleOrNull()?.takeIf { weighted && it > 0 }?.let(unit::toKg),
                         )
                     )
                 }) { Text("Save") }

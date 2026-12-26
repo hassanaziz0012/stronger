@@ -1,5 +1,6 @@
 package app.stronger.ui.profile
 
+import android.content.Context
 import java.util.Locale
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -102,7 +103,7 @@ fun DayFigures(today: HealthDayEntity?, week: List<HealthDayEntity>, against: St
 
         val activity = listOfNotNull(
             today?.steps?.let { Triple("%,d".format(Locale.US, it), "Steps", avg { d -> d.steps }?.let { a -> "%,d".format(Locale.US, a.toLong()) }) },
-            today?.distanceM?.let { Triple("%.1f km".format(it / 1000), "Distance", avg { d -> d.distanceM }?.let { a -> "%.1f".format(a / 1000) }) },
+            today?.distanceM?.let { Triple("%.1f km".format(Locale.US, it / 1000), "Distance", avg { d -> d.distanceM }?.let { a -> "%.1f".format(Locale.US, a / 1000) }) },
             today?.activeKcal?.let { Triple("${it.toInt()}", "Active kcal", avg { d -> d.activeKcal }?.let { a -> "${a.toInt()}" }) },
         )
         if (activity.isNotEmpty()) { VSpace(16.dp); FigureRow(activity) }
@@ -110,7 +111,7 @@ fun DayFigures(today: HealthDayEntity?, week: List<HealthDayEntity>, against: St
         val heart = listOfNotNull(
             (today?.restingHeartRate ?: week.lastOrNull()?.restingHeartRate?.takeIf { isToday })?.let { Triple("$it", "Resting bpm", avg { d -> d.restingHeartRate }?.let { a -> "${a.toInt()}" }) },
             today?.heartRateAvg?.let { Triple("${today.heartRateMin}–${today.heartRateMax}", "Heart rate", "avg $it") },
-            (today?.spo2 ?: week.lastOrNull()?.spo2?.takeIf { isToday })?.let { Triple("${"%.0f".format(it)}%", "SpO₂", avg { d -> d.spo2 }?.let { a -> "%.0f%%".format(a) }) },
+            (today?.spo2 ?: week.lastOrNull()?.spo2?.takeIf { isToday })?.let { Triple("${"%.0f".format(Locale.US, it)}%", "SpO₂", avg { d -> d.spo2 }?.let { a -> "%.0f%%".format(Locale.US, a) }) },
             (today?.hrvMs ?: week.lastOrNull()?.hrvMs?.takeIf { isToday })?.let { Triple("${it.toInt()} ms", "HRV", avg { d -> d.hrvMs }?.let { a -> "${a.toInt()}" }) },
         )
         if (heart.isNotEmpty()) { VSpace(16.dp); FigureRow(heart) }
@@ -178,6 +179,9 @@ private fun Legend(color: Color, text: String) {
 @Composable
 private fun sourceName(source: String?): String? {
     val pkg = source?.split(',')?.firstOrNull { it.isNotBlank() } ?: return null
-    val context = LocalContext.current
-    return runCatching { context.packageManager.let { pm -> pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString() } }.getOrNull()
+    return appName(LocalContext.current, pkg)
 }
+
+/** The name of the app [pkg], or null when it isn't installed. */
+internal fun appName(context: Context, pkg: String): String? =
+    runCatching { context.packageManager.let { pm -> pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString() } }.getOrNull()

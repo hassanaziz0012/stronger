@@ -306,6 +306,8 @@ data class CloudApplied(
     val workoutsDeleted: Set<Long> = emptySet(),
     val measurementsSaved: List<MeasurementEntity> = emptyList(),
     val measurementsDeleted: List<MeasurementEntity> = emptyList(),
+    /** The follow-up to an earlier pull was cut short, and which rows it was for isn't known: do it for everything. */
+    val unfinished: Boolean = false,
 )
 
 /**
@@ -705,7 +707,7 @@ class CloudSync(
         val manifest = readManifest()
         val tables = takeTables(full = verify || manifest == null)
         try {
-            if (verify) db.sync().pruneStamps(System.currentTimeMillis() - 30L * 86_400_000)
+            if (verify) StampTriggers.prune(db, System.currentTimeMillis() - 30L * 86_400_000)
             return try {
                 syncTables(c, verify, gen, tables, manifest)
             } catch (e: CloudException) {
@@ -737,23 +739,27 @@ class CloudSync(
         val json = runCatching { Json.parseToJsonElement(body).jsonObject }.getOrNull() ?: return
         val rev = json.long("rev") ?: return
         val changes = json["changes"] as? JsonObject ?: return
+        val unfinished = prefs.getBoolean(K_FOLLOW_UP, false)
+        // Written to disk before anything is applied: being killed halfway must leave a trace.
+        if (changes.isNotEmpty() && !unfinished) prefs.edit().putBoolean(K_FOLLOW_UP, true).commit()
         val applied = applyCloudChanges(db, changes)
         synchronized(manifestLock) {
             if (gen != generation) return
             prefs.edit().putLong(K_PULLED, rev).apply()
         }
-        if (applied.rows > 0) {
-            synchronized(dirty) { dirty += applied.tables }
-            lastReceived += applied.rows
+        synchronized(dirty) { dirty += applied.tables }
+        lastReceived += applied.rows
+        if (applied.rows > 0 || unfinished) {
             // Now, not after the push: if the push fails, the next pull won't bring these changes again.
             try {
-                onPulled(applied)
+                onPulled(applied.copy(unfinished = unfinished))
+                prefs.edit().remove(K_FOLLOW_UP).apply()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                Log.w("CloudSync", "Follow-up after cloud changes failed", e)
+                Log.w("CloudSync", "Follow-up after cloud changes failed; the next sync does it again", e)
             }
-        }
+        } else if (changes.isNotEmpty()) prefs.edit().remove(K_FOLLOW_UP).apply()
     }
 
     /** The last cloud change applied here; sent with each push. */
@@ -856,6 +862,7 @@ class CloudSync(
             "weekly_goal" to s.weeklyGoal.toString(),
             "seed_color" to "#%06x".format(accent),
             "timezone" to ZoneId.systemDefault().id,
+            "first_day_of_week" to firstDayOfWeek.value.toString(), // 1 Monday to 7 Sunday
             "app_version" to (runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull() ?: ""),
         )
     }
@@ -882,6 +889,8 @@ class CloudSync(
         private const val K_ROWS = "rows"
         /** The server's rev as of the last cloud changes applied here. */
         private const val K_PULLED = "pulled_rev"
+        /** Set while cloud changes were applied but records and Health Connect haven't followed. */
+        private const val K_FOLLOW_UP = "follow_up"
         private const val WORK_NOW = "cloud-sync"
         private const val WORK_PERIODIC = "cloud-sync-periodic"
 

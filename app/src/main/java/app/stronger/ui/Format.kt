@@ -16,7 +16,9 @@ import kotlin.math.roundToLong
 
 fun Double.clean(maxDecimals: Int = 2): String {
     if (abs(this - this.roundToLong()) < 1e-6) return this.roundToLong().toString()
-    return "%.${maxDecimals}f".format(Locale.US, this).trimEnd('0').trimEnd('.')
+    val text = "%.${maxDecimals}f".format(Locale.US, this)
+    // Only decimals: without a point, the zeros are part of the number.
+    return if ('.' in text) text.trimEnd('0').trimEnd('.') else text
 }
 
 fun WeightUnit.fromKg(kg: Double): Double = kg * perKg

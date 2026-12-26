@@ -1,5 +1,6 @@
 package app.stronger.ui.exercises
 
+import app.stronger.data.repRecords
 import app.stronger.ui.components.ReadyBadge
 import app.stronger.data.readyToProgress
 import androidx.compose.material.icons.outlined.StickyNote2
@@ -332,7 +333,7 @@ fun ExerciseDetailScreen(id: Long, nav: Nav) {
     var tab by rememberSaveable { mutableIntStateOf(0) }
     var editing by rememberSaveable { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
-    var confirmDelete by remember { mutableStateOf(false) }
+    var confirmDelete by rememberSaveable { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val e = exercise ?: return
     val allSessions = remember(rows) {
@@ -359,7 +360,7 @@ fun ExerciseDetailScreen(id: Long, nav: Nav) {
         ?: e.machineInUse?.takeIf { cur -> filterMachines.any { it.id == cur } } ?: IN_KG
     // What the shown sets are measured in.
     val unit = if (machineFilter == IN_KG) settings.unit else WeightUnit.PLATES
-    var machineSheet by remember { mutableStateOf(false) }
+    var machineSheet by rememberSaveable { mutableStateOf(false) }
     val sessions = remember(allSessions, stepFilter, machineFilter) {
         val here = allSessions.mapNotNull { s -> s.copy(sets = s.sets.filter { (it.machineId ?: IN_KG) == machineFilter }).takeIf { it.sets.isNotEmpty() } }
         if (stepFilter == ALL_STEPS) here
@@ -416,7 +417,7 @@ fun ExerciseDetailScreen(id: Long, nav: Nav) {
                         onPick = { step -> chosenStep = null; scope.launch { c.repo.setCurrentProgression(e.id, step) } },
                         onAdd = { name, notes, start, advance -> scope.launch { c.repo.addProgression(e.id, name, notes, start, advance) } },
                         onSave = { scope.launch { c.repo.saveProgressions(it) } },
-                        onRemove = { p -> scope.launch { c.repo.removeProgression(p.id) } },
+                        onRemove = { p -> scope.launch { c.repo.removeProgression(p.id, c.active.session.value) } },
                         onLabelHistory = { step -> scope.launch { c.repo.assignHistory(e.id, step) } },
                     )
                 }
@@ -459,11 +460,12 @@ private fun SummaryTab(
     progression: @Composable () -> Unit,
 ) {
     val metrics = metricsFor(e, sessions.any { s -> s.sets.any { it.pauseReps.isNotEmpty() } }, bodyKg, unit)
-    var targets by remember { mutableStateOf(false) }
+    var targets by rememberSaveable { mutableStateOf(false) }
     if (targets) TargetsSheet(e, unit, onSave = { targets = false; onSaveExercise(it) }, onDismiss = { targets = false })
-    var focusSheet by remember { mutableStateOf(false) }
+    var focusSheet by rememberSaveable { mutableStateOf(false) }
     if (focusSheet) app.stronger.ui.components.FocusPickerSheet(e, onSave = { onSaveExercise(e.copy(focusMetrics = it)) }, onDismiss = { focusSheet = false })
-    var metric by remember(e.tracking, e.equipment, metrics) { mutableStateOf(metrics.first()) }
+    var picked by rememberSaveable { mutableStateOf<Metric?>(null) }
+    val metric = picked?.takeIf { it in metrics } ?: metrics.first()
     LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -514,7 +516,7 @@ private fun SummaryTab(
                             metrics.forEachIndexed { i, m ->
                                 ToggleButton(
                                     checked = metric == m,
-                                    onCheckedChange = { metric = m },
+                                    onCheckedChange = { picked = m },
                                     shapes = when (i) {
                                         0 -> ButtonGroupDefaults.connectedLeadingButtonShapes()
                                         metrics.lastIndex -> ButtonGroupDefaults.connectedTrailingButtonShapes()
@@ -755,16 +757,11 @@ private fun RecordsTab(e: ExerciseEntity, sessions: List<ExerciseSession>, unit:
                             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                         VSpace(8.dp)
-                        (1..12).forEach { reps ->
-                            val reached = all.filter { it.second.straightReps >= reps }
-                            val best = if (e.isAssisted) reached.filter { it.second.load != null }.minByOrNull { it.second.load!! }
-                                else reached.maxByOrNull { it.second.load ?: 0.0 }?.takeIf { (it.second.load ?: 0.0) > 0 }
-                            if (best != null) {
-                                Row(Modifier.padding(vertical = 4.dp)) {
-                                    Text("$reps RM", Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
-                                    Text(formatWeightWithUnit(best.second.load ?: 0.0, unit), style = MaterialTheme.typography.titleSmallEmphasized)
-                                    Text("  " + best.first.startedAt.formatDate("MMM d"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                }
+                        repRecords(all, e.isAssisted) { it.second }.forEach { (reps, best) ->
+                            Row(Modifier.padding(vertical = 4.dp)) {
+                                Text("$reps RM", Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+                                Text(formatWeightWithUnit(best.second.load ?: 0.0, unit), style = MaterialTheme.typography.titleSmallEmphasized)
+                                Text("  " + best.first.startedAt.formatDate("MMM d"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                         }
                     }

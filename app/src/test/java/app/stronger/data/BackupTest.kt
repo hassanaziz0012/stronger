@@ -33,6 +33,8 @@ class BackupTest {
         env.db.workouts().insertWithSets(WorkoutEntity(name = "Pull Day", startedAt = 9_000_000, endedAt = 9_500_000), listOf(set(bench, 0, 90.0, 8)))
         env.db.templates().insert(TemplateEntity(name = "Upper", exercisesJson = "[]", position = 2))
         env.db.measurements().insert(MeasurementEntity(kind = MeasureKind.entries.first(), takenAt = 123, value = 80.5))
+        env.db.health().upsertDays(listOf(HealthDayEntity(id = 20_000, date = "2024-10-04", steps = 1234)))
+        env.db.health().insertSessions(listOf(HealthSessionEntity(hcId = "a", title = "Run", exerciseType = 56, typeLabel = "Run", startedAt = 5, endedAt = 9, source = "x")))
         env.repo.settings.update { it.copy(unit = WeightUnit.LB, defaultRestSeconds = 77) }
     }
 
@@ -41,7 +43,7 @@ class BackupTest {
         val before = BackupManager(env.repo).export()
 
         val m = env.db.maintenance()
-        m.clearSets(); m.clearWorkouts(); m.clearTemplates(); m.clearProgressions(); m.clearExercises(); m.clearMeasurements()
+        m.clearSets(); m.clearWorkouts(); m.clearTemplates(); m.clearProgressions(); m.clearExercises(); m.clearMeasurements(); m.clearHealthDays(); m.clearHealthSessions()
         env.repo.settings.update { AppSettings() }
         assertEquals(0, env.db.workouts().all().size)
 
@@ -51,6 +53,8 @@ class BackupTest {
         assertEquals(4, env.db.workouts().allSets().size)
         assertEquals(2, env.db.exercises().all().size)
         assertEquals("Upper", env.db.templates().all().single().name)
+        assertEquals(1234L, env.db.health().allDays().single().steps)
+        assertEquals("a", env.db.health().allSessions().single().hcId)
         assertEquals(80.5, env.db.measurements().all().single().value, 0.0)
         val step = env.db.progressions().all().single()
         assertEquals("Knee plank", step.name)
@@ -105,13 +109,20 @@ class BackupTest {
         assertEquals(2, env.db.workouts().all().size)
     }
 
-    /** The backup holds the user's own tables; the cloud mirrors those plus the Health Connect ones. */
+    @Test fun aBackupFromBeforeHealthHistoryLeavesWhatIsHere() = runBlocking {
+        seed()
+        val manager = BackupManager(env.repo)
+        val old = AppJson.decodeFromString<Backup>(manager.export()).copy(version = 4, healthDays = null, healthSessions = null)
+        manager.restore(AppJson.encodeToString(old))
+        assertEquals(1, env.db.health().allDays().size)
+        assertEquals(1, env.db.health().allSessions().size)
+    }
+
     @Test fun backupAndCloudTableListsAgree() {
         val backupTables = Backup.serializer().descriptor.elementNames.toSet() - setOf("version", "exportedAt", "settings")
-        val healthOnly = setOf("health_days", "health_sessions")
         assertEquals(
-            "Backup fields vs CloudTables (without ${healthOnly}); a new table must go in both, or be listed here",
-            CloudTables.toSet() - healthOnly, backupTables,
+            "Backup fields vs CloudTables; a new table must go in both",
+            CloudTables.toSet(), backupTables.map { it.replace(Regex("[A-Z]")) { c -> "_" + c.value.lowercase() } }.toSet(),
         )
     }
 }

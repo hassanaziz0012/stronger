@@ -1,5 +1,8 @@
 package app.stronger.ui.workout
 
+import app.stronger.data.isWorking
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
 import app.stronger.ui.components.ReadyBadge
 import app.stronger.data.readyNextTime
 import app.stronger.data.isAssisted
@@ -272,13 +275,13 @@ fun ExerciseBlock(
     onOpenExercise: () -> Unit,
     onToggleSet: (exKey: Long, setKey: Long) -> Unit,
     modifier: Modifier = Modifier,
-    onTimeSet: (exKey: Long, setKey: Long) -> Unit = { _, _ -> },
+    onTimeSet: (exKey: Long, setKey: Long) -> Unit,
     /** Saves the exercise's sticky note, which shows in every workout; null where there is none (templates). */
     onStickyNote: ((String) -> Unit)? = null,
     /** Called after a note is swiped away, with a message and a way to bring it back. */
-    onDeleted: (message: String, undo: () -> Unit) -> Unit = { _, _ -> },
+    onDeleted: (message: String, undo: () -> Unit) -> Unit,
     /** Adds a rest-pause aiming for [goal] reps; live workouts also restart the rest from it. */
-    onAddPause: (exKey: Long, setKey: Long, goal: Int?) -> Unit = { e, st, goal -> store.update { it.updateSet(e, st) { x -> x.addPause(goal) } } },
+    onAddPause: (exKey: Long, setKey: Long, goal: Int?) -> Unit,
     /** Holding the name and dragging reorders the exercise; null where it can't be. */
     reorder: Reorder? = null,
 ) {
@@ -294,9 +297,15 @@ fun ExerciseBlock(
     val saveSticky = { v: String -> savedSticky = v; onStickyNote?.invoke(v); Unit }
     LaunchedEffect(sticky) {
         if (onStickyNote != null && sticky != savedSticky) {
-            delay(500)
+            // While a past workout is edited it's only kept with the draft, so it can go there at once.
+            if (mode !is EditorMode.History) delay(500)
             saveSticky(sticky)
         }
+    }
+    // Changed somewhere else, like the same exercise's other block, while nothing is being typed here.
+    LaunchedEffect(info?.notes) {
+        val notes = info?.notes.orEmpty()
+        if (sticky == savedSticky && notes != sticky.trim()) { sticky = notes; savedSticky = notes }
     }
     // Typing that's still waiting out the delay is saved when the exercise leaves the screen.
     val flushSticky by rememberUpdatedState { if (onStickyNote != null && sticky != savedSticky) saveSticky(sticky) }
@@ -395,8 +404,7 @@ fun ExerciseBlock(
                         }
                         if (live) {
                             // Today's sets decide once they're all ticked; until then it's last time's.
-                            val finished = ex.sets.any { it.type == SetType.NORMAL || it.type == SetType.FAILURE } &&
-                                ex.sets.none { !it.done && (it.type == SetType.NORMAL || it.type == SetType.FAILURE) }
+                            val finished = ex.sets.filter { it.type.isWorking() }.let { w -> w.isNotEmpty() && w.all { it.done } }
                             val detail = when {
                                 finished -> "next time".takeIf { readyNextTime(ex, info, unit) }
                                 !readyToProgress(previous, info, unit, planned = ex.sets) -> null
@@ -478,7 +486,7 @@ fun ExerciseBlock(
                 ColumnHeaders(tracking, info?.equipment, unit.label, live)
                 val labels = SetLabels()
                 val pauseFree = if (live) pauseFreeWins(ex, previous).map { it.key }.toSet() else emptySet()
-                val goal = pauseGoal(ex) { i -> (if (live) targetFor(ex, i, previous, info, unit) else null) ?: hintFor(ex, i, previous) }
+                val goal = pauseGoal(ex, previous) { i -> (if (live) targetFor(ex, i, previous, info, unit) else null) ?: hintFor(ex, i, previous) }
                 ex.sets.forEachIndexed { i, set ->
                     val label = labels.next(set.type)
                     key(set.key) {
@@ -723,7 +731,7 @@ private fun ExerciseDialogs(
                 onDismissRequest = onDismiss,
                 title = { Text("Superset with") },
                 text = {
-                    Column {
+                    Column(Modifier.verticalScroll(rememberScrollState())) {
                         others.forEach { o ->
                             ListItem(
                                 onClick = { onDismiss(); store.update { it.superset(ex.key, o.key) } },

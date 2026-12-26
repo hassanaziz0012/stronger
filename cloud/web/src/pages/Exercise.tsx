@@ -1,17 +1,19 @@
 import { useState } from 'preact/hooks';
-import type { Exercise, SetWithWorkout } from '../api';
+import type { Exercise, Machine, Progression, SetWithWorkout } from '../api';
 import { LineChart } from '../charts';
-import { BODY_PARTS, clean, EQUIPMENT, formatClock, formatDate, formatLoad, formatOneRm, formatSeconds, formatSet, fromKg, groupByWorkout, load, loadVolume, oneRm, plural, unitLabel, type LoadUnit } from '../format';
+import { BODY_PARTS, clean, EQUIPMENT, formatClock, formatCompact, formatDate, formatLoad, formatOneRm, formatSeconds, formatSet, fromKg, groupByWorkout, load, loadVolume, oneRm, plural, straightReps, unitLabel, type LoadUnit } from '../format';
+import { ALL_STEPS, bestOneRm, bestWorkoutVolume, charted, filterSets, IN_KG, leastAssisted, maxBy, notWarmup, repRecords } from '../stats';
 import { Async, ButtonGroup, Link, Section, Stat, TopBar, useApp, useLoad } from '../ui';
 import { SetRows } from './Workout';
 
-/** A per-workout number to chart. [kg] metrics are in kg, or plates on a machine, and are converted to the display unit before [fmt] sees them. */
-type Metric = { key: string; label: string; per: (sets: SetWithWorkout[]) => number; kg?: boolean; fmt: (v: number, u: LoadUnit) => string };
+/**
+ * A per-workout number to chart, null when the workout has nothing to show. [kg] metrics are in kg, or plates on a
+ * machine, and are converted to the display unit before [fmt] sees them.
+ */
+type Metric = { key: string; label: string; per: (sets: SetWithWorkout[]) => number | null; kg?: boolean; fmt: (v: number, u: LoadUnit) => string };
 
 const sum = (xs: number[]) => xs.reduce((a, b) => a + b, 0);
 const max = (xs: number[]) => (xs.length ? Math.max(...xs) : 0);
-const working = (sets: SetWithWorkout[]) => sets.filter((s) => s.type !== 'WARMUP');
-const withReps = (sets: SetWithWorkout[]) => working(sets).filter((x) => (x.reps ?? 0) > 0);
 const weightFmt = (v: number, u: LoadUnit) => `${clean(v, 1)} ${unitLabel(u)}`;
 
 function metrics(e: Exercise): Metric[] {
@@ -19,52 +21,59 @@ function metrics(e: Exercise): Metric[] {
     case 'WEIGHT_REPS':
       if (e.equipment === 'ASSISTED_BODYWEIGHT') {
         return [
-          { key: 'assist', label: 'Least assistance', kg: true, per: (s) => { const w = withReps(s).map((x) => load(x) ?? 0); return w.length ? Math.min(...w) : 0; }, fmt: weightFmt },
-          { key: 'reps', label: 'Reps', per: (s) => sum(working(s).map((x) => x.reps ?? 0)), fmt: (v) => `${v} reps` },
+          { key: 'assist', label: 'Least assistance', kg: true, per: (s) => { const x = leastAssisted(charted(s)); return x ? load(x) : null; }, fmt: weightFmt },
+          { key: 'reps', label: 'Reps', per: (s) => sum(charted(s).map((x) => x.reps ?? 0)), fmt: (v) => `${v} reps` },
         ];
       }
       return [
-        { key: '1rm', label: 'Est. 1RM', kg: true, per: (s) => max(working(s).map(oneRm)), fmt: weightFmt },
-        { key: 'weight', label: 'Max weight', kg: true, per: (s) => max(withReps(s).map((x) => load(x) ?? 0)), fmt: weightFmt },
-        { key: 'volume', label: 'Volume', kg: true, per: (s) => sum(working(s).map(loadVolume)), fmt: (v, u) => `${Math.round(v).toLocaleString()} ${unitLabel(u)}` },
-        { key: 'reps', label: 'Reps', per: (s) => sum(working(s).map((x) => x.reps ?? 0)), fmt: (v) => `${v} reps` },
+        { key: '1rm', label: 'Est. 1RM', kg: true, per: (s) => max(charted(s).map(oneRm)), fmt: weightFmt },
+        { key: 'weight', label: 'Max weight', kg: true, per: (s) => max(charted(s).map((x) => load(x) ?? 0)), fmt: weightFmt },
+        { key: 'volume', label: 'Volume', kg: true, per: (s) => sum(notWarmup(s).map(loadVolume)), fmt: (v, u) => `${Math.round(v).toLocaleString()} ${unitLabel(u)}` },
+        { key: 'reps', label: 'Reps', per: (s) => sum(charted(s).map((x) => x.reps ?? 0)), fmt: (v) => `${v} reps` },
       ];
     case 'REPS':
       return [
-        { key: 'best', label: 'Best set', per: (s) => max(working(s).map((x) => x.reps ?? 0)), fmt: (v) => `${v} reps` },
-        { key: 'total', label: 'Total reps', per: (s) => sum(working(s).map((x) => x.reps ?? 0)), fmt: (v) => `${v} reps` },
+        { key: 'best', label: 'Best set', per: (s) => max(charted(s).map(straightReps)), fmt: (v) => `${v} reps` },
+        { key: 'total', label: 'Total reps', per: (s) => sum(charted(s).map((x) => x.reps ?? 0)), fmt: (v) => `${v} reps` },
       ];
     case 'DURATION':
       return [
-        { key: 'best', label: 'Longest', per: (s) => max(working(s).map((x) => x.seconds ?? 0)), fmt: (v) => formatSeconds(Math.round(v)) },
-        { key: 'total', label: 'Total time', per: (s) => sum(working(s).map((x) => x.seconds ?? 0)), fmt: (v) => formatClock(v) },
+        { key: 'best', label: 'Longest', per: (s) => max(charted(s).map((x) => x.seconds ?? 0)), fmt: (v) => formatSeconds(Math.round(v)) },
+        { key: 'total', label: 'Total time', per: (s) => sum(charted(s).map((x) => x.seconds ?? 0)), fmt: (v) => formatClock(v) },
       ];
     default:
       return [
-        { key: 'dist', label: 'Distance', per: (s) => sum(s.map((x) => x.distance_km ?? 0)), fmt: (v) => `${clean(v)} km` },
-        { key: 'time', label: 'Time', per: (s) => sum(s.map((x) => x.seconds ?? 0)), fmt: (v) => formatClock(v) },
-        { key: 'pace', label: 'Pace', per: (s) => { const d = sum(s.map((x) => x.distance_km ?? 0)); return d ? sum(s.map((x) => x.seconds ?? 0)) / d : 0; }, fmt: (v) => `${formatClock(v)} /km` },
+        { key: 'dist', label: 'Distance', per: (s) => sum(charted(s).map((x) => x.distance_km ?? 0)), fmt: (v) => `${clean(v)} km` },
+        { key: 'time', label: 'Time', per: (s) => sum(charted(s).map((x) => x.seconds ?? 0)), fmt: (v) => formatClock(v) },
+        { key: 'pace', label: 'Pace', per: (s) => { const w = charted(s), d = sum(w.map((x) => x.distance_km ?? 0)); return d ? sum(w.map((x) => x.seconds ?? 0)) / d : null; }, fmt: (v) => `${formatClock(v)} /km` },
       ];
   }
 }
 
 function Records({ e, sets, shownIn }: { e: Exercise; sets: SetWithWorkout[]; shownIn: LoadUnit }) {
   const { unit } = useApp();
-  const w = working(sets);
-  const best = (score: (s: SetWithWorkout) => number) => w.reduce<SetWithWorkout | undefined>((b, s) => (score(s) > (b ? score(b) : 0) ? s : b), undefined);
+  const w = notWarmup(sets);
+  if (!w.length) return null;
+  const assisted = e.equipment === 'ASSISTED_BODYWEIGHT';
   const cards: [string, string, SetWithWorkout | undefined][] = [];
-  if (e.tracking === 'WEIGHT_REPS' && e.equipment !== 'ASSISTED_BODYWEIGHT') {
-    const r1 = best(oneRm), rw = best((s) => ((s.reps ?? 0) > 0 ? load(s) ?? 0 : 0)), rv = best(loadVolume);
-    cards.push(['Est. 1RM', r1 ? `${formatOneRm(oneRm(r1), shownIn)} ${unitLabel(shownIn)}` : '–', r1]);
-    cards.push([shownIn === 'PLATES' ? 'Most plates' : 'Heaviest', rw ? formatLoad(load(rw) ?? 0, shownIn) : '–', rw]);
-    cards.push(['Best set volume', rv ? `${Math.round(fromKg(loadVolume(rv), shownIn)).toLocaleString()} ${unitLabel(shownIn)}` : '–', rv]);
+  if (e.tracking === 'WEIGHT_REPS' && assisted) {
+    const least = leastAssisted(w);
+    if (least) cards.push(['Least assistance', formatLoad(load(least)!, shownIn), least]);
+  } else if (e.tracking === 'WEIGHT_REPS') {
+    const r1 = bestOneRm(w)!, rw = maxBy(w.filter((s) => (s.reps ?? 0) > 0), (s) => load(s) ?? 0), rv = maxBy(w, loadVolume)!;
+    const workout = bestWorkoutVolume(sets)!;
+    const total = (v: number) => `${formatCompact(fromKg(v, shownIn))} ${unitLabel(shownIn)}`;
+    cards.push(['Est. 1RM', `${formatOneRm(oneRm(r1), shownIn)} ${unitLabel(shownIn)}`, r1]);
+    if (rw) cards.push([shownIn === 'PLATES' ? 'Most plates' : 'Heaviest', formatLoad(load(rw) ?? 0, shownIn), rw]);
+    cards.push(['Best set volume', total(loadVolume(rv)), rv]);
+    cards.push(['Best workout volume', total(workout.volume), workout.set]);
   }
   if (e.tracking === 'WEIGHT_REPS' || e.tracking === 'REPS') {
-    const rr = best((s) => s.reps ?? 0);
-    cards.push(['Most reps', rr ? `${rr.reps}` : '–', rr]);
+    const rr = maxBy(w, straightReps)!;
+    cards.push(['Most reps', `${straightReps(rr)}`, rr]);
   }
-  if (e.tracking === 'DURATION') { const r = best((s) => s.seconds ?? 0); cards.push(['Longest', r ? formatSeconds(r.seconds ?? 0) : '–', r]); }
-  if (e.tracking === 'DISTANCE_DURATION') { const r = best((s) => s.distance_km ?? 0); cards.push(['Farthest', r ? `${clean(r.distance_km ?? 0)} km` : '–', r]); }
+  if (e.tracking === 'DURATION') { const r = maxBy(w, (s) => s.seconds ?? 0)!; cards.push(['Longest', formatSeconds(r.seconds ?? 0), r]); }
+  if (e.tracking === 'DISTANCE_DURATION') { const r = maxBy(w, (s) => s.distance_km ?? 0)!; cards.push(['Farthest', `${clean(r.distance_km ?? 0)} km`, r]); }
   return (
     <div class="grid stats">
       {cards.map(([label, value, s]) => (
@@ -74,16 +83,9 @@ function Records({ e, sets, shownIn }: { e: Exercise; sets: SetWithWorkout[]; sh
   );
 }
 
-/** Heaviest weight lifted for each rep count, and the est. 1RM it implies. */
-function RepRecords({ sets, shownIn }: { sets: SetWithWorkout[]; shownIn: LoadUnit }) {
-  const byReps = new Map<number, SetWithWorkout>();
-  for (const s of working(sets)) {
-    const r = s.reps ?? 0;
-    if (r < 1 || r > 20 || !load(s)) continue;
-    const cur = byReps.get(r);
-    if (!cur || (load(s) ?? 0) > (load(cur) ?? 0)) byReps.set(r, s);
-  }
-  const rows = [...byReps.entries()].sort((a, b) => a[0] - b[0]);
+/** Heaviest weight (assisted: least help) for each rep count, and the est. 1RM it implies. */
+function RepRecords({ sets, shownIn, assisted }: { sets: SetWithWorkout[]; shownIn: LoadUnit; assisted: boolean }) {
+  const rows = repRecords(sets, assisted);
   if (!rows.length) return null;
   return (
     <>
@@ -93,10 +95,10 @@ function RepRecords({ sets, shownIn }: { sets: SetWithWorkout[]; shownIn: LoadUn
           <Link key={reps} href={`/workouts/${s.workout_id}`}>
             <span class="lead">{reps}</span>
             <div class="grow">
-              <div class="title-s num">{formatLoad(load(s) ?? 0, shownIn)} × {reps}</div>
+              <div class="title-s num">{formatLoad(load(s) ?? 0, shownIn)}</div>
               <div class="body-m muted">{formatDate(s.started_at)}</div>
             </div>
-            <span class="body-m muted num">{formatOneRm(oneRm(s), shownIn)} 1RM</span>
+            {!assisted && <span class="body-m muted num">{formatOneRm(oneRm(s), shownIn)} 1RM</span>}
           </Link>
         ))}
       </div>
@@ -104,31 +106,40 @@ function RepRecords({ sets, shownIn }: { sets: SetWithWorkout[]; shownIn: LoadUn
   );
 }
 
+function Chips({ label, options, value, onPick }: { label: string; options: [number, string][]; value: number; onPick: (v: number) => void }) {
+  return (
+    <div class="chips" role="group" aria-label={label}>
+      {options.map(([v, text]) => (
+        <button key={v} class={`chip ${v === value ? 'on' : ''}`} aria-pressed={v === value} onClick={() => onPick(v)}>{text}</button>
+      ))}
+    </div>
+  );
+}
+
 export function ExercisePage({ id }: { id: number }) {
   const { unit, machines } = useApp();
-  const l = useLoad<{ exercise: Exercise; sets: SetWithWorkout[] }>(`/exercises/${id}`);
+  const l = useLoad<{ exercise: Exercise; sets: SetWithWorkout[]; progressions?: Progression[] }>(`/exercises/${id}`);
   const [metricKey, setMetricKey] = useState<string | null>(null);
   const [shown, setShown] = useState(10);
-  const [picked, setPicked] = useState<string | null>(null);
+  const [pickedStep, setStep] = useState<number | null>(null);
+  const [pickedMachine, setMachine] = useState<number | null>(null);
 
   return (
     <Async l={l}>
-      {({ exercise: e, sets: all }) => {
-        // Sets in plates only compare with others on the same machine, so one machine (or kg) shows at a time.
-        const on = (s: SetWithWorkout) => String(s.machine_id ?? 'kg');
-        const places = [...new Set(all.map(on))].sort((a, b) => Number(b === 'kg') - Number(a === 'kg'));
-        const now = String(e.current_machine_id ?? 'kg');
-        const place = picked != null && places.includes(picked) ? picked : places.includes(now) ? now : places[0] ?? 'kg';
-        const sets = all.filter((s) => on(s) === place);
-        const shownIn: LoadUnit = place === 'kg' ? unit : 'PLATES';
+      {({ exercise: e, sets: all, progressions = [] }) => {
+        const f = filterSets(e, all, progressions, machines, pickedStep, pickedMachine);
+        const { sets } = f;
+        const shownIn: LoadUnit = f.machine === IN_KG ? unit : 'PLATES';
         const ms = metrics(e);
         const metric = ms.find((m) => m.key === metricKey) ?? ms[0];
         const workouts = groupByWorkout(sets);
         const points = workouts
-          .map((w) => ({ x: w.startedAt, y: metric.per(w.sets) }))
-          .filter((p) => p.y > 0)
-          .map((p) => ({ x: p.x, y: metric.kg ? fromKg(p.y, shownIn) : p.y }))
+          .flatMap((w) => { const y = metric.per(w.sets); return y == null ? [] : [{ x: w.startedAt, y: metric.kg ? fromKg(y, shownIn) : y }]; })
           .reverse();
+        // With all steps together, each workout says which it was done at.
+        const stepNames = (w: SetWithWorkout[]) => (f.step === ALL_STEPS
+          ? [...new Set(w.map((s) => s.progression_id))].flatMap((id) => f.steps.find((p) => p.id === id)?.name ?? []).join(', ')
+          : '');
         return (
           <>
             <TopBar title={e.name} backTo="/exercises" />
@@ -139,12 +150,18 @@ export function ExercisePage({ id }: { id: number }) {
               <span class="body-m muted">{plural(workouts.length, 'workout')}</span>
             </div>
             {e.notes && <div class="card high body-l" style="margin-bottom:12px;white-space:pre-wrap">{e.notes}</div>}
-            {(places.length > 1 || place !== 'kg') && (
-              <div style="margin-bottom:12px">
-                <ButtonGroup small value={place} onChange={setPicked} options={places.map((p) => [p, p === 'kg' ? `In ${unitLabel(unit)}` : machines.get(Number(p))?.name ?? 'Machine'] as [string, string])} />
-              </div>
+            {f.steps.length > 0 && (
+              <Chips label="Progression step" value={f.step} onPick={setStep}
+                options={[[ALL_STEPS, 'All steps'], ...f.steps.map((p) => [p.id, p.id === e.current_progression_id ? `${p.name} (now)` : p.name] as [number, string])]} />
             )}
-            {sets.length === 0 ? <div class="empty body-l">You haven't done this one yet.</div> : (
+            {f.machines.length > 0 && (
+              <Chips label="Machine" value={f.machine} onPick={setMachine}
+                options={[
+                  ...(f.showKg ? [[IN_KG, `In ${unitLabel(unit)}`] as [number, string]] : []),
+                  ...f.machines.map((m: Machine) => [m.id, m.id === e.current_machine_id ? `${m.name} (now)` : m.name] as [number, string]),
+                ]} />
+            )}
+            {sets.length === 0 ? <div class="empty body-l">{all.length ? 'Nothing logged here yet.' : "You haven't done this one yet."}</div> : (
               <>
                 <Records e={e} sets={sets} shownIn={shownIn} />
                 <div class="card" style="margin-top:12px">
@@ -154,7 +171,7 @@ export function ExercisePage({ id }: { id: number }) {
                   </div>
                   <LineChart points={points} format={(y) => metric.fmt(y, shownIn)} />
                 </div>
-                {e.tracking === 'WEIGHT_REPS' && e.equipment !== 'ASSISTED_BODYWEIGHT' && <RepRecords sets={sets} shownIn={shownIn} />}
+                {e.tracking === 'WEIGHT_REPS' && <RepRecords sets={sets} shownIn={shownIn} assisted={e.equipment === 'ASSISTED_BODYWEIGHT'} />}
                 <Section title="History" />
                 <div class="grid two">
                   {workouts.slice(0, shown).map((w) => (
@@ -163,6 +180,7 @@ export function ExercisePage({ id }: { id: number }) {
                         <span class="title-s">{w.name}</span>
                         <span class="body-m muted">{formatDate(w.startedAt)}</span>
                       </Link>
+                      {stepNames(w.sets) && <div class="label-m primary" style="margin:0 0 8px">{stepNames(w.sets)}</div>}
                       {w.sets.find((s) => s.exercise_note) && <p class="body-m muted" style="margin:0 0 8px">{w.sets.find((s) => s.exercise_note)!.exercise_note}</p>}
                       <SetRows sets={w.sets} tracking={e.tracking} equipment={e.equipment} />
                     </div>

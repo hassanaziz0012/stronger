@@ -1,5 +1,6 @@
 package app.stronger.service
 
+import android.app.AlarmManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -21,6 +22,7 @@ import app.stronger.data.FORGOTTEN_AFTER_MS
 import app.stronger.data.Session
 import app.stronger.data.SetTimer
 import app.stronger.data.SetType
+import app.stronger.data.doneSetCount
 import app.stronger.data.elapsedMillis
 import app.stronger.data.estimatedEnd
 import app.stronger.data.isPaused
@@ -45,6 +47,10 @@ class WorkoutService : Service() {
     private val scope = MainScope()
     private var watchJob: Job? = null
     private val nm by lazy { getSystemService(NotificationManager::class.java) }
+    private val alarms by lazy { getSystemService(AlarmManager::class.java) }
+    private val idleAlarm by lazy {
+        PendingIntent.getService(this, 9, Intent(this, WorkoutService::class.java).setAction(ACTION_IDLE), PendingIntent.FLAG_IMMUTABLE)
+    }
     private val active by lazy { container.active }
     /** The last-activity time already asked about, so "Still training?" goes out once per lull. */
     private var askedAbout = 0L
@@ -64,6 +70,7 @@ class WorkoutService : Service() {
             ACTION_DONE -> active.finishSetTimer()
             ACTION_PAUSE_WORKOUT -> active.pause()
             ACTION_RESUME_WORKOUT -> active.resume()
+            ACTION_IDLE -> active.session.value?.let { if (!it.isPaused && it.setTimer == null && it.restEndsAt == null) askIfIdle(it) }
         }
         val session = active.session.value
         if (session == null) {
@@ -90,6 +97,7 @@ class WorkoutService : Service() {
                 return@collectLatest
             }
             nm.notify(ONGOING_ID, build(session))
+            alarms.cancel(idleAlarm)
             if (session.isPaused) {
                 releaseAwake()
                 nm.cancel(IDLE_ID)
@@ -119,7 +127,7 @@ class WorkoutService : Service() {
 
     /** Alerts when the get-ready countdown ends, so you know to start, and again at the set's goal, with a buzz at the milestone between. */
     private suspend fun watchSetTimer(timer: SetTimer) {
-        if (timer.paused) return
+        if (timer.paused) { releaseAwake(); return }
         val goAt = timer.startedAt
         // Keep the CPU awake until the goal alert (bounded, in case the timer has no goal).
         holdAwake(((goAt + (timer.targetSeconds ?: 0) * 1000L) - System.currentTimeMillis()).coerceIn(0, 2 * 60 * 60_000L) + 10_000)
@@ -186,15 +194,28 @@ class WorkoutService : Service() {
     /**
      * Twenty minutes without a ticked set (an hour if nothing's been ticked yet, to allow for warming
      * up), asks once whether the workout is still going.
-     * Finishing later still ends it at the last set, so this is only a reminder.
+     * Finishing later still ends it at the last set, so this is only a reminder. An alarm asks too
+     * ([ACTION_IDLE]), since the delay stands still while the phone sleeps in a pocket.
      */
     private suspend fun askIfStillTraining(session: Session) {
+        if (session.lastActivityAt() != askedAbout) nm.cancel(IDLE_ID)
+        val at = session.idleAt()
+        val wait = at - System.currentTimeMillis()
+        if (wait > 0) {
+            alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, idleAlarm)
+            delay(wait)
+        }
+        askIfIdle(session)
+    }
+
+    private fun Session.idleAt() = lastActivityAt() + if (doneSetCount == 0) 60 * 60_000L else FORGOTTEN_AFTER_MS * 2
+
+    /** Asks whether [session] is still going, once per lull, if it has been quiet long enough. */
+    private fun askIfIdle(session: Session) {
         val last = session.lastActivityAt()
-        if (last != askedAbout) nm.cancel(IDLE_ID)
-        val done = session.exercises.sumOf { e -> e.sets.count { it.done } }
-        val at = last + if (done == 0) 60 * 60_000L else FORGOTTEN_AFTER_MS * 2
-        delay((at - System.currentTimeMillis()).coerceAtLeast(0))
-        if (last == askedAbout) return
+        // A second of slack: an alarm or delay may be a moment early.
+        if (last == askedAbout || System.currentTimeMillis() + 1_000 < session.idleAt()) return
+        val done = session.doneSetCount
         askedAbout = last
         nm.notify(
             IDLE_ID,
@@ -324,6 +345,7 @@ class WorkoutService : Service() {
     )
 
     override fun onDestroy() {
+        alarms.cancel(idleAlarm)
         chime.stop()
         releaseAwake()
         scope.cancel()
@@ -365,6 +387,7 @@ class WorkoutService : Service() {
         private const val ACTION_DONE = "done"
         private const val ACTION_PAUSE_WORKOUT = "pause_workout"
         private const val ACTION_RESUME_WORKOUT = "resume_workout"
+        private const val ACTION_IDLE = "idle"
 
         fun start(context: Context) {
             runCatching { context.startForegroundService(Intent(context, WorkoutService::class.java)) }

@@ -1,5 +1,7 @@
 package app.stronger.ui.profile
 
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.Dispatchers
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -82,10 +84,11 @@ internal fun AboutSheet(version: String, onDismiss: () -> Unit) {
 internal fun ChangelogSheet(currentVersion: String, onDismiss: () -> Unit) {
     val updater = LocalContext.current.container.updater
     val uri = LocalUriHandler.current
-    var entries by remember { mutableStateOf(changelog(updater.cachedReleases())) }
+    var entries by remember { mutableStateOf(emptyList<ChangelogEntry>()) }
     var loading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(Unit) {
+        entries = withContext(Dispatchers.IO) { changelog(updater.cachedReleases()) }
         try {
             entries = changelog(updater.fetchReleases())
         } catch (e: CancellationException) {

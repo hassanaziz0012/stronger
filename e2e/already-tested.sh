@@ -3,6 +3,8 @@
 #   tested=true    a push to master (or a release on top of it) has exactly the files its pull request
 #                  already passed with: nothing has to run
 #   no_phone=true  nothing changed that goes into the app or its phone tests
+#   tests=09 20 25 of those, only the server changed (cloud/worker, cloud/migrations): the phone tests that
+#                  run the real Worker are enough
 # When in doubt (an API error, a direct push, a branch that was behind) it prints neither, and everything
 # runs. Every job that can be skipped asks for itself, rather than wait for another job to say it.
 # Needs GH_TOKEN, BEFORE (the branch's commit before the push), FULL=true to run everything regardless,
@@ -47,7 +49,12 @@ if [ "$GITHUB_EVENT_NAME" = push ] && [ "$BEFORE" != "$(git rev-parse HEAD^1)" ]
 echo "$changed" >&2
 # What goes into the app or the phone tests, less the two files there that don't.
 if [ -n "$changed" ] && ! grep -vxE 'gradle/maven-mirror\.init\.gradle|e2e/README\.md' <<<"$changed" |
-  grep -qE '^(unknown$|app/|gradle/|e2e/|\.github/actions/build-apk/|(build\.gradle\.kts|settings\.gradle\.kts|gradle\.properties|gradlew[^/]*)$)'; then
-  echo "no_phone=true"
-  say "Nothing in the app or its phone tests changed: no phone tests."
+  grep -qE '^(unknown$|app/|gradle/|e2e/|\.github/actions/build-apk/|(\.github/workflows/e2e\.yml|build\.gradle\.kts|settings\.gradle\.kts|gradle\.properties|gradlew[^/]*)$)'; then
+  if grep -qE '^cloud/(worker|migrations)/' <<<"$changed"; then
+    echo "tests=09 20 25"
+    say "Of the app and its phone tests nothing changed, but the server did: phone tests 09, 20 and 25 only."
+  else
+    echo "no_phone=true"
+    say "Nothing in the app or its phone tests changed: no phone tests."
+  fi
 fi

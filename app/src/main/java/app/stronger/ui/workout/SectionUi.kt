@@ -1,5 +1,7 @@
 package app.stronger.ui.workout
 
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -192,7 +194,7 @@ fun MoveToSectionDialog(session: Session, current: Long?, onDismiss: () -> Unit,
         onDismissRequest = onDismiss,
         title = { Text("Move to section") },
         text = {
-            Column {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
                 session.sections.filter { it.key != current }.forEach { s ->
                     ListItem(onClick = { onPick(s.key) }) { Text(s.name) }
                 }

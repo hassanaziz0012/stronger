@@ -53,12 +53,14 @@ export const formatSeconds = (sec: number) => (sec >= 60 ? formatClock(sec) : `$
 export const pauseReps = (s: WorkoutSet): number[] => {
   try { return JSON.parse(s.pause_reps || '[]'); } catch { return []; }
 };
+/** Reps before the first rest-pause: what records go by. As SetEntity.straightReps in the app. */
+export const straightReps = (s: WorkoutSet) => Math.max(0, (s.reps ?? 0) - pauseReps(s).reduce((a, b) => a + b, 0));
 
 export function formatReps(s: WorkoutSet): string {
   const total = s.reps ?? 0;
   const p = pauseReps(s);
   if (!p.length) return String(total);
-  return [Math.max(0, total - p.reduce((a, b) => a + b, 0)), ...p].join('+');
+  return [straightReps(s), ...p].join('+');
 }
 
 export function formatSet(s: WorkoutSet, tracking: Tracking, u: Unit, equipment?: string): string {
@@ -78,7 +80,7 @@ export function formatSet(s: WorkoutSet, tracking: Tracking, u: Unit, equipment?
 /** In the unit of [load]. Epley, single reps are their own max; goes by reps before any rest-pause. Copied in Kotlin (Model.kt `estimatedOneRepMax`); change both. */
 export function oneRm(s: WorkoutSet): number {
   const w = load(s) ?? 0;
-  const reps = Math.max(0, (s.reps ?? 0) - pauseReps(s).reduce((a, b) => a + b, 0));
+  const reps = straightReps(s);
   if (reps <= 0 || w <= 0) return 0;
   return reps === 1 ? w : w * (1 + reps / 30);
 }
@@ -139,15 +141,46 @@ export function formatMeasure(kind: string, value: number, u: Unit): string {
 
 // ---- Dates ----
 
+// Dates are the phone's (meta.timezone), as in the app; the browser's own zone without one.
+let zone: string | undefined;
+let parts: Intl.DateTimeFormat | undefined;
+export function setZone(z?: string) {
+  zone = z;
+  parts = undefined;
+  try { new Intl.DateTimeFormat('en-US', { timeZone: z }); } catch { zone = undefined; }
+}
+
 const dayMs = 86_400_000;
-export const startOfDay = (t: number) => { const d = new Date(t); d.setHours(0, 0, 0, 0); return d.getTime(); };
-export const fmt = (t: number, o: Intl.DateTimeFormatOptions) => new Date(t).toLocaleString(undefined, o);
-export const formatDate = (t: number) => fmt(t, { weekday: 'short', month: 'short', day: 'numeric', year: new Date(t).getFullYear() === new Date().getFullYear() ? undefined : 'numeric' });
+
+function clockParts(t: number): Record<string, number> {
+  parts ??= new Intl.DateTimeFormat('en-US', { timeZone: zone, year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric', hourCycle: 'h23' });
+  return Object.fromEntries(parts.formatToParts(t).map((p) => [p.type, Number(p.value)]));
+}
+
+/** The calendar date of an instant, as days since 1970-01-01: stepping by days and weeks can't trip over DST. */
+export function dayOf(t: number): number {
+  const p = clockParts(t);
+  return Date.UTC(p.year, p.month - 1, p.day) / dayMs;
+}
+
+/** Minutes after local midnight. */
+export const minutesOfDay = (t: number) => { const p = clockParts(t); return p.hour * 60 + p.minute; };
+
+/** meta.first_day_of_week: ISO day number, 1 Monday to 7 Sunday. */
+export const firstDayOfWeek = (v?: string) => (/^[1-7]$/.test(v ?? '') ? Number(v) : 1);
+
+/** The first day (as [dayOf]) of the week [day] is in. Day 0 was a Thursday, ISO day 4. */
+export const weekOf = (day: number, first = 1) => day - ((((day + 4 - first) % 7) + 7) % 7);
+
+export const fmt = (t: number, o: Intl.DateTimeFormatOptions) => new Date(t).toLocaleString(undefined, { timeZone: zone, ...o });
+/** Formats a [dayOf] number. */
+export const fmtDay = (day: number, o: Intl.DateTimeFormatOptions) => fmt(day * dayMs, { ...o, timeZone: 'UTC' });
+export const formatDate = (t: number) => fmt(t, { weekday: 'short', month: 'short', day: 'numeric', year: fmt(t, { year: 'numeric' }) === fmt(Date.now(), { year: 'numeric' }) ? undefined : 'numeric' });
 export const formatTime = (t: number) => fmt(t, { hour: 'numeric', minute: '2-digit' });
 export const formatMonth = (t: number) => fmt(t, { month: 'long', year: 'numeric' });
 
 export function relativeDay(t: number, now = Date.now()): string {
-  const days = Math.round((startOfDay(now) - startOfDay(t)) / dayMs);
+  const days = dayOf(now) - dayOf(t);
   if (days <= 0) return 'Today';
   if (days === 1) return 'Yesterday';
   if (days < 7) return `${days} days ago`;
@@ -155,14 +188,6 @@ export function relativeDay(t: number, now = Date.now()): string {
   if (days < 60) return `${Math.floor(days / 7)} weeks ago`;
   if (days < 365) return `${Math.floor(days / 30)} months ago`;
   return fmt(t, { month: 'short', day: 'numeric', year: 'numeric' });
-}
-
-/** Monday-start weeks, like the app's default. */
-export function startOfWeek(t: number): number {
-  const d = new Date(startOfDay(t));
-  const dow = (d.getDay() + 6) % 7;
-  d.setDate(d.getDate() - dow);
-  return d.getTime();
 }
 
 export const plural = (n: number, word: string, many = word + 's') => `${n.toLocaleString()} ${n === 1 ? word : many}`;

@@ -38,9 +38,14 @@ fun Session.moveExercise(key: Long, delta: Int): Session {
         val moved = exercises.mapIndexed { n, ex -> if (n == i) ex.copy(sectionKey = neighbour.sectionKey, sectionName = null, supersetId = null) else ex }
         return copy(exercises = moved.dissolveLonelySupersets()).withSectionOrder()
     }
+    // Past a whole superset at once, so it never lands between exercises that belong together.
+    val group = neighbour.supersetId?.takeIf { it != exercises[i].supersetId }
+    val step = if (delta < 0) -1 else 1
+    var to = j
+    if (group != null) while (exercises.getOrNull(to + step)?.supersetId == group) to += step
     val list = exercises.toMutableList()
-    list.add(j, list.removeAt(i))
-    return copy(exercises = list)
+    list.add(to, list.removeAt(i))
+    return copy(exercises = list.leaveSupersetIfApart(key))
 }
 
 /** Swaps exercise [key] for another. What you typed stays; what the sets aimed for was the old exercise's, so it goes (see [withGoalsFromLastTime]). */
@@ -86,12 +91,17 @@ fun Session.restoreSet(exKey: Long, index: Int, set: SessionSet) = updateExercis
 
 /** A template keeps targets but never completion state. */
 fun Session.asTemplateExercises() = namedSections().exercises.map { ex ->
-    ex.copy(progressionId = null, sets = ex.sets.map { it.copy(done = false, prMask = 0, rir = null, doneAt = null, pauseReps = emptyList(), goal = null, goalKg = null, goalPlates = null) })
+    ex.copy(progressionId = null, sets = ex.sets.map { it.copy(done = false, prMask = 0, rir = null, doneAt = null, pauseReps = emptyList(), goal = null, goalKg = null, goalPlates = null, savedId = null) })
 }
 
-/** Starts a workout from template exercises with fresh keys. */
+/** Starts a workout from the exercises of a template or a past workout, with fresh keys. Sets with rest-pauses start at the reps before the first. */
 fun List<SessionExercise>.freshCopy() = map { ex ->
-    ex.copy(key = Keys.next(), progressionId = null, sets = ex.sets.map { it.copy(key = Keys.next(), done = false, prMask = 0, rir = null, doneAt = null, pauseReps = emptyList()) })
+    ex.copy(key = Keys.next(), progressionId = null, sets = ex.sets.map {
+        it.copy(
+            key = Keys.next(), done = false, prMask = 0, rir = null, doneAt = null, reps = it.straightReps, pauseReps = emptyList(),
+            goal = null, goalKg = null, goalPlates = null, savedId = null,
+        )
+    })
 }
 
 val Session.doneSetCount get() = exercises.sumOf { ex -> ex.sets.count { it.done } }
@@ -413,8 +423,8 @@ fun SetEntity.toSessionSet(key: Long = Keys.next()) = SessionSet(
     done = true, prMask = prMask, rir = rir, pauseReps = pauseReps, goal = goal, goalKg = goalKg, goalPlates = goalPlates,
 )
 
-/** Just what was lifted, as a blank set's suggestion. */
-fun SetEntity.numbers() = toSessionSet(0).let { SessionSet(key = 0, weightKg = it.weightKg, plates = it.plates, reps = it.reps, seconds = it.seconds, distanceKm = it.distanceKm) }
+/** Just what was lifted, as a blank set's suggestion: with rest-pauses, the reps before the first, since that's what was done straight. */
+fun SetEntity.numbers() = toSessionSet(0).let { SessionSet(key = 0, weightKg = it.weightKg, plates = it.plates, reps = it.straightReps, seconds = it.seconds, distanceKm = it.distanceKm) }
 
 /**
  * This set as a row of [workoutId]'s [exerciseIndex]th exercise, taking the exercise-level fields
@@ -425,7 +435,7 @@ fun SessionSet.toSetEntity(
     supersetId: Int? = null, exerciseNote: String = "", restSeconds: Int? = null, progressionId: Long? = null,
     machineId: Long? = null, plateKg: Double? = null,
 ) = SetEntity(
-    workoutId = workoutId, exerciseId = exerciseId, exerciseIndex = exerciseIndex, setIndex = setIndex,
+    id = savedId ?: 0, workoutId = workoutId, exerciseId = exerciseId, exerciseIndex = exerciseIndex, setIndex = setIndex,
     type = type, weightKg = if (machineId == null) weightKg else plateKg?.let { kg -> plates?.times(kg) },
     reps = reps, seconds = seconds, distanceKm = distanceKm,
     prMask = prMask, supersetId = supersetId, exerciseNote = exerciseNote, restSeconds = restSeconds,
@@ -536,6 +546,17 @@ fun recordChance(ex: SessionExercise, index: Int, hint: SessionSet?, tracking: T
     }
 }
 
+/**
+ * The best set for each rep count from 1 to 12, among those that reached it before any rest-pause:
+ * the heaviest, or with the least assistance on [assisted] lifts. Copied in cloud/web/src/stats.ts;
+ * cloud/test/shared-cases.json holds both to the same answers.
+ */
+fun <T> repRecords(sets: List<T>, assisted: Boolean, set: (T) -> SetEntity): Map<Int, T> = (1..12).mapNotNull { reps ->
+    val reached = sets.filter { set(it).straightReps >= reps && set(it).load != null }
+    val best = if (assisted) reached.minByOrNull { set(it).load!! } else reached.maxByOrNull { set(it).load!! }?.takeIf { set(it).load!! > 0 }
+    best?.let { reps to it }
+}.toMap()
+
 // ---- Rest-pause ----
 
 /** Whether a set's reps can be split by rest-pauses: rep-counted working sets. */
@@ -544,12 +565,12 @@ fun canRestPause(set: SessionSet, tracking: TrackingType) =
 
 /**
  * The reps working sets aim for, to offer finishing a short one with a rest-pause: the most that
- * any of them suggests through [suggest]. A later set's own suggestion is often lower (last
+ * any of them suggests through [suggest], or did last time ([previous]), rest-pauses included. A later set's own suggestion is often lower (last
  * time's tailed off, or there was no such set and it copies the one above), but you're still
  * going for the same reps.
  */
-fun pauseGoal(ex: SessionExercise, suggest: (Int) -> SessionSet?): Int? =
-    ex.sets.indices.filter { ex.sets[it].type.isWorking() }.mapNotNull { suggest(it)?.reps }.maxOrNull()
+fun pauseGoal(ex: SessionExercise, previous: List<SetEntity>?, suggest: (Int) -> SessionSet?): Int? =
+    ex.sets.indices.filter { ex.sets[it].type.isWorking() }.flatMap { listOfNotNull(suggest(it)?.reps, previousFor(ex, it, previous)?.reps) }.maxOrNull()
 
 /** Whether a ticked set should offer finishing it with a rest-pause: a working set short of [goal]. */
 fun offersPause(set: SessionSet, goal: Int?): Boolean =

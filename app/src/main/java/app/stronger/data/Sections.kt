@@ -98,12 +98,17 @@ fun Session.moveExerciseTo(exKey: Long, sectionKey: Long?, index: Int): Session 
     val anchor = inSection.getOrNull(index.coerceAtLeast(0))
     val list = others.toMutableList()
     list.add(if (anchor == null) list.size else list.indexOf(anchor), moved)
-    val id = moved.supersetId
-    val kept = if (id != null) {
-        val at = list.indices.filter { list[it].supersetId == id }
-        if (at.last() - at.first() + 1 == at.size) list else list.map { if (it.key == exKey) it.copy(supersetId = null) else it }
-    } else list
-    return copy(exercises = kept.dissolveLonelySupersets()).withSectionOrder()
+    // In section order first: at the end of its section, it's still at the end of the whole list here.
+    val placed = copy(exercises = list).withSectionOrder()
+    return placed.copy(exercises = placed.exercises.leaveSupersetIfApart(exKey))
+}
+
+/** Lets exercise [key], just moved, go from its superset when it's no longer next to the others in it. */
+internal fun List<SessionExercise>.leaveSupersetIfApart(key: Long): List<SessionExercise> {
+    val id = firstOrNull { it.key == key }?.supersetId
+    val at = indices.filter { id != null && this[it].supersetId == id }
+    val together = at.isEmpty() || at.last() - at.first() + 1 == at.size
+    return (if (together) this else map { if (it.key == key) it.copy(supersetId = null) else it }).dissolveLonelySupersets()
 }
 
 /** Exercises in section [key], or without a section when null. */

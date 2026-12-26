@@ -152,7 +152,7 @@ fun HealthScreen(nav: Nav) {
     var picked by rememberSaveable { mutableStateOf(HealthMetric.SLEEP) }
     val metric = picked.takeIf { it in metrics } ?: metrics.firstOrNull() ?: HealthMetric.SLEEP
     var range by rememberSaveable { mutableStateOf(HealthRange.MONTH) }
-    var opened by remember { mutableStateOf<HealthDayEntity?>(null) }
+    var openedId by rememberSaveable { mutableStateOf<Long?>(null) }
     val today = LocalDate.now().toEpochDay()
     val rows = remember(days, range, today) {
         val shown = days.filter { it.id > today - range.days }.sortedByDescending { it.id }
@@ -201,14 +201,14 @@ fun HealthScreen(nav: Nav) {
                             r.label, style = MaterialTheme.typography.titleSmallEmphasized, color = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.padding(start = 4.dp, top = 20.dp, bottom = 8.dp).semantics { heading() },
                         )
-                        is DayRow -> DayItem(r, metric, today) { opened = r.day }
+                        is DayRow -> DayItem(r, metric, today) { openedId = r.day.id }
                     }
                 }
             }
         }
     }
 
-    opened?.let { d -> DaySheet(d, days, loadedSessions) { opened = null } }
+    days.firstOrNull { it.id == openedId }?.let { d -> DaySheet(d, days, loadedSessions) { openedId = null } }
 }
 
 /** Every metric with data, as scrollable primary tabs: they switch everything below them. */

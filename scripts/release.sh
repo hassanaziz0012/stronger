@@ -9,7 +9,8 @@
 #
 # Options
 #   --publish            bump the version, commit "Release X.Y.Z", tag vX.Y.Z, push, GitHub release.
-#                        Needs a clean working tree: commit the work first.
+#                        Needs a clean working tree: commit the work first. Without --ci the APK must be
+#                        signed with the same key as the last release.
 #   --bump KIND          patch (default), minor or major. Only with --publish.
 #   --version X.Y.Z      set the version instead of bumping. Only with --publish.
 #   --notes TEXT         release notes. Default: commit subjects since the last tag.
@@ -129,6 +130,29 @@ if [ $publish = 1 ]; then
   say "version $old_name ($old_code) -> $new_name ($((old_code + 1)))"
 fi
 
+# A phone refuses an update signed with another key, such as the debug key this computer signs with when it
+# has no keystore.properties. release.yml makes the same check for --ci. Sets $why when it fails.
+check_certificate() {
+  local sdk apksigner new old releases prev dir
+  sdk=${ANDROID_HOME:-$(sed -n 's/^sdk\.dir=//p' local.properties 2>/dev/null)}
+  apksigner=$(ls -d "$sdk"/build-tools/*/apksigner 2>/dev/null | sort -V | tail -1)
+  [ -n "$apksigner" ] || { why="no apksigner in the Android SDK (set ANDROID_HOME)"; return 1; }
+  cert() { "$apksigner" verify --print-certs "$1" | sed -n 's/.*certificate SHA-256 digest: //p' | head -1; }
+  new=$(cert "$apk")
+  [ -n "$new" ] || { why="could not read the APK's certificate"; return 1; }
+  # On its own line, so a failed call isn't taken to mean there is no earlier release.
+  releases=$(gh release list --exclude-drafts --limit 20 --json tagName --jq '.[].tagName') || { why="could not list the releases"; return 1; }
+  prev=$(grep -vx "v$new_name" <<<"$releases" | head -1 || true)
+  [ -n "$prev" ] || { say "no earlier release: certificate not compared"; return 0; }
+  dir=$(mktemp -d)
+  old=""
+  gh release download "$prev" --pattern '*.apk' --dir "$dir" && old=$(cert "$(ls "$dir"/*.apk | head -1)")
+  rm -rf "$dir"
+  [ -n "$old" ] || { why="could not read $prev's certificate"; return 1; }
+  [ "$new" = "$old" ] || { why="signed with a different key than $prev, so the phone could not update (is keystore.properties there?)"; return 1; }
+  say "signed with the same key as $prev"
+}
+
 # ---- Build ----
 # An entity changed without a Room version bump shows up as a modified existing schema file.
 # When publishing, compare with the last release too.
@@ -159,6 +183,11 @@ rm -f "$log"
 # Again: the build is what rewrites the schema files.
 schema_guard
 say "built $apk ($(du -h "$apk" | cut -f1))"
+# Before anything is installed, committed or pushed. A dry run only says so, to still show the rest.
+if [ $publish = 1 ] && ! check_certificate; then
+  [ $dry = 1 ] || die "$why"
+  say "dry run: a real release would stop here: $why"
+fi
 fi
 
 # ---- Phone ----
@@ -230,7 +259,8 @@ $notes
     say "done: $new_name"
     exit 0
   fi
-  git tag "v$new_name"
+  # The Release workflow can't see a draft release, so the tag says so: nothing then waits for it to be published.
+  if [ $draft = 1 ]; then git tag -a -m "Stronger $new_name (draft)" "v$new_name"; else git tag "v$new_name"; fi
   say "pushing $branch and v$new_name"
   # Atomic: a rejected branch must not leave the tag behind, since the tag alone starts the Release workflow.
   git push -q --atomic origin "$branch" "v$new_name" || die "push failed, so nothing was pushed; the version commit and tag v$new_name are only local. If $branch moved on origin, undo them (git tag -d v$new_name && git reset --hard HEAD~1), pull and run again; otherwise fix the cause and run: git push --atomic origin $branch v$new_name && gh release create v$new_name <apk>"

@@ -398,7 +398,8 @@ fun WorkoutDetailScreen(id: Long, nav: Nav) {
                                         if (c.active.isActive) {
                                             snackbar.showSnackbar("Finish the workout in progress first")
                                         } else {
-                                            c.active.start(app.stronger.data.Session(name = s.name, templateId = s.templateId, exercises = s.exercises.freshCopy()))
+                                            // One-time notes were for that day.
+                                            c.active.start(app.stronger.data.Session(name = s.name, templateId = s.templateId, exercises = s.exercises.freshCopy().map { it.copy(note = "") }))
                                             nav.liveWorkout()
                                         }
                                     }
@@ -507,7 +508,9 @@ fun WorkoutDetailScreen(id: Long, nav: Nav) {
             confirmButton = {
                 TextButton(onClick = {
                     confirmDelete = false
-                    scope.launch { c.repo.deleteWorkout(id); nav.back() }
+                    // Past this screen's life: records are worked out again after the workout is gone.
+                    c.scope.launch { c.repo.deleteWorkout(id) }
+                    nav.back()
                 }) { Text("Delete", color = MaterialTheme.colorScheme.error) }
             },
             dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Cancel") } },

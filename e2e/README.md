@@ -8,7 +8,7 @@ The phone tests live in `e2e/flows/`, one Maestro flow per test (`NN-name.yaml`)
 - **On GitHub:** Actions → **E2E** → *Run workflow*, type the test number in `tests` (`05`, or
   `05 13`), set `repeat` to run the whole selection several times. Leave `tests` empty for every
   test except 23 and 24. The workflow also runs on every pull request, on pushes to `master` and
-  before a release. Test 23 runs after a release is published and test 24 every night.
+  before a release, unless only documents changed (`scripts/docs-only.sh`). Test 23 runs after a release is published and test 24 every night.
   The tests are spread over up to 15 emulators by the times in `durations.txt`, which boot while the
   APKs are still building. A push to `master`
   with exactly the files its pull request passed with isn't tested again (nor is the release commit on top). The phone tests

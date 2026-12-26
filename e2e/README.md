@@ -95,7 +95,6 @@ e2e/
 | `shared/log-set.yaml` | `EXERCISE`, `SET`, `WEIGHT`, `REPS` | types the weight and reps of set `SET` and ticks it |
 | `shared/finish-workout.yaml` | — | *Finish*, confirms the dialog, waits for *Workout complete* / *New records!* |
 | `shared/done.yaml` | — | taps *Done* on the finished screen, waits for the Workout tab |
-| `shared/add-set.yaml` | `EXERCISE`, `SET` | adds one more set; an exercise added by hand starts with one |
 | `shared/pick-downloads.yaml` | — | opens the Downloads folder in Android's file picker |
 | `shared/restore-and-go-home.yaml` | — | launch, `restore-seed.yaml`, back to the Workout tab |
 | `shared/tab.yaml` | `TAB` | taps a bottom tab: `Profile`, `History`, `Workout`, `Exercises` |

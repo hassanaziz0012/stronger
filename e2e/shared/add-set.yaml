@@ -1,9 +1,0 @@
-# Adds one more set to the only exercise in the live workout. (An exercise added by hand starts
-# with one set, however many it had last time.)
-# env: EXERCISE (regex), SET = the number the new set gets.
-appId: ${APP_ID}
----
-- tapOn: '.*Add set'
-- extendedWaitUntil:
-    visible: 'Complete ${EXERCISE} set ${SET}'
-    timeout: 15000

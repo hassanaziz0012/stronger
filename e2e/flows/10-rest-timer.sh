@@ -38,8 +38,7 @@ load_seed rest-timer
 flow "$S/launch.yaml"
 flow "$S/start-empty.yaml"
 flow "$S/add-exercise.yaml" -e "EXERCISE=$BENCH" -e "SEARCH=Bench Press"
-flow "$S/add-set.yaml" -e "EXERCISE=$BENCH" -e SET=2
-flow "$S/add-set.yaml" -e "EXERCISE=$BENCH" -e SET=3
+# Three sets, like last time.
 flow "$S/tick-set.yaml" -e "EXERCISE=$BENCH" -e SET=1
 
 echo "-- the shade says Resting"

@@ -21,8 +21,8 @@ android {
         applicationId = "app.stronger"
         minSdk = 33
         targetSdk = 37
-        versionCode = 14
-        versionName = "1.0.13"
+        versionCode = 15
+        versionName = "1.0.14"
         // Only the e2e build type (see below) turns this on, so the app can reach a local server.
         buildConfigField("boolean", "ALLOW_LOCAL_HTTP", "false")
     }

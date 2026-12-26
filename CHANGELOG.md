@@ -2,6 +2,21 @@
 
 What changed in each release. `scripts/release.sh --publish` adds a section here and puts the same notes in the GitHub release, which the app's Settings > Changelog shows.
 
+## 1.0.14 (2026-12-26)
+
+- Totals and weights no longer lose their zeros: 1,200 kg could show as "12"
+- Moving to a new phone keeps your steps, sleep and heart-rate history, and backups now include it
+- Editing a past workout can't duplicate its sets any more, and discarding the edit brings back sticky notes too
+- An exercise you add during a workout starts with as many sets as last time
+- After a rest-paused set, the next workout suggests the reps you did before the pause, so it can't log a false record
+- "Do it again" starts fresh, without the old workout's goals and one-time notes
+- Dragging an exercise within a superset keeps it together
+- "Still training?" comes on time while the phone is locked
+- Workouts that didn't reach Health Connect are sent the next time you open the app
+- A run recorded by two apps counts once, and mixed cardio is no longer sent as strength training
+- Cloud sync: sending everything again can't leave workouts out, and big histories sync faster
+- Many small fixes: long lists in pop-ups scroll, half-filled forms survive turning the phone, and better screen reader support
+
 ## 1.0.13 (2026-12-24)
 
 - Dark mode is properly dark again: the full-screen set timer no longer turns pale pink

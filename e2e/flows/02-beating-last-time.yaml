@@ -26,11 +26,7 @@ appId: ${APP_ID}
 - extendedWaitUntil:
     visible: 'Mark Bench Press \(Barbell\) set 1 not done'
     timeout: 15000
-# Beat it on a second set.
-- tapOn: '.*Add set'
-- extendedWaitUntil:
-    visible: 'Complete Bench Press \(Barbell\) set 2'
-    timeout: 15000
+# Beat it on the second set, which is there because last time had two.
 - runFlow:
     file: ../shared/log-set.yaml
     env:

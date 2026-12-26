@@ -20,7 +20,7 @@ appId: ${APP_ID}
 - assertVisible: '60 × 12'
 - assertVisible: '62\.5'
 - assertVisible: '8'
-# Log 62.5 x 8 on all three sets and finish.
+# It starts with three sets, like last time: log 62.5 x 8 on each and finish.
 - runFlow:
     file: ../shared/log-set.yaml
     env:
@@ -29,22 +29,12 @@ appId: ${APP_ID}
       WEIGHT: 62.5
       REPS: 8
 - runFlow:
-    file: ../shared/add-set.yaml
-    env:
-      EXERCISE: 'Bench Press \(Barbell\)'
-      SET: 2
-- runFlow:
     file: ../shared/log-set.yaml
     env:
       EXERCISE: 'Bench Press \(Barbell\)'
       SET: 2
       WEIGHT: 62.5
       REPS: 8
-- runFlow:
-    file: ../shared/add-set.yaml
-    env:
-      EXERCISE: 'Bench Press \(Barbell\)'
-      SET: 3
 - runFlow:
     file: ../shared/log-set.yaml
     env:

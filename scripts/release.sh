@@ -115,7 +115,9 @@ if [ $publish = 1 ]; then
   # That run takes a minute when the merged pull request already passed with the same files.
   if [ $e2e = 1 ] && [ $ci = 0 ] && [ $dry = 0 ]; then
     sha=$(git rev-parse HEAD)
-    run=$(gh run list --workflow e2e.yml --commit "$sha" --event push --limit 1 --json databaseId -q '.[0].databaseId // empty')
+    # Commits that change only documents have no run: go by the one before them.
+    while run=$(gh run list --workflow e2e.yml --commit "$sha" --event push --limit 1 --json databaseId -q '.[0].databaseId // empty') \
+      && [ -z "$run" ] && scripts/docs-only.sh "$sha^1" "$sha"; do sha=$(git rev-parse "$sha^1"); done
     [ -n "$run" ] || die "no E2E run on GitHub for ${sha:0:7}: push it to the default branch first (or pass --no-e2e)"
     say "waiting for the E2E run of ${sha:0:7}: $(gh run view "$run" --json url -q .url)"
     gh run watch "$run" --exit-status --interval 30 >/dev/null || die "the end-to-end tests failed on ${sha:0:7}: gh run view $run --log-failed"

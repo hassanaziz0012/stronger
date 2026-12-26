@@ -5,7 +5,9 @@
 #   scripts/ship.sh "Title" ["Body"]    commit your work first; run from a feature branch
 #   scripts/ship.sh --no-check "Title"  skip scripts/check.sh (when it just ran)
 #   scripts/ship.sh --no-merge "Title"  stop after opening the PR
-#   scripts/ship.sh --no-wait "Title"   merge without waiting for GitHub's checks (docs-only changes)
+#   scripts/ship.sh --no-wait "Title"   merge without waiting for GitHub's checks
+#
+# A branch that changes only documents (scripts/docs-only.sh) is merged right away: nothing tests those.
 #
 # Talks to GitHub through its REST API only (gh api): Claude cloud sessions block GraphQL, which
 # gh pr and gh repo use.
@@ -33,6 +35,12 @@ base=$(gh api "repos/$repo" --jq .default_branch)
 branch=$(git rev-parse --abbrev-ref HEAD)
 [ "$branch" != "$base" ] || { echo "on $base: switch to a feature branch first" >&2; exit 1; }
 [ -z "$(git status --porcelain)" ] || { echo "uncommitted changes: commit first" >&2; exit 1; }
+
+git fetch -q origin "+refs/heads/$base:refs/remotes/origin/$base"
+if scripts/docs-only.sh "origin/$base...HEAD"; then
+    echo "only documents changed: no checks to run"
+    check=0 wait=0
+fi
 
 if [ "$check" = 1 ]; then scripts/check.sh || { echo "check.sh failed; not shipping" >&2; exit 1; }; fi
 

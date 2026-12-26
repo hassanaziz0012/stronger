@@ -25,6 +25,7 @@ on:
   push:
     tags: ['v*']
     branches: [master]
+    paths: [app/build.gradle.kts] # has the version; GitHub doesn't apply this to tags
 
 permissions:
   contents: read # the publish job alone gets write

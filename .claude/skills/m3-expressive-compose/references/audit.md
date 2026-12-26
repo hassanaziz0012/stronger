@@ -13,9 +13,9 @@ screen "expressive". Report findings first, then change code only if asked.
 grep -rn "MaterialExpressiveTheme\|MaterialTheme(" --include=*.kt app/src/main
 ```
 
-- [ ] material3 is `1.5.0-beta02` or newer (see `api-status.md` for older versions)
+- [ ] material3 is `1.5.0-beta01` or newer (see `api-status.md` for older versions)
 - [ ] Root theme is `MaterialExpressiveTheme`, with a dark scheme and dynamic color
-- [ ] No `@OptIn(ExperimentalMaterial3ExpressiveApi::class)` left on code that is now stable
+- [ ] No `@OptIn(ExperimentalMaterial3ExpressiveApi::class)` lines: `app/build.gradle.kts` opts in for the whole app
 
 ## 2. Hardcoded values
 

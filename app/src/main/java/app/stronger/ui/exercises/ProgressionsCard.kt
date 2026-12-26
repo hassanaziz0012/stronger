@@ -231,7 +231,7 @@ private fun StepEditorSheet(
     fun parse(s: String) = s.trim().toIntOrNull()?.takeIf { it > 0 }
 
     TextInputSheet(onDismissRequest = onDismiss) {
-        Column(Modifier.padding(horizontal = 24.dp).padding(bottom = 24.dp).navigationBarsPadding()) {
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 24.dp).padding(bottom = 24.dp).navigationBarsPadding()) {
             Text(if (initial == null) "Add step" else "Edit step", style = MaterialTheme.typography.headlineSmallEmphasized)
             Text(exercise.name, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             VSpace(16.dp)

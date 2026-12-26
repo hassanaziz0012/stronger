@@ -94,10 +94,11 @@ fun updateApk(release: GitHubRelease): GitHubAsset? = release.assets.firstOrNull
 
 private val releaseFilePath = Regex("""v?\d[\w.-]*/[\w-]+(\.[\w-]+)*\.apk""")
 
-/** Published releases, newest first, as changelog entries. */
+/** Published releases, newest first, as changelog entries. Not prereleases: "1.2.0-beta" would show up as another 1.2.0. */
 fun changelog(releases: List<GitHubRelease>): List<ChangelogEntry> = releases
-    .filter { !it.draft }
+    .filter { !it.draft && !it.prerelease }
     .mapNotNull { r -> AppVersion.parse(r.tag)?.let { it to r } }
+    .distinctBy { it.first }
     .sortedByDescending { it.first }
     .map { (v, r) ->
         ChangelogEntry(

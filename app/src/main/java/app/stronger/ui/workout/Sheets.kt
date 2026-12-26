@@ -72,6 +72,8 @@ fun RestPickerSheet(
     }
 }
 
+private const val MAX_TARGET = 2_000.0
+
 data class PlateLoad(val perSide: List<Double>, val achieved: Double)
 
 fun loadPlates(target: Double, bar: Double, plates: List<Double>): PlateLoad {
@@ -91,7 +93,8 @@ fun PlateCalculatorSheet(initialKg: Double?, settings: AppSettings, onDismiss: (
     val unit = settings.unit
     val bar = unit.fromKg(settings.barWeightKg).let { Math.round(it * 10) / 10.0 }
     var text by remember { mutableStateOf(initialKg?.let { unit.fromKg(it).clean() } ?: "") }
-    val target = text.toDoubleOrNull()
+    // Beyond any bar: a slip of the keyboard there would draw thousands of plates.
+    val target = text.toDoubleOrNull()?.takeIf { it <= MAX_TARGET }
     TextInputSheet(onDismissRequest = onDismiss) {
         Column(Modifier.padding(horizontal = 24.dp).padding(bottom = 24.dp).navigationBarsPadding().animateContentSize()) {
             Text("Plate calculator", style = MaterialTheme.typography.headlineSmallEmphasized)

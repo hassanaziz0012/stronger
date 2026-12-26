@@ -20,6 +20,7 @@ import androidx.room.TypeConverter
 import androidx.room.TypeConverters
 import androidx.room.Update
 import androidx.room.Upsert
+import androidx.room.withTransaction
 import androidx.sqlite.db.SupportSQLiteDatabase
 import kotlinx.coroutines.flow.Flow
 import kotlinx.serialization.Serializable
@@ -354,9 +355,6 @@ interface ProgressionDao {
     @Query("SELECT COUNT(*) FROM sets WHERE progressionId = :id")
     suspend fun setCount(id: Long): Int
 
-    @Query("SELECT COUNT(DISTINCT workoutId) FROM sets WHERE exerciseId = :exerciseId AND progressionId IS NULL")
-    suspend fun unassignedWorkouts(exerciseId: Long): Int
-
     /** Labels the exercise's sets logged before it had progressions with step [progressionId]. */
     @Query("UPDATE sets SET progressionId = :progressionId WHERE exerciseId = :exerciseId AND progressionId IS NULL")
     suspend fun assignUnassigned(exerciseId: Long, progressionId: Long)
@@ -513,14 +511,23 @@ interface WorkoutDao {
     )
     suspend fun refreshPlateWeights(): Int
 
-    @Query("DELETE FROM sets WHERE workoutId = :workoutId")
-    suspend fun deleteSets(workoutId: Long)
+    @Query("DELETE FROM sets WHERE id IN (:ids)")
+    suspend fun deleteSets(ids: List<Long>)
 
+    /**
+     * Saves workout [w] as edited, with [sets] as all of its sets. Those that were in it keep their id
+     * (0 for new ones), and unchanged ones aren't written: a set under a new id would come back a
+     * second time with a cloud edit of the old one.
+     */
     @Transaction
     suspend fun replace(w: WorkoutEntity, sets: List<SetEntity>) {
         update(w)
-        deleteSets(w.id)
-        insertSets(sets.map { it.copy(id = 0, workoutId = w.id) })
+        val old = sets(w.id).associateBy { it.id }
+        val claimed = mutableSetOf<Long>()
+        val (kept, added) = sets.map { it.copy(workoutId = w.id) }.partition { it.id in old && claimed.add(it.id) }
+        deleteSets((old.keys - claimed).toList())
+        updateSets(kept.filter { it != old[it.id] })
+        insertSets(added.map { it.copy(id = 0) })
     }
 
     @Transaction
@@ -598,6 +605,8 @@ interface MaintenanceDao {
     @Query("DELETE FROM measurements") suspend fun clearMeasurements()
     @Query("DELETE FROM progressions") suspend fun clearProgressions()
     @Query("DELETE FROM machines") suspend fun clearMachines()
+    @Query("DELETE FROM health_days") suspend fun clearHealthDays()
+    @Query("DELETE FROM health_sessions") suspend fun clearHealthSessions()
     @Insert suspend fun insertExercises(e: List<ExerciseEntity>)
     @Insert suspend fun insertWorkouts(w: List<WorkoutEntity>)
     @Insert suspend fun insertSets(s: List<SetEntity>)
@@ -622,16 +631,6 @@ interface SyncDao {
     suspend fun stamps(table: String, ids: List<Long>): List<SyncStampEntity>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun setStamps(s: List<SyncStampEntity>)
-
-    /** Forgets stamps of rows deleted before [before]; their deletes reached the cloud long ago. */
-    @Query(
-        """DELETE FROM sync_stamps WHERE changedAt < :before AND rowId NOT IN (
-             SELECT id FROM exercises WHERE tableName = 'exercises' UNION ALL SELECT id FROM progressions WHERE tableName = 'progressions'
-             UNION ALL SELECT id FROM machines WHERE tableName = 'machines'
-             UNION ALL SELECT id FROM workouts WHERE tableName = 'workouts' UNION ALL SELECT id FROM sets WHERE tableName = 'sets'
-             UNION ALL SELECT id FROM templates WHERE tableName = 'templates' UNION ALL SELECT id FROM measurements WHERE tableName = 'measurements')"""
-    )
-    suspend fun pruneStamps(before: Long)
 
     @Upsert suspend fun upsertExercises(e: List<ExerciseEntity>)
     @Upsert suspend fun upsertProgressions(p: List<ProgressionEntity>)
@@ -661,6 +660,16 @@ interface SyncDao {
  */
 object StampTriggers : RoomDatabase.Callback() {
     val tables = listOf("exercises", "progressions", "machines", "workouts", "sets", "templates", "measurements")
+
+    /**
+     * Forgets stamps of rows deleted before [before]; their deletes reached the cloud long ago. A
+     * statement per table: one for all of them looks through every row again for each stamp.
+     */
+    suspend fun prune(db: AppDatabase, before: Long) = db.withTransaction {
+        for (t in tables) db.openHelper.writableDatabase.execSQL(
+            "DELETE FROM sync_stamps WHERE tableName = '$t' AND changedAt < ? AND rowId NOT IN (SELECT id FROM $t)", arrayOf<Any>(before),
+        )
+    }
 
     /** Now in epoch milliseconds, in SQLite. */
     const val NOW = "CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)"

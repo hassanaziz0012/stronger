@@ -221,6 +221,19 @@ class TwoWaySyncTest {
         assertEquals(0L, sent.single { it.jsonObject["id"]!!.jsonPrimitive.long == set.id }.jsonObject["pr_mask"]!!.jsonPrimitive.long)
     }
 
+    @Test fun aFollowUpThatWasCutShortIsMadeUpForByTheNextSync() = runBlocking {
+        val (_, w) = workoutWithSets()
+        val set = db.workouts().sets(w).first()
+        val server = Server()
+        val seen = mutableListOf<CloudApplied>()
+        val sync = CloudSync(env.context, db, env.settings, server, onPulled = { seen += it; if (seen.size == 1) error("killed") })
+        val config = CloudConfig("https://example.test", "token")
+        server.rev = 1
+        server.changes = """{"sets": [{"id": ${set.id}, "t": ${System.currentTimeMillis() + 60_000}, "deleted": false, "row": ${set.copy(reps = 9).cloudRow()}}]}"""
+        repeat(3) { sync.syncLocked(config, verify = false, gen = 0) }
+        assertEquals("once, again for everything, then not any more", listOf(false, true), seen.map { it.unfinished })
+    }
+
     @Test fun aServerWithoutTwoWaySyncStillTakesPushes() = runBlocking {
         workoutWithSets()
         val pushed = mutableListOf<String>()

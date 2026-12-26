@@ -6,7 +6,7 @@ import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.Serializable
 
 /** The newest backup format this app writes and can restore. */
-const val BACKUP_VERSION = 4
+const val BACKUP_VERSION = 5
 
 @OptIn(ExperimentalSerializationApi::class)
 @Serializable
@@ -24,6 +24,9 @@ data class Backup(
     val progressions: List<ProgressionEntity> = emptyList(),
     /** Added in format 4, with the sets' plates. */
     val machines: List<MachineEntity> = emptyList(),
+    /** Added in format 5: what Health Connect gave, since it may not keep it as long. Null in older backups. */
+    val healthDays: List<HealthDayEntity>? = null,
+    val healthSessions: List<HealthSessionEntity>? = null,
 )
 
 class BackupManager(private val repo: Repository) {
@@ -41,6 +44,8 @@ class BackupManager(private val repo: Repository) {
                 measurements = db.measurements().all(),
                 progressions = db.progressions().all(),
                 machines = db.machines().all(),
+                healthDays = db.health().allDays(),
+                healthSessions = db.health().allSessions(),
             )
         }
         return AppJson.encodeToString(backup)
@@ -62,6 +67,9 @@ class BackupManager(private val repo: Repository) {
             m.insertSets(backup.sets)
             m.insertTemplates(backup.templates)
             m.insertMeasurements(backup.measurements)
+            // An older backup says nothing about health history, so what's here stays.
+            backup.healthDays?.let { m.clearHealthDays(); db.health().upsertDays(it) }
+            backup.healthSessions?.let { m.clearHealthSessions(); db.health().insertSessions(it) }
         }
         repo.settings.update { backup.settings }
         // Imported Health Connect ids may not exist on this phone; re-read from scratch.

@@ -1,5 +1,14 @@
 // One place that notices a new column added in some files but not others: D1 migrations, the Worker's TABLES,
 // the phone's cloudRow() functions and the web app's row types.
+//
+// A new column goes in: the entity's cloudRow() (CloudSync.kt), a D1 migration, TABLES in the Worker and the row
+// type in cloud/web/src/api.ts, which these tests check. Also add it to a stronger.py view if useful, and, for an
+// editable table, to KINDS in cloud/worker/edit.ts and the table's decoder in CloudSync.kt (*FromCloud), so cloud
+// edits round-trip. The Room schema needs a version bump and an AutoMigration.
+//
+// Deploy what's on master with `gh workflow run deploy-cloud.yml --ref master` (works anywhere), or from a checkout
+// with `cd cloud && secrets run -e CLOUDFLARE_API_TOKEN -e CLOUDFLARE_ACCOUNT_ID -- npm run deploy`. The app's own
+// tokens are in cloud/.secrets (gitignored, kept in the `secrets` vault).
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { TABLES } from '../worker/index';
@@ -29,6 +38,8 @@ function webKeys(type: string): string[] {
   return [...body.matchAll(/^\s+([a-z_0-9]+)\??:/gm)].map((m) => m[1]);
 }
 
+const STEPS = 'the places disagree about this table\'s columns: the top of cloud/test/schema.test.ts lists every place a column goes';
+
 describe('cloud schema', () => {
   const { sqlite } = testDb();
 
@@ -36,15 +47,15 @@ describe('cloud schema', () => {
     describe(table, () => {
       it('has the migrated columns in TABLES', () => {
         const migrated = (sqlite.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[]).map((c) => c.name);
-        expect([...cols].sort()).toEqual(migrated.sort());
+        expect([...cols].sort(), STEPS).toEqual(migrated.sort());
       });
 
       it('is what the phone sends', () => {
-        expect(cloudRowKeys(ENTITY[table]).sort()).toEqual([...cols].sort());
+        expect(cloudRowKeys(ENTITY[table]).sort(), STEPS).toEqual([...cols].sort());
       });
 
       it('is what the web types describe', () => {
-        expect(webKeys(WEB_TYPE[table]).sort()).toEqual([...cols].sort());
+        expect(webKeys(WEB_TYPE[table]).sort(), STEPS).toEqual([...cols].sort());
       });
     });
   }

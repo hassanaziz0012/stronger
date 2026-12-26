@@ -137,6 +137,51 @@ class DataDbFixesTest {
         assertEquals(1, env.db.workouts().sets(id).size)
     }
 
+    @Test fun editingAWorkoutKeepsItsSetIds() = runBlocking {
+        val id = workout(1_000, null, set(bench, 0), set(bench, 1, 90.0), set(bench, 2, 80.0))
+        val (a, b, c) = env.db.workouts().sets(id)
+        env.db.sync().setStamps(listOf(SyncStampEntity("sets", a.id, 1)))
+        val session = env.repo.sessionFromWorkout(id)!!
+        val ex = session.exercises.single()
+        // The second set goes, the third gets heavier and a new one follows.
+        val edited = session.copy(name = "Renamed", exercises = listOf(ex.copy(sets = listOf(ex.sets[0], ex.sets[2].copy(weightKg = 85.0), SessionSet(reps = 3, weightKg = 70.0, done = true)))))
+        env.repo.updateWorkout(id, edited, 2_000)
+        val after = env.db.workouts().sets(id)
+        assertEquals(listOf(a.id, c.id), after.take(2).map { it.id })
+        assertEquals(listOf(100.0, 85.0, 70.0), after.map { it.weightKg })
+        assertTrue(after[2].id !in listOf(a.id, b.id, c.id))
+        assertEquals("an untouched set isn't written", 1L, env.db.sync().stamps("sets", listOf(a.id)).single().changedAt)
+    }
+
+    @Test fun oldStampsOfDeletedRowsAreForgotten() = runBlocking {
+        val id = workout(1_000, null, set(bench))
+        val kept = env.db.workouts().sets(id).single().id
+        env.db.sync().setStamps(listOf(SyncStampEntity("sets", kept, 5), SyncStampEntity("sets", 998, 5), SyncStampEntity("sets", 999, 50), SyncStampEntity("workouts", kept + 500, 5)))
+        StampTriggers.prune(env.db, before = 10)
+        assertEquals(setOf(kept, 999L), env.db.sync().stamps("sets", listOf(kept, 998, 999)).map { it.rowId }.toSet())
+        assertTrue(env.db.sync().stamps("workouts", listOf(kept + 500)).isEmpty())
+    }
+
+    @Test fun anAddedExerciseGetsAsManySetsAsLastTime() = runBlocking {
+        workout(1_000, null, set(bench, 0), set(bench, 1), set(bench, 2))
+        val active = ActiveWorkout(env.context, env.repo, env.scope)
+        active.start(Session(name = "a", startedAt = 50_000))
+        active.addExercises(listOf(bench, squat))
+        repeat(50) { if (active.session.value!!.exercises.isEmpty()) delay(50) }
+        assertEquals(listOf(3, 1), active.session.value!!.exercises.map { it.sets.size })
+    }
+
+    @Test fun anExerciseDrawnFromThePoolGetsGoals() = runBlocking {
+        fun pooled(id: Long) = SessionExercise(exerciseId = id, sets = listOf(SessionSet(weightKg = 60.0, reps = 8)))
+        val active = ActiveWorkout(env.context, env.repo, env.scope)
+        val pool = PoolState(listOf(pooled(bench), pooled(squat)), emptyMap(), emptyMap(), 1)
+        active.start(Session(name = "a", startedAt = 50_000, exercises = listOf(pooled(bench)), pool = pool))
+        active.update { it.drawAnother() }
+        fun goal() = active.session.value!!.exercises.last().sets.single().goal
+        repeat(50) { if (goal() == null) delay(50) }
+        assertEquals(8, goal())
+    }
+
     @Test fun replaceFromToleratesDuplicateHealthConnectIds() = runBlocking {
         fun s(title: String) = HealthSessionEntity(hcId = "a", title = title, exerciseType = 1, typeLabel = "Run", startedAt = 5_000, endedAt = 6_000, source = "x")
         val day = HealthDayEntity(id = 100, date = "2026-01-01", steps = 5)

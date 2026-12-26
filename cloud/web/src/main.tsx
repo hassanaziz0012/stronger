@@ -1,7 +1,7 @@
 import { render } from 'preact';
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { api, clearCache, getToken, setToken, Unauthorized, type Exercise, type Machine, type Meta } from './api';
-import { formatDate, formatTime, relativeDay, type Unit } from './format';
+import { formatDate, formatTime, relativeDay, setZone, type Unit } from './format';
 import { Icon, type IconName } from './icons';
 import { applyTheme, DEFAULT_SEED } from './theme';
 import { App, ButtonGroup, ErrorCard, Link, Loader, navigate, usePath, type AppState } from './ui';
@@ -26,9 +26,16 @@ const TABS: { href: string; label: string; icon: IconName; match: (p: string) =>
   { href: '/templates', label: 'Templates', icon: 'templates', match: (p) => p.startsWith('/templates') },
 ];
 
-function Login({ onToken }: { onToken: (t: string) => void }) {
+/** Why a token the server accepted is still no good here: the website only ever reads. */
+function refusal(scope?: string): string | null {
+  if (scope === 'read') return null;
+  const which = scope === 'write' ? "That is the phone's write token" : scope === 'edit' ? 'That token can change your data (the edit token)' : "That isn't a read-only token";
+  return `${which}. Use the read-only token here.`;
+}
+
+function Login({ onToken, notice }: { onToken: (t: string) => void; notice: string | null }) {
   const [value, setValue] = useState('');
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(notice);
   const [busy, setBusy] = useState(false);
   const submit = async (e: Event) => {
     e.preventDefault();
@@ -37,7 +44,8 @@ function Login({ onToken }: { onToken: (t: string) => void }) {
     setBusy(true); setError(null);
     try {
       const ping = await api<{ scope?: string }>('/ping', t);
-      if (ping.scope === 'write') { setError('That is the phone\'s write token. Use the read-only token here.'); return; }
+      const no = refusal(ping.scope);
+      if (no) { setError(no); return; }
       onToken(t);
     } catch (err) {
       setError(err instanceof Unauthorized ? 'That token was not accepted.' : (err as Error).message);
@@ -86,7 +94,7 @@ function SettingsDialog({ open, onClose, state }: { open: boolean; onClose: () =
   );
 }
 
-function Shell({ token, onSignOut }: { token: string; onSignOut: () => void }) {
+function Shell({ token, onSignOut }: { token: string; onSignOut: (why?: string) => void }) {
   const path = usePath();
   const [meta, setMeta] = useState<Meta | null>(null);
   const [exercises, setExercises] = useState<Map<number, Exercise> | null>(null);
@@ -96,15 +104,25 @@ function Shell({ token, onSignOut }: { token: string; onSignOut: () => void }) {
   const [settings, setSettings] = useState(false);
 
   useEffect(() => {
-    Promise.all([api<{ meta: Meta }>('/meta', token), api<{ exercises: Exercise[]; machines: Machine[] }>('/exercises', token)]).then(
+    let loaded = false;
+    const refresh = () => Promise.all([api<{ meta: Meta }>('/meta', token), api<{ exercises: Exercise[]; machines: Machine[] }>('/exercises', token)]).then(
       ([m, e]) => {
+        loaded = true;
+        setZone(m.meta.timezone);
         setMeta(m.meta);
         if (m.meta.seed_color) applyTheme(m.meta.seed_color);
         setExercises(new Map(e.exercises.map((x) => [x.id, x])));
         setMachines(new Map(e.machines.map((x) => [x.id, x])));
       },
-      (e) => (e instanceof Unauthorized ? onSignOut() : setError(e.message)),
+      // With the app on screen, a failed refresh stays quiet.
+      (e) => (e instanceof Unauthorized ? onSignOut() : loaded || setError(e.message)),
     );
+    // A token saved before only read-only ones were accepted is signed out.
+    api<{ scope?: string }>('/ping', token).then((p) => { const no = refusal(p.scope); if (no) onSignOut(no); }, () => {});
+    refresh();
+    // Coming back to the tab picks up what the phone synced meanwhile.
+    addEventListener('focus', refresh);
+    return () => removeEventListener('focus', refresh);
   }, [token]);
 
   const state = useMemo<AppState | null>(() => meta && exercises && {
@@ -113,7 +131,7 @@ function Shell({ token, onSignOut }: { token: string; onSignOut: () => void }) {
     meta,
     exercises,
     machines,
-    signOut: onSignOut,
+    signOut: () => onSignOut(),
     openSettings: () => setSettings(true),
   }, [meta, exercises, machines, unit]);
 
@@ -161,8 +179,9 @@ function Shell({ token, onSignOut }: { token: string; onSignOut: () => void }) {
 
 function Root() {
   const [token, setTok] = useState(getToken());
-  if (!token) return <Login onToken={(t) => { setToken(t); setTok(t); navigate(location.pathname, true); }} />;
-  return <Shell token={token} onSignOut={() => { setToken(null); clearCache(); setTok(null); }} />;
+  const [notice, setNotice] = useState<string | null>(null);
+  if (!token) return <Login notice={notice} onToken={(t) => { setToken(t); setTok(t); navigate(location.pathname, true); }} />;
+  return <Shell token={token} onSignOut={(why) => { setToken(null); clearCache(); setNotice(why ?? null); setTok(null); }} />;
 }
 
 render(<Root />, document.getElementById('app')!);

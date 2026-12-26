@@ -170,7 +170,7 @@ export interface Template {
   pool_draw: number | null;
 }
 
-export type Meta = Partial<Record<'unit' | 'weekly_goal' | 'seed_color' | 'last_sync_at' | 'app_version' | 'timezone', string>>;
+export type Meta = Partial<Record<'unit' | 'weekly_goal' | 'seed_color' | 'last_sync_at' | 'app_version' | 'timezone' | 'first_day_of_week', string>>;
 
 export interface Overview {
   totals: { workouts: number; duration_ms: number; first_at: number | null; sets: number; volume_kg: number };

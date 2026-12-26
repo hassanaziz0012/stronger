@@ -53,6 +53,19 @@ class SourceRulesTest {
         assertTrue(bad.joinToString("\n"), bad.isEmpty())
     }
 
+    /** GitHub's builds (-PslimIcons, app/build.gradle.kts) pick icons by their import lines: a `*` finds none. */
+    @Test fun iconsAreImportedByName() {
+        val wildcard = Regex("""^\s*import\s+androidx\.compose\.material\.icons\.(\S+\.)?\*""")
+        // Every source set, as the slimIcons task reads all of src/.
+        val src = root.parentFile.parentFile
+        val bad = src.walkTopDown().filter { it.isFile && it.extension == "kt" }.flatMap { f ->
+            f.readLines().mapIndexedNotNull { i, line ->
+                if (wildcard.containsMatchIn(line)) "${f.relativeTo(src).path}:${i + 1}: import each icon by name, not with *" else null
+            }
+        }.toList()
+        assertTrue(bad.joinToString("\n"), bad.isEmpty())
+    }
+
     @Test fun swipeToDismissIsNeverInsideAnIntrinsicSizeMin() {
         val bad = sources.filter { f ->
             val text = f.readLines().filterNot { it.trimStart().startsWith("//") || it.trimStart().startsWith("*") }.joinToString("\n")

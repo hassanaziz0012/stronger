@@ -43,6 +43,7 @@ jobs:
       new: ${{ steps.version.outputs.new }} # this push is a release
       tag: ${{ steps.version.outputs.tag }}
       skip: ${{ steps.existing.outputs.skip }} # already published
+      draft: ${{ steps.draft.outputs.draft }} # release.sh --draft
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
@@ -52,6 +53,17 @@ jobs:
         env:
           BEFORE: ${{ github.event.before }}
         run: scripts/ci-release-version.sh >> "$GITHUB_OUTPUT"
+      # A draft never becomes "latest", which test 23 waits for, and this job's token can't see drafts:
+      # release.sh says it in the tag's message.
+      - name: See if the release is a draft
+        id: draft
+        if: github.ref_type == 'tag'
+        run: |
+          git fetch -q --depth=1 --force origin "refs/tags/$GITHUB_REF_NAME:refs/tags/$GITHUB_REF_NAME"
+          if [ "$(git cat-file -t "refs/tags/$GITHUB_REF_NAME")" = tag ] &&
+            [[ "$(git tag -l --format='%(contents:subject)' "$GITHUB_REF_NAME")" == *'(draft)' ]]; then
+            echo "draft=true" >> "$GITHUB_OUTPUT"
+          fi
       - name: Skip if already released
         id: existing
         if: steps.version.outputs.new == 'true'
@@ -69,10 +81,10 @@ jobs:
     uses: ./.github/workflows/e2e.yml
 
   # Whether this run or scripts/release.sh publishes it. Starts right away and waits for the release
-  # (e2e/ci-wait-for-apks.sh); red if it isn't published.
+  # (e2e/ci-wait-for-apks.sh); red if it isn't published. Not for a draft, which nothing can update to.
   updater:
     needs: check
-    if: needs.check.outputs.new == 'true'
+    if: needs.check.outputs.new == 'true' && needs.check.outputs.draft != 'true'
     uses: ./.github/workflows/e2e.yml
     with:
       tests: '23'

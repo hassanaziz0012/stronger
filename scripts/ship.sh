@@ -86,5 +86,10 @@ echo "merged into $base"
 gh api -X DELETE "repos/$repo/git/refs/heads/$branch" >/dev/null 2>&1 || echo "note: couldn't delete $branch on GitHub"
 if git fetch -q origin "+refs/heads/$base:refs/remotes/origin/$base" && git switch -q "$base" 2>/dev/null; then
     git merge -q --ff-only "origin/$base" || echo "note: local $base has commits of its own; not updated"
-    git branch -q -D "$branch"
+    # -D: a squash merge leaves the branch looking unmerged. Only while it holds nothing but what was merged.
+    if [ "$(git rev-parse "refs/heads/$branch")" = "$sha" ]; then
+        git branch -q -D "$branch"
+    else
+        echo "note: kept $branch: it has commits made after the push that was merged"
+    fi
 fi

@@ -1,5 +1,7 @@
 package app.stronger.ui.workout
 
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.filled.OpenInFull
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.scaleIn
@@ -138,9 +140,7 @@ import app.stronger.data.isPaused
 import app.stronger.data.pausedSince
 import app.stronger.data.replaceExercise
 import app.stronger.data.loadUnit
-import app.stronger.data.machineInUse
 import app.stronger.data.of
-import app.stronger.data.on
 import app.stronger.data.tracksEffort
 import app.stronger.data.updateSet
 import app.stronger.data.addPause
@@ -185,18 +185,26 @@ class LocalEditor(private val repo: Repository, private val mode: EditorMode, sa
 
     fun setEndedAt(at: Long) { _endedAt.value = at }
 
+    private val _stickies = MutableStateFlow<Map<Long, String>>(emptyMap())
+    /** Sticky notes changed while editing a past workout, by exercise. They belong to the exercise, but wait for [save], so discarding undoes them too. */
+    val stickies: StateFlow<Map<Long, String>> = _stickies.asStateFlow()
+
+    fun setSticky(exerciseId: Long, note: String) = _stickies.update { it + (exerciseId to note) }
+
     init {
         // Encoded only when Android saves the screen, so an edit survives the app being closed in the background.
         saved.setSavedStateProvider(K_DRAFT) {
             Bundle().apply {
                 _session.value?.let { putString(K_SESSION, AppJson.encodeToString(it)) }
                 putLong(K_ENDED_AT, _endedAt.value)
+                putString(K_STICKIES, AppJson.encodeToString(_stickies.value))
             }
         }
         val draft = saved.get<Bundle>(K_DRAFT)
         val edited = draft?.getString(K_SESSION)?.let { runCatching { AppJson.decodeFromString<Session>(it) }.getOrNull() }
         if (edited != null) {
             _endedAt.value = draft.getLong(K_ENDED_AT)
+            _stickies.value = draft.getString(K_STICKIES)?.let { runCatching { AppJson.decodeFromString<Map<Long, String>>(it) }.getOrNull() }.orEmpty()
             _session.value = edited
         } else viewModelScope.launch {
             _session.value = when (mode) {
@@ -224,6 +232,7 @@ class LocalEditor(private val repo: Repository, private val mode: EditorMode, sa
                     ex.copy(sets = ex.sets.map { it.copy(done = it.load != null || it.reps != null || it.seconds != null || it.distanceKm != null) })
                 })
                 repo.updateWorkout(mode.id, done, _endedAt.value.coerceAtLeast(s.startedAt))
+                for ((id, note) in _stickies.value) repo.getExercise(id)?.takeIf { it.notes != note }?.let { repo.updateExercise(it.copy(notes = note)) }
             }
             EditorMode.Live -> Unit
         }
@@ -233,6 +242,7 @@ class LocalEditor(private val repo: Repository, private val mode: EditorMode, sa
         const val K_DRAFT = "draft"
         const val K_SESSION = "session"
         const val K_ENDED_AT = "endedAt"
+        const val K_STICKIES = "stickies"
     }
 }
 
@@ -241,7 +251,9 @@ fun SessionEditorRoute(mode: EditorMode, nav: Nav) {
     val c = LocalContext.current.container
     val store: SessionStore = if (mode == EditorMode.Live) c.active else viewModel(key = mode.toString()) { LocalEditor(c.repo, mode, createSavedStateHandle()) }
     val session by store.session.collectAsStateWithLifecycle()
-    val exercises by c.repo.exerciseIndex.collectAsStateWithLifecycle(emptyMap())
+    val saved by c.repo.exerciseIndex.collectAsStateWithLifecycle(emptyMap())
+    val stickies by remember(store) { (store as? LocalEditor)?.stickies ?: MutableStateFlow(emptyMap()) }.collectAsStateWithLifecycle()
+    val exercises = remember(saved, stickies) { if (stickies.isEmpty()) saved else saved.mapValues { (id, e) -> stickies[id]?.let { e.copy(notes = it) } ?: e } }
     val settings by c.settings.settings.collectAsStateWithLifecycle(AppSettings())
     val previous by (if (mode == EditorMode.Live) c.active.previous else remember { MutableStateFlow(emptyMap<Long, List<SetEntity>>()) })
         .collectAsStateWithLifecycle()
@@ -507,7 +519,9 @@ fun SessionEditorScreen(
                                     if (session.setTimer?.setKey == st) c.active.cancelSetTimer() else c.active.startSetTimer(e, st)
                                 },
                                 onAddPause = if (live) c.active::addPause else { e, st, goal -> store.update { it.updateSet(e, st) { x -> x.addPause(goal) } } },
-                                onStickyNote = if (mode is EditorMode.Template || info == null) null else { v ->
+                                onStickyNote = if (mode is EditorMode.Template || info == null) null else if (mode is EditorMode.History) { v ->
+                                    (store as? LocalEditor)?.setSticky(info.id, v.trim())
+                                } else { v ->
                                     // Starts at once and can't be cancelled, so a note saved as the screen closes still lands.
                                     scope.launch(start = CoroutineStart.UNDISPATCHED) {
                                         withContext(NonCancellable) { c.repo.getExercise(info.id)?.let { c.repo.updateExercise(it.copy(notes = v.trim())) } }
@@ -637,7 +651,8 @@ fun SessionEditorScreen(
         ExercisePickerDialog(multi = true, title = "Add exercises", onDismiss = { picking = false }) { ids ->
             picking = false
             val target = pickSection
-            store.update { s -> s.addExercises(ids, { id -> if (live) previous.on(id, exercises[id]?.machineInUse)?.size ?: 1 else 3 }, sectionKey = target ?: s.lastSectionKey) }
+            if (live) c.active.addExercises(ids, target)
+            else store.update { s -> s.addExercises(ids, { 3 }, sectionKey = target ?: s.lastSectionKey) }
         }
     }
     naming?.let { key ->
@@ -743,7 +758,7 @@ private fun SuspectsDialog(
         onDismissRequest = onFix,
         title = { Text(if (suspects.size == 1) "Is this set right?" else "Are these sets right?") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
                     if (suspects.size == 1) "This is far beyond your best, which usually means a typo. Saved as it is, it'd become a record you can't beat."
                     else "These are far beyond your best, which usually means a typo. Saved as they are, they'd become records you can't beat."

@@ -26,6 +26,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -124,7 +127,8 @@ private fun ToastCard(toast: Toast, onDismiss: () -> Unit) {
         color = if (error) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.inverseSurface,
         contentColor = if (error) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.inverseOnSurface,
         shadowElevation = 6.dp,
-        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp).widthIn(max = 480.dp),
+        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp).widthIn(max = 480.dp)
+            .semantics { liveRegion = if (error) LiveRegionMode.Assertive else LiveRegionMode.Polite },
     ) {
         Row(Modifier.padding(horizontal = 20.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
             toast.icon?.let {

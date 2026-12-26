@@ -244,10 +244,12 @@ private fun ConnectForm() {
                 enabled = !busy && url.isNotBlank() && token.isNotBlank(),
                 onClick = {
                     busy = true
+                    // As they are now: the fields can still be typed in while these are checked.
+                    val (address, key) = url to token
                     scope.launch {
-                        error = cloud.test(url, token)
-                        if (error == null) runCatching { cloud.wouldLose(url, token) }
-                            .onSuccess { if (it == null) cloud.connect(url, token) else loss = it }
+                        error = cloud.test(address, key)
+                        if (error == null) runCatching { cloud.wouldLose(address, key) }
+                            .onSuccess { if (it == null) cloud.connect(address, key) else { url = address; token = key; loss = it } }
                             .onFailure { error = "Couldn't check what's already in the cloud: ${it.message ?: it::class.simpleName}" }
                         busy = false
                     }

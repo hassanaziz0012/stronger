@@ -68,7 +68,6 @@ class Repository(private val db: AppDatabase, val settings: SettingsStore, priva
     /** Steps by id, for labelling logged sets. */
     val progressionIndex: Flow<Map<Long, ProgressionEntity>> = progressions.map { list -> list.associateBy { it.id } }
     suspend fun progressionsFor(exerciseId: Long) = progressionDao.forExercise(exerciseId)
-    suspend fun getProgression(id: Long) = progressionDao.get(id)
 
     /** Makes [progressionId] the step you're on for [exerciseId] (null: none). */
     suspend fun setCurrentProgression(exerciseId: Long, progressionId: Long?) = progressionDao.setCurrent(exerciseId, progressionId)
@@ -92,22 +91,20 @@ class Repository(private val db: AppDatabase, val settings: SettingsStore, priva
     }
 
     /**
-     * Removes a step: one with logged sets is archived so they keep their label, one without is
-     * deleted. If it was current, the next step (else the one before) becomes current.
+     * Removes a step: one with logged sets, or that the workout in progress ([live]) is done at, is
+     * archived so they keep their label; any other is deleted. If it was current, the next step (else
+     * the one before) becomes current.
      */
-    suspend fun removeProgression(id: Long) {
+    suspend fun removeProgression(id: Long, live: Session? = null) {
         val p = progressionDao.get(id) ?: return
         val siblings = progressionDao.forExercise(p.exerciseId).active()
-        if (progressionDao.setCount(id) > 0) progressionDao.update(listOf(p.copy(isArchived = true))) else progressionDao.delete(id)
+        if (progressionDao.setCount(id) > 0 || live?.exercises.orEmpty().any { it.progressionId == id }) progressionDao.update(listOf(p.copy(isArchived = true))) else progressionDao.delete(id)
         if (exerciseDao.get(p.exerciseId)?.currentProgressionId == id) {
             val i = siblings.indexOfFirst { it.id == id }
             val replacement = siblings.getOrNull(i + 1) ?: siblings.getOrNull(i - 1)
             progressionDao.setCurrent(p.exerciseId, replacement?.id)
         }
     }
-
-    /** How many workouts of [exerciseId] were logged without a step. */
-    suspend fun unassignedWorkouts(exerciseId: Long) = progressionDao.unassignedWorkouts(exerciseId)
 
     /** Labels [exerciseId]'s sets logged without a step as [progressionId], and re-awards its records per step. */
     suspend fun assignHistory(exerciseId: Long, progressionId: Long) {
@@ -300,7 +297,7 @@ class Repository(private val db: AppDatabase, val settings: SettingsStore, priva
                 note = first.exerciseNote,
                 restSeconds = first.restSeconds,
                 supersetId = first.supersetId,
-                sets = group.sortedBy { it.setIndex }.map { it.toSessionSet() },
+                sets = group.sortedBy { it.setIndex }.map { it.toSessionSet().copy(savedId = it.id) },
                 progressionId = first.progressionId,
                 machineId = first.machineId,
             )
@@ -370,6 +367,11 @@ class Repository(private val db: AppDatabase, val settings: SettingsStore, priva
     suspend fun afterCloudChanges(a: CloudApplied) {
         // A plate weight or a number of plates may have changed: work the kg out again.
         workoutDao.refreshPlateWeights()
+        if (a.unfinished) {
+            refreshRecords(exerciseDao.all().map { it.id })
+            health.writeAgain()
+            return
+        }
         refreshRecords(a.exerciseIds)
         a.workoutsSaved.forEach { health.workoutSaved(it) }
         a.workoutsDeleted.forEach { health.workoutDeleted(it) }

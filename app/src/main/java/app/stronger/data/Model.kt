@@ -218,6 +218,8 @@ data class SessionSet(
     val plates: Double? = null,
     /** [goalKg] in plates. */
     val goalPlates: Double? = null,
+    /** The [SetEntity] this is, while a past workout is edited, so saving updates that row. */
+    val savedId: Long? = null,
 ) {
     /** What the set was done with, in its own unit: plates or kg. Only compare it within one [HistoryMap] entry. */
     val load: Double? get() = plates ?: weightKg

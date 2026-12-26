@@ -174,11 +174,9 @@ class Updater(private val app: Context, private val scope: CoroutineScope, priva
                     val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
                         setAppPackageName(app.packageName)
                         setSize(ready.file.length())
-                        // Android still asks unless Stronger itself installed the copy on the phone.
-                        setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
                     }
                     val id = installer.createSession(params)
-                    installer.openSession(id).use { session ->
+                    try { installer.openSession(id).use { session ->
                         session.openWrite("stronger.apk", 0, ready.file.length()).use { out ->
                             ready.file.inputStream().use { it.copyTo(out) }
                             session.fsync(out)
@@ -189,6 +187,9 @@ class Updater(private val app: Context, private val scope: CoroutineScope, priva
                             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE,
                         )
                         session.commit(callback.intentSender)
+                    } } catch (e: Exception) {
+                        runCatching { installer.abandonSession(id) } // else its copy of the APK stays on the phone
+                        throw e
                     }
                 }
                 notify("Stronger ${ready.version} is ready", "Confirm the install to finish updating.", null)

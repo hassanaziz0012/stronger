@@ -32,15 +32,18 @@ function niceTicks(min: number, max: number, count = 4): number[] {
 const shortNum = (v: number) => (Math.abs(v) >= 10_000 ? `${Math.round(v / 1000)}k` : Math.abs(v) >= 1000 ? `${(v / 1000).toFixed(1)}k` : String(Math.round(v * 10) / 10));
 
 /** Values over time, with an optional smoothed trend drawn over them. Hover or tap to read a point. */
-export function LineChart({ points, trend, format, label }: {
+export function LineChart({ points, trend, format, label, timeZone }: {
   points: Point[];
   trend?: Point[];
   format: (y: number) => string;
   label?: (p: Point) => string;
+  /** 'UTC' when x are plain dates rather than instants. */
+  timeZone?: string;
 }) {
   const [hover, setHover] = useState<number | null>(null);
   const [ref, W] = useWidth();
-  if (points.length === 0) return <div class="empty body-m">Nothing to chart yet.</div>;
+  // Keeps the measured wrapper, so a chart first drawn empty still learns its width.
+  if (points.length === 0) return <div ref={ref}><div class="empty body-m">Nothing to chart yet.</div></div>;
 
   const xs = points.map((p) => p.x), ys = [...points, ...(trend ?? [])].map((p) => p.y);
   let x0 = Math.min(...xs), x1 = Math.max(...xs);
@@ -55,6 +58,7 @@ export function LineChart({ points, trend, format, label }: {
 
   const span = x1 - x0;
   const xFmt: Intl.DateTimeFormatOptions = span > 400 * 86_400_000 ? { month: 'short', year: '2-digit' } : { month: 'short', day: 'numeric' };
+  if (timeZone) xFmt.timeZone = timeZone;
   const nx = W < 480 ? 3 : 4;
   const xTicks = Array.from({ length: nx }, (_, i) => x0 + (span * i) / (nx - 1));
 
@@ -132,7 +136,7 @@ export function smooth(points: Point[], halfLifeDays = 10): Point[] {
   let trend = points[0].y, last = points[0].x;
   return points.map((p) => {
     const days = Math.max(0, p.x - last) / 86_400_000;
-    const keep = Math.min(Math.exp((-days * Math.LN2) / halfLifeDays), 0.9);
+    const keep = Math.exp((-days * Math.LN2) / halfLifeDays);
     trend = trend * keep + p.y * (1 - keep);
     last = p.x;
     return { x: p.x, y: trend };
@@ -141,7 +145,7 @@ export function smooth(points: Point[], halfLifeDays = 10): Point[] {
 
 /** Change in the trend over the last [days], or null without data that far back or since. */
 export function trendChange(trend: Point[], days: number, now = Date.now()): number | null {
-  if (trend.length < 2 || trend[trend.length - 1].x < now - days * 86_400_000) return null;
+  if (trend.length < 2 || trend[trend.length - 1].x <= now - days * 86_400_000) return null;
   const start = [...trend].reverse().find((p) => p.x <= now - days * 86_400_000);
   return start ? trend[trend.length - 1].y - start.y : null;
 }

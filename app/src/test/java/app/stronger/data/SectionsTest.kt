@@ -6,6 +6,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -118,6 +119,7 @@ class SectionsTest {
         val (a, b) = s.exercises.map { it.key }
         val within = s.moveExerciseTo(a, 100, 1)
         assertEquals(listOf(2L, 1L, 3L), within.ids)
+        assertNotNull(within.exercises[0].supersetId)
         assertEquals("still together", within.exercises[0].supersetId, within.exercises[1].supersetId)
         assertTrue(s.moveExerciseTo(b, 200, 0).exercises.all { it.supersetId == null })
         val three = Session(name = "T").copy(exercises = listOf(ex(1, null, 1), ex(2, null, 1), ex(3, null, 1), ex(4)))
@@ -125,6 +127,18 @@ class SectionsTest {
         assertEquals(listOf(2L, 3L, 4L, 1L), apart.ids)
         assertNull("the one left outside the others is let go", apart.exercises[3].supersetId)
         assertEquals(apart.exercises[0].supersetId, apart.exercises[1].supersetId)
+    }
+
+    @Test fun movingByMenuNeverLeavesASupersetWithAGap() {
+        val s = Session(name = "T").copy(exercises = listOf(ex(1, null, 1), ex(2, null, 1), ex(3)))
+        val (a, _, c) = s.exercises.map { it.key }
+        val swapped = s.moveExercise(a, 1)
+        assertEquals(listOf(2L, 1L, 3L), swapped.ids)
+        assertNotNull("still next to each other", swapped.exercises[0].supersetId)
+        val apart = swapped.moveExercise(a, 1)
+        assertEquals(listOf(2L, 3L, 1L), apart.ids)
+        assertTrue(apart.exercises.all { it.supersetId == null })
+        assertEquals("over the whole superset, not into it", listOf(3L, 1L, 2L), s.moveExercise(c, -1).ids)
     }
 
     @Test fun supersetsStayWithinOneSection() {

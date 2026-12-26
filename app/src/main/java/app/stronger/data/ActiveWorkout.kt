@@ -9,6 +9,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.io.File
 import java.io.FileOutputStream
 
@@ -28,6 +29,8 @@ class ActiveWorkout(context: Context, private val repo: Repository, private val 
     override val session: StateFlow<Session?> = _session.asStateFlow()
 
     private val finishLock = Mutex()
+    /** One history load at a time, in the order asked for, so an earlier one can't replace a later one's results. */
+    private val historyLock = Mutex()
     private val _finishing = MutableStateFlow(false)
     /** True while a finished workout is being saved, so Finish can't be tapped twice. */
     val finishing: StateFlow<Boolean> = _finishing.asStateFlow()
@@ -82,6 +85,7 @@ class ActiveWorkout(context: Context, private val repo: Repository, private val 
         var steppedKeys: Set<Long> = emptySet()
         var freshKeys: Set<Long> = emptySet()
         var swappedKeys: Set<Long> = emptySet()
+        var drawnKeys: Set<Long> = emptySet()
         _session.update { current ->
             withNewExercise = null // the lambda can run more than once
             steppedKeys = emptySet()
@@ -91,11 +95,13 @@ class ActiveWorkout(context: Context, private val repo: Repository, private val 
                 steppedKeys = new.exercises.filter { ex -> before[ex.key]?.let { it.progressionId != ex.progressionId || it.machineId != ex.machineId } == true }.map { it.key }.toSet()
                 freshKeys = new.exercises.filter { before[it.key]?.exerciseId != it.exerciseId }.map { it.key }.toSet()
                 swappedKeys = freshKeys.filter { it in before }.toSet()
+                val known = old.exercises.map { it.exerciseId }.toSet()
+                drawnKeys = if (new.pool == null) emptySet() else new.exercises.filter { it.key !in before && it.exerciseId !in known }.map { it.key }.toSet()
                 if (freshKeys.isNotEmpty() || steppedKeys.isNotEmpty()) withNewExercise = new
                 withPrs(new).withoutStaleTimer()
             }
         }
-        withNewExercise?.let { refreshHistory(it, regoal = steppedKeys - swappedKeys, fresh = freshKeys, swapped = swappedKeys) }
+        withNewExercise?.let { refreshHistory(it, regoal = steppedKeys - swappedKeys, fresh = freshKeys, swapped = swappedKeys, drawn = drawnKeys) }
     }
 
     /**
@@ -149,11 +155,12 @@ class ActiveWorkout(context: Context, private val repo: Repository, private val 
     /**
      * Loads history for [s]; [regoal] holds exercises (by key) whose step or machine just changed, to
      * capture goals for afresh, and [fresh] those just added, which start on their current machine.
-     * [swapped] are the fresh ones that took another exercise's place, sets and all.
+     * [swapped] are the fresh ones that took another exercise's place, sets and all, and [drawn] those
+     * that came from the pool with its numbers, which start like the ones drawn at the beginning.
      */
-    private fun refreshHistory(s: Session, starting: Boolean = false, regoal: Set<Long> = emptySet(), fresh: Set<Long> = emptySet(), swapped: Set<Long> = emptySet()) {
-        val fromTemplate = starting && s.templateId != null
-        scope.launch {
+    private fun refreshHistory(s: Session, starting: Boolean = false, regoal: Set<Long> = emptySet(), fresh: Set<Long> = emptySet(), swapped: Set<Long> = emptySet(), drawn: Set<Long> = emptySet()) {
+        val planned = if (starting && s.templateId != null) s.exercises.map { it.key }.toSet() else drawn
+        scope.launch { historyLock.withLock {
             val ids = s.exercises.map { it.exerciseId }.distinct()
             ids.forEach { id -> repo.getExercise(id)?.let { _exercises[id] = it } }
             ids.forEach { id -> repo.progressionsFor(id).forEach { _steps[it.id] = it } }
@@ -164,7 +171,7 @@ class ActiveWorkout(context: Context, private val repo: Repository, private val 
             val templateName = s.templateId?.let { repo.template(it)?.name } ?: s.name
             val pace = millisPerSet(workouts.filter { it.startedAt < s.startedAt }, setCounts, s.templateId, templateName)
             // Discarded or replaced by another workout while loading: these results belong to the old one.
-            if (_session.value?.startedAt != s.startedAt) return@launch
+            if (_session.value?.startedAt != s.startedAt) return@withLock
             _previous.value = history.previous
             _bests.value = history.bests
             _pace.value = pace
@@ -177,11 +184,22 @@ class ActiveWorkout(context: Context, private val repo: Repository, private val 
                 val hasHistory = { id: Long -> !placed.exercises.firstOrNull { it.exerciseId == id }?.let { history.previous.of(it) }.isNullOrEmpty() }
                 val targeted = { id: Long -> _exercises[id]?.repTarget(unit) != null && hasHistory(id) }
                 placed
-                    .let { if (fromTemplate) it.clearForTargets(s.withMachines(toMachine, machine), targeted) else it }
+                    .let { if (planned.isNotEmpty()) it.clearForTargets(s.copy(exercises = s.exercises.filter { ex -> ex.key in planned }).withMachines(toMachine, machine), targeted) else it }
                     .withStartGoals(::step, tracking, hasHistory)
-                    .let { if (starting) it.withGoals(tracking) else it.withGoalsFor(regoal, tracking).withGoalsFromLastTime(swapped, tracking, history.previous::of) }
+                    .let { if (starting) it.withGoals(tracking) else it.withGoalsFor(regoal + drawn, tracking).withGoalsFromLastTime(swapped, tracking, history.previous::of) }
                     .let(::withPrs)
             }
+        } }
+    }
+
+    /** Adds exercises to this workout, each with as many sets as it had last time (one when it's new). */
+    fun addExercises(ids: List<Long>, sectionKey: Long? = null) {
+        val s = _session.value ?: return
+        scope.launch {
+            val info = ids.distinct().mapNotNull { repo.getExercise(it) }.associateBy { it.id }
+            val steps = info.mapValues { (_, e) -> e.currentProgressionId?.takeIf { step(it)?.isArchived == false } }
+            val last = repo.previousSets(ids, before = s.startedAt, steps = steps)
+            update { it.addExercises(ids, { id -> last.on(id, info[id]?.machineInUse)?.size ?: 1 }, sectionKey ?: it.lastSectionKey) }
         }
     }
 

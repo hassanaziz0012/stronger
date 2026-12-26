@@ -1,5 +1,6 @@
 package app.stronger.ui.workout
 
+import app.stronger.data.isWorking
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -30,7 +31,6 @@ import androidx.compose.ui.unit.dp
 import app.stronger.data.ProgressionEntity
 import app.stronger.data.SessionExercise
 import app.stronger.data.SetEntity
-import app.stronger.data.SetType
 import app.stronger.data.TrackingType
 import app.stronger.data.active
 import app.stronger.data.nextStep
@@ -102,7 +102,7 @@ fun StepRow(
         }
         if (!live || step == null) return@Column
         val next = nextStep(steps, step.id) ?: return@Column
-        val working = ex.sets.filter { it.type == SetType.NORMAL || it.type == SetType.FAILURE }
+        val working = ex.sets.filter { it.type.isWorking() }
         val finished = working.isNotEmpty() && working.all { it.done }
         val movedUp = currentId == next.id
         val (text, action) = when {

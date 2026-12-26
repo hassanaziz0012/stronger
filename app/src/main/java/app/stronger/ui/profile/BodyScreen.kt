@@ -171,7 +171,7 @@ fun BodyScreen(nav: Nav) {
 }
 
 /** Keeps the measurement being logged or edited over a rotation. */
-private val MeasurementSaver = Saver<MeasurementEntity?, String>(save = { m -> m?.let { AppJson.encodeToString(it) } }, restore = { AppJson.decodeFromString(it) })
+internal val MeasurementSaver = Saver<MeasurementEntity?, String>(save = { m -> m?.let { AppJson.encodeToString(it) } }, restore = { AppJson.decodeFromString(it) })
 
 /** Latest value, trend and chart for one kind; [entries] are newest first. */
 @Composable

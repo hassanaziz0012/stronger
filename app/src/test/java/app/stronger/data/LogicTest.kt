@@ -114,6 +114,20 @@ class LogicTest {
         assertEquals(33, t.copy(targetSeconds = null).loggedSeconds(33_000))
     }
 
+    @Test fun afterARestPausedSetTheHintIsWhatWasDoneStraight() {
+        val prev = listOf(SetEntity(workoutId = 1, exerciseId = 1, exerciseIndex = 0, setIndex = 0, weightKg = 60.0, reps = 12, pauseReps = listOf(1, 3)))
+        val ex = SessionExercise(key = 1, exerciseId = 1, sets = listOf(set(null, null, done = false)))
+        assertEquals(8, hintFor(ex, 0, prev)!!.reps)
+        assertEquals("still going for all twelve", 12, pauseGoal(ex, prev) { hintFor(ex, it, prev) })
+    }
+
+    @Test fun doingAWorkoutAgainStartsFromWhatWasDoneNotItsOldGoals() {
+        val saved = SetEntity(id = 7, workoutId = 1, exerciseId = 1, exerciseIndex = 0, setIndex = 0, weightKg = 60.0, reps = 12, goal = 10, goalKg = 55.0)
+        val again = Session(name = "w", exercises = listOf(SessionExercise(exerciseId = 1, sets = listOf(saved.toSessionSet().copy(savedId = 7)))).freshCopy())
+            .withGoals { TrackingType.WEIGHT_REPS }.exercises.single().sets.single()
+        assertEquals(listOf(12, 12, 60.0, null), listOf(again.reps, again.goal, again.goalKg, again.savedId))
+    }
+
     @Test fun restPauseAddsUpToTheGoalAndEditsKeepTheTotal() {
         val s = set(60.0, 8).addPause(12)
         assertEquals(12, s.reps)
@@ -167,7 +181,7 @@ class LogicTest {
         val prev = listOf(SetEntity(workoutId = 1, exerciseId = 1, exerciseIndex = 0, setIndex = 0, weightKg = 60.0, reps = 12))
         val ex = SessionExercise(key = 1, exerciseId = 1, sets = listOf(set(60.0, 8), set(60.0, 8), set(40.0, 6, type = SetType.DROP)))
         assertEquals(8, hintFor(ex, 1, prev)!!.reps)
-        val goal = pauseGoal(ex) { hintFor(ex, it, prev) }
+        val goal = pauseGoal(ex, prev) { hintFor(ex, it, prev) }
         assertEquals(12, goal)
         assertTrue(offersPause(ex.sets[1], goal))
         // Drop sets and sets already rest-paused aren't offered one.

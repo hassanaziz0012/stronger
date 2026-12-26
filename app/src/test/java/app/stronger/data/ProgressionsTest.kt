@@ -158,12 +158,18 @@ class ProgressionsDbTest {
         val c = env.repo.addProgression(hang, "C")
         hold(1_000_000, 10, a)
         env.repo.removeProgression(a)
-        assertTrue(env.repo.getProgression(a)!!.isArchived)
+        assertTrue(env.db.progressions().get(a)!!.isArchived)
         assertEquals(b, env.repo.getExercise(hang)!!.currentProgressionId)
         env.repo.setCurrentProgression(hang, c)
         env.repo.removeProgression(c)
-        assertNull("no sets: deleted", env.repo.getProgression(c))
+        assertNull("no sets: deleted", env.db.progressions().get(c))
         assertEquals("the last step removed: back to the one before", b, env.repo.getExercise(hang)!!.currentProgressionId)
+    }
+
+    @Test fun aStepTheWorkoutInProgressUsesIsArchived() = runBlocking {
+        val a = env.repo.addProgression(hang, "A")
+        env.repo.removeProgression(a, Session(name = "w", exercises = listOf(SessionExercise(exerciseId = hang, progressionId = a))))
+        assertTrue(env.db.progressions().get(a)!!.isArchived)
     }
 
     @Test fun reorderingSavesPositions() = runBlocking {
@@ -178,9 +184,7 @@ class ProgressionsDbTest {
         hold(1_000_000, 4, null)
         hold(2_000_000, 6, null)
         val two = env.repo.addProgression(hang, "Two hands")
-        assertEquals(2, env.repo.unassignedWorkouts(hang))
         env.repo.assignHistory(hang, two)
-        assertEquals(0, env.repo.unassignedWorkouts(hang))
         assertTrue(env.db.workouts().allSets().all { it.progressionId == two })
     }
 

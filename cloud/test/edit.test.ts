@@ -135,6 +135,8 @@ describe('the edit API', () => {
     await refused({ deletes: { exercises: [1] } }, 'archive it');
     await refused({ upserts: { measurements: [{ kind: 'WEIGHT', taken_at: 1, value: 80, hc_id: 'x' }] } }, 'Health Connect');
     await refused({ upserts: { templates: [{ name: 'T', exercises: '{bad' }] } }, 'JSON array');
+    await refused({ upserts: { sets: [{ id: 1, weight_kg: -5 }] } }, "can't be negative");
+    await refused({ upserts: { workouts: [{ id: 1, notes: 'x'.repeat(2_000_000) }] } }, 'too much for one edit');
     expect(one('SELECT COUNT(*) AS n FROM edit_log').n).toBe(0);
   });
 
@@ -143,6 +145,26 @@ describe('the edit API', () => {
     expect((await edit({ upserts: { measurements: [{ id: 2, value: 70 }] } })).body.error).toContain('Health Connect');
     expect((await edit({ deletes: { measurements: [2] } })).body.error).toContain('Health Connect');
     expect((await edit({ upserts: { measurements: [{ id: 1, value: 79.5 }] } })).status).toBe(200);
+  });
+
+  it('keeps both of two edits made at the same moment', async () => {
+    const batch = env.DB.batch.bind(env.DB);
+    // Slow enough that each reads before the other has stored.
+    env.DB.batch = (async (statements: D1PreparedStatement[]) => {
+      const out = await batch(statements);
+      await new Promise((r) => setTimeout(r, 5));
+      return out;
+    }) as typeof env.DB.batch;
+    const both = await Promise.all([81, 82].map((value) => edit({ upserts: { measurements: [{ kind: 'WEIGHT', taken_at: value, value }] } })));
+    expect(both.map((r) => r.status)).toEqual([200, 200]);
+    expect(rows('SELECT value FROM measurements WHERE id < 0 ORDER BY value')).toEqual([{ value: 81 }, { value: 82 }]);
+  });
+
+  it('deletes an exercise along with the only sets that use it', async () => {
+    expect((await edit({ deletes: { exercises: [1], sets: [1] } })).status).toBe(400);
+    expect((await edit({ deletes: { exercises: [1], sets: [1, 2] } }, 'edit')).status).toBe(200);
+    await sync({ upserts: { exercises: [exercise(3)], workouts: [workout(3, 5)], sets: [set(3, 3, { exercise_id: 3 })] } });
+    expect((await edit({ deletes: { exercises: [3], workouts: [3] } })).status).toBe(200);
   });
 
   it('lets an unused exercise go, and only the right tokens edit', async () => {
@@ -284,6 +306,15 @@ describe('undo', () => {
     expect(rows('SELECT id FROM machines')).toEqual([]);
   });
 
+  it("won't put a set back into a workout that's gone", async () => {
+    const gone = await edit({ deletes: { sets: [1] } });
+    const workoutGone = await edit({ deletes: { workouts: [1] } });
+    await refused(gone.body.edit_id, 'sets 1 belongs to workouts 1');
+    expect((await undo(workoutGone.body.edit_id)).status).toBe(200);
+    expect((await undo(gone.body.edit_id)).status).toBe(200);
+    expect(one('SELECT COUNT(*) AS n FROM sets').n).toBe(1);
+  });
+
   it('applies only once, even when asked twice at the same moment', async () => {
     const first = await edit({ upserts: { sets: [{ id: 1, reps: 9 }] } });
     const both = await Promise.all([undo(first.body.edit_id), undo(first.body.edit_id)]);
@@ -356,6 +387,25 @@ describe('two-way sync', () => {
     expect(one('SELECT COUNT(*) AS n FROM sets').n).toBe(0);
   });
 
+  it("takes the phone's rows over its own earlier ones, even when its clock was set back", async () => {
+    const at = (_t: number, reps: number) => ({ upserts: { workouts: [{ ...workout(1, 1000), _t }], sets: [{ ...set(1, 1), reps, _t }] } });
+    await sync(at(9_000_000, 5));
+    expect((await sync(at(4_000, 6))).body.skipped).toBe(0);
+    expect(one('SELECT reps FROM sets WHERE id = 1').reps).toBe(6);
+    // Sending everything again from an older backup leaves nothing out.
+    const res = await sync({ reset: true, verify: true, ...at(3_000, 7) });
+    expect(res.body.skipped).toBe(0);
+    expect(res.body.counts).toMatchObject({ workouts: 1, sets: 1 });
+  });
+
+  it('takes a phone change made after it pulled the cloud one, whatever the times say', async () => {
+    await edit({ upserts: { sets: [{ id: 1, reps: 6 }] } });
+    const { rev, changes } = await pull();
+    const res = await sync({ through_rev: rev, upserts: { sets: [{ ...set(1, 1), reps: 7, _t: changes.sets[0].t - 100 }] } });
+    expect(res.body.skipped).toBe(0);
+    expect(one('SELECT reps FROM sets WHERE id = 1').reps).toBe(7);
+  });
+
   it('still syncs health data one way, with no versions', async () => {
     const day = { id: 20000, date: '2024-10-04', steps: 100 };
     const full = Object.fromEntries(TABLES.health_days.map((c) => [c, null]));
@@ -414,6 +464,9 @@ describe('plates on a machine', () => {
     expect((await edit({ upserts: { sets: [{ id: 1, plates: 7 }] } })).body.error).toContain('set machine_id too');
     expect((await edit({ upserts: { sets: [{ id: 1, machine_id: 42 }] } })).body.error).toContain('machines 42');
     expect((await edit({ deletes: { machines: [1] } })).body.error).toContain('archive it');
-    expect((await edit({ deletes: { machines: [2] } })).status).toBe(200);
+    await edit({ upserts: { templates: [{ name: 'T', exercises: [{ exerciseId: 1, machineId: 2 }] }] } });
+    expect((await edit({ deletes: { machines: [2] } })).body.error).toContain('archive it');
+    expect((await edit({ deletes: { machines: [2], templates: [-1] } })).status).toBe(200);
+    expect((await edit({ upserts: { templates: [{ name: 'T', exercises: [{ exerciseId: 1, machineId: 2 }] }] } })).body.error).toContain('machines 2');
   });
 });

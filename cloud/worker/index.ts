@@ -79,23 +79,26 @@ interface SyncRequest {
   reset?: boolean;
   /**
    * Rows by table. On editable tables a row may carry `_t`, when the phone last changed it (epoch
-   * ms); it's stored only if no newer change (from /api/edit, say) is already here.
+   * ms); it's stored only if no newer change from /api/edit is waiting for the phone.
    */
   upserts?: Record<string, Row[]>;
   deletes?: Record<string, DeleteItem[]>;
   meta?: Record<string, string>;
   /** Return row counts so the phone can tell whether this copy matches its own. */
   verify?: boolean;
-  /** The last rev the phone pulled from /api/changes. A reset is refused while newer cloud changes wait. */
+  /** The last rev the phone pulled from /api/changes: later cloud changes may win over its rows, and a reset is refused while any wait. */
   through_rev?: number;
 }
 
 /**
- * Keeps a phone row only if it is at least as new as the version stored for that id. A row with
- * no `_t` (an app from before two-way sync) counts as made now. ?2 is now.
+ * Keeps a phone row unless a newer cloud change, one the phone hasn't pulled, is stored for that id.
+ * Changes from the phone itself always give way, whatever their times: its clock may have been set
+ * back, or its database restored from an older backup. A row with no `_t` (an app from before
+ * two-way sync) counts as made now. ?2 is now, ?3 the last rev the phone pulled.
  */
 const newerThanStored = (table: string) =>
-  `COALESCE(json_extract(value, '$._t'), ?2) >= COALESCE((SELECT updated_at FROM row_versions WHERE tbl = '${table}' AND row_id = json_extract(value, '$.id')), 0)`;
+  `NOT EXISTS (SELECT 1 FROM row_versions v WHERE v.tbl = '${table}' AND v.row_id = json_extract(value, '$.id')
+     AND v.origin = 'cloud' AND v.rev > ?3 AND v.updated_at > COALESCE(json_extract(value, '$._t'), ?2))`;
 
 /** Records the phone's change in row_versions, for the same rows [newerThanStored] lets through. */
 const phoneVersionSql = (table: string, deleted: 0 | 1) =>
@@ -113,10 +116,10 @@ async function sync(env: Env, body: SyncRequest): Promise<Response> {
   /** Indexes in [statements] of the counts of phone changes that lost to a newer stored change. */
   const staleAt: number[] = [];
   let rows = 0;
+  const through = Number.isInteger(body.through_rev) ? (body.through_rev as number) : 0;
 
   if (body.reset) {
     // A reset would wipe cloud changes the phone hasn't pulled; make it pull first.
-    const through = Number.isInteger(body.through_rev) ? (body.through_rev as number) : 0;
     const waiting = await db
       .prepare(`SELECT COUNT(*) AS n FROM row_versions WHERE origin = 'cloud' AND rev > ?1`)
       .bind(through)
@@ -138,11 +141,11 @@ async function sync(env: Env, body: SyncRequest): Promise<Response> {
       const arg = JSON.stringify(part);
       if (isEditable(table)) {
         staleAt.push(statements.length);
-        statements.push(db.prepare(staleCountSql(table)).bind(arg, now));
+        statements.push(db.prepare(staleCountSql(table)).bind(arg, now, through));
         statements.push(
-          db.prepare(`DELETE FROM ${table} WHERE id IN (SELECT json_extract(value, '$.id') FROM json_each(?1) WHERE ${newerThanStored(table)})`).bind(arg, now),
+          db.prepare(`DELETE FROM ${table} WHERE id IN (SELECT json_extract(value, '$.id') FROM json_each(?1) WHERE ${newerThanStored(table)})`).bind(arg, now, through),
         );
-        statements.push(db.prepare(phoneVersionSql(table, 1)).bind(arg, now));
+        statements.push(db.prepare(phoneVersionSql(table, 1)).bind(arg, now, through));
       } else {
         statements.push(db.prepare(`DELETE FROM ${table} WHERE id IN (SELECT json_extract(value, '$.id') FROM json_each(?1))`).bind(arg));
       }
@@ -162,10 +165,10 @@ async function sync(env: Env, body: SyncRequest): Promise<Response> {
       const sql = upsertSql(table, cols, newerThanStored(table));
       for (const part of chunksBySize(list)) {
         staleAt.push(statements.length);
-        statements.push(db.prepare(staleCountSql(table)).bind(part, now));
+        statements.push(db.prepare(staleCountSql(table)).bind(part, now, through));
         // The row first: the version write below changes what newerThanStored sees.
-        statements.push(db.prepare(sql).bind(part, now));
-        statements.push(db.prepare(phoneVersionSql(table, 0)).bind(part, now));
+        statements.push(db.prepare(sql).bind(part, now, through));
+        statements.push(db.prepare(phoneVersionSql(table, 0)).bind(part, now, through));
       }
     } else {
       const sql = upsertSql(table, cols);
@@ -276,12 +279,13 @@ async function read(env: Env, path: string, params: URLSearchParams): Promise<Re
 
   if ((m = path.match(/^\/api\/exercises\/(-?\d+)$/))) {
     const id = Number(m[1]);
-    const [exercise, sets] = await db.batch([
+    const [exercise, sets, progressions] = await db.batch([
       db.prepare('SELECT * FROM exercises WHERE id = ?1').bind(id),
       db.prepare(`${SET_WITH_WORKOUT} WHERE s.exercise_id = ?1 ORDER BY w.started_at DESC, w.id DESC, s.exercise_index, s.set_index`).bind(id),
+      db.prepare('SELECT * FROM progressions WHERE exercise_id = ?1 ORDER BY position, id').bind(id),
     ]);
     if (!exercise.results.length) return json({ error: 'not found' }, 404);
-    return json({ exercise: exercise.results[0], sets: sets.results });
+    return json({ exercise: exercise.results[0], sets: sets.results, progressions: progressions.results });
   }
 
   if (path === '/api/measurements') {

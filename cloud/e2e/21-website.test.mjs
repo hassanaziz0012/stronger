@@ -76,6 +76,11 @@ test('21. the website shows my training', { timeout: 300_000 }, async (t) => {
     await page.getByText("That is the phone's write token").waitFor({ timeout: T });
     assert.equal(await page.evaluate(() => localStorage.getItem('token')), null);
 
+    await input.fill(TOKENS.edit);
+    await page.getByRole('button', { name: 'Sign in' }).click();
+    await page.getByText('That token can change your data').waitFor({ timeout: T });
+    assert.equal(await page.evaluate(() => localStorage.getItem('token')), null);
+
     await input.fill(TOKENS.read);
     await page.getByRole('button', { name: 'Sign in' }).click();
     await main.locator('.top-bar .title', { hasText: /^Overview$/ }).waitFor({ timeout: T });
@@ -162,6 +167,7 @@ test('21. the website shows my training', { timeout: 300_000 }, async (t) => {
     assert.match(await statText('Est. 1RM'), /116\.7 kg/);
     assert.match(await statText('Heaviest'), /100 kg/);
     assert.match(await statText('Best set volume'), /500 kg/);
+    assert.match(await statText('Best workout volume'), /1k kg|1,000 kg/);
     await main.getByText('Rep records').waitFor({ timeout: T });
     assert.ok((await main.locator('.card a.row', { hasText: 'Heavy Bench Day' }).count()) >= 1, 'the heavy day is in the exercise history');
     noProblems('on exercises');
@@ -176,7 +182,7 @@ test('21. the website shows my training', { timeout: 300_000 }, async (t) => {
     await goTab('Health', 'Health');
     const steps = main.locator('.stat', { has: page.locator('.label-m', { hasText: /^Steps per day$/ }) });
     await steps.waitFor({ timeout: T });
-    assert.match(await steps.innerText(), /10,000/);
+    assert.match(await steps.innerText(), /9,000/); // today's steps are still growing, so not counted
     await main.getByText('Evening Jog').waitFor({ timeout: T });
 
     await goTab('Templates', 'Templates');

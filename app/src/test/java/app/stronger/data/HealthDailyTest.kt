@@ -50,6 +50,27 @@ class HealthDailyTest {
         assertEquals(61L, days[1].restingHeartRate)
     }
 
+    @Test fun aRunTwoAppsRecordedCountsOnce() {
+        val watch = session(at(1, 18), at(1, 18, 40))
+        val phone = session(at(1, 18, 1), at(1, 18, 50)).copy(hcId = "p", source = "com.phone")
+        val later = session(at(1, 20), at(1, 20, 15)).copy(source = "com.phone")
+        assertEquals(listOf(watch, later), HealthSync.onePerTime(listOf(phone, later, watch), setOf("com.watch")))
+        assertEquals("no preference: the longest", listOf(phone, later), HealthSync.onePerTime(listOf(phone, later, watch), emptySet()))
+    }
+
+    @Test fun historyHealthConnectNoLongerHasIsKept() {
+        fun day(id: Long, steps: Long? = null, sleep: Int? = null) = HealthDayEntity(id = id, date = "d$id", steps = steps, sleepMinutes = sleep)
+        val all = HealthSync.Companion.Readable(true, true, true, true, true, true, true, true, true)
+        val old = listOf(day(1, 100, 400), day(2, 200, 420), day(9, 900, 450), day(10, 50))
+        // Day 1 is gone from Health Connect, 2 has steps only, 9 and 10 are recent: what it says there goes.
+        val kept = HealthSync.keepStored(listOf(day(2, 250), day(10, 60)), old, all, recent = 9)
+        assertEquals(listOf(day(1, 100, 400), day(2, 250, 420), day(10, 60)), kept)
+
+        val stored = listOf(session(100, 200), session(300, 400), session(900, 950))
+        val again = session(310, 390).copy(hcId = "new id")
+        assertEquals("the same run under a new id isn't kept twice", listOf(again, stored[0]), HealthSync.keepOlder(listOf(again), stored, recent = 800))
+    }
+
     @Test fun healthRowsUseTheCloudColumnNames() {
         val row = HealthDayEntity(id = 20_000, date = "2024-10-04", steps = 1234).cloudRow()
         assertEquals(

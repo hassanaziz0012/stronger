@@ -126,16 +126,37 @@ class HealthSync(
         scope.launch { runCatching { block() } }
     }
 
+    private val writeLock = Mutex()
+
+    /**
+     * Writes a change to Health Connect in the background. [K_UNWRITTEN] is set until it's in, so one
+     * that fails, or is cut off by the app being killed, is made up for by [writeAll] on the next open.
+     */
+    private fun write(block: suspend () -> Unit) = background {
+        writeLock.withLock {
+            val behind = dailyPrefs.getBoolean(K_UNWRITTEN, false)
+            dailyPrefs.edit().putBoolean(K_UNWRITTEN, true).apply()
+            block()
+            if (!behind) dailyPrefs.edit().remove(K_UNWRITTEN).apply()
+        }
+    }
+
+    /** Brings Health Connect in line with everything here, for when what changed isn't known. */
+    fun writeAgain() {
+        dailyPrefs.edit().putBoolean(K_UNWRITTEN, true).apply()
+        background { writeAll() }
+    }
+
     // ---- Workouts out ----
 
-    fun workoutSaved(id: Long) = background {
-        if (!canWrite(ExerciseSessionRecord::class)) return@background
-        val w = db.workouts().get(id) ?: return@background
+    fun workoutSaved(id: Long) = write {
+        if (!canWrite(ExerciseSessionRecord::class)) return@write
+        val w = db.workouts().get(id) ?: return@write
         client.insertRecords(listOf(sessionRecord(w)))
     }
 
-    fun workoutDeleted(id: Long) = background {
-        if (!canWrite(ExerciseSessionRecord::class)) return@background
+    fun workoutDeleted(id: Long) = write {
+        if (!canWrite(ExerciseSessionRecord::class)) return@write
         client.deleteRecords(ExerciseSessionRecord::class, emptyList(), listOf(workoutKey(id)))
     }
 
@@ -161,17 +182,17 @@ class HealthSync(
 
     // ---- Measurements out ----
 
-    fun measurementSaved(m: MeasurementEntity) = background {
-        if (m.hcId != null) return@background // Came from Health Connect; the source app owns it.
-        val record = measurementRecord(m) ?: return@background
-        if (!canWrite(record::class)) return@background
+    fun measurementSaved(m: MeasurementEntity) = write {
+        if (m.hcId != null) return@write // Came from Health Connect; the source app owns it.
+        val record = measurementRecord(m) ?: return@write
+        if (!canWrite(record::class)) return@write
         client.insertRecords(listOf(record))
     }
 
-    fun measurementDeleted(m: MeasurementEntity) = background {
-        if (m.hcId != null) return@background
-        val type = recordType(m.kind) ?: return@background
-        if (!canWrite(type)) return@background
+    fun measurementDeleted(m: MeasurementEntity) = write {
+        if (m.hcId != null) return@write
+        val type = recordType(m.kind) ?: return@write
+        if (!canWrite(type)) return@write
         client.deleteRecords(type, emptyList(), listOf(measurementKey(m.id)))
     }
 
@@ -207,7 +228,12 @@ class HealthSync(
         val now = System.currentTimeMillis()
         if (now - lastImport < 5 * 60_000) return
         lastImport = now
-        background { refreshGranted(); importBody(); collectDaily() }
+        background {
+            refreshGranted()
+            if (dailyPrefs.getBoolean(K_UNWRITTEN, false)) runCatching { writeAll() }
+            importBody()
+            collectDaily()
+        }
     }
 
     /**
@@ -215,6 +241,14 @@ class HealthSync(
      * deleted here, then pulls in body measurements from other apps.
      */
     suspend fun syncAll(): SyncResult {
+        val written = writeAll()
+        val imported = importBody()
+        runCatching { collectDaily(full = true) }
+        return SyncResult(written, imported)
+    }
+
+    /** The writing half of [syncAll]. Returns the workouts written. */
+    private suspend fun writeAll(): Int = writeLock.withLock {
         var written = 0
         if (canWrite(ExerciseSessionRecord::class)) {
             val workouts = db.workouts().all()
@@ -228,9 +262,8 @@ class HealthSync(
             records.chunked(500).forEach { client.insertRecords(it) }
             removeOrphans(type, mine.map { measurementKey(it.id) }.toSet())
         }
-        val imported = importBody()
-        runCatching { collectDaily(full = true) }
-        return SyncResult(written, imported)
+        dailyPrefs.edit().remove(K_UNWRITTEN).apply()
+        written
     }
 
     /** Reads the last [BACKFILL_DAYS] again, say for a new preferred source. Carries on if the screen that asked is closed. */
@@ -366,19 +399,15 @@ class HealthSync(
         ) else emptyList()
         val sessions = if (readSessions) readAll(ExerciseSessionRecord::class, TimeRangeFilter.between(fromInstant, toInstant))
             .filter { it.metadata.dataOrigin.packageName != own }
-            .map {
-                HealthSessionEntity(
-                    hcId = it.metadata.id, title = it.title ?: typeLabel(it.exerciseType), exerciseType = it.exerciseType,
-                    typeLabel = typeLabel(it.exerciseType), startedAt = it.startTime.toEpochMilli(), endedAt = it.endTime.toEpochMilli(),
-                    source = it.metadata.dataOrigin.packageName,
-                )
-            } else emptyList()
+            .map(::toSession) else emptyList()
 
-        val computed = dailySummaries(first, today, z, steps, heart, nights, sessions, Extras(hr, spo2, hrv, kcal, distance, stepSources))
+        val computed = dailySummaries(first, today, z, steps, heart, nights, onePerTime(sessions, pref.map { it.packageName }.toSet()), Extras(hr, spo2, hrv, kcal, distance, stepSources))
         // A metric we can't read (permission revoked) comes back empty; keep what's stored for it instead of erasing it.
         val kept = Readable(readSteps, readHeart, readSleep, readSessions, readHr, readSpo2, readHrv, readKcal, readDistance)
-        val days = if (kept.all) computed else keepUnreadable(computed, db.health().days(first.toEpochDay(), today.toEpochDay()), kept)
-        val storedSessions = if (readSessions) sessions else db.health().sessionsFrom(fromInstant.toEpochMilli())
+        val recent = today.minusDays(RECENT_DAYS)
+        val days = keepStored(computed, db.health().days(first.toEpochDay(), today.toEpochDay()), kept, recent.toEpochDay())
+        val oldSessions = db.health().sessionsFrom(fromInstant.toEpochMilli())
+        val storedSessions = if (readSessions) keepOlder(sessions, oldSessions, recent.atStartOfDay(z).toInstant().toEpochMilli()) else oldSessions
         val changed = db.health().replaceFrom(first.toEpochDay(), today.toEpochDay(), days, fromInstant.toEpochMilli(), storedSessions)
         if (full) dailyPrefs.edit().putBoolean(K_BACKFILLED, true).apply()
         val measured = if (readHr) {
@@ -468,8 +497,15 @@ class HealthSync(
         val out = linkedSetOf<String>()
         suspend fun <T : Record> origins(type: KClass<T>) {
             if (!canRead(type)) return
-            runCatching { client.readRecords(ReadRecordsRequest(type, range, pageSize = 1000)).records }.getOrDefault(emptyList())
-                .forEach { out += it.metadata.dataOrigin.packageName }
+            // Newest first and every page: a phone writes thousands of these, and a new band only a few.
+            runCatching {
+                var page: String? = null
+                do {
+                    val response = client.readRecords(ReadRecordsRequest(type, range, ascendingOrder = false, pageSize = 5000, pageToken = page))
+                    response.records.forEach { out += it.metadata.dataOrigin.packageName }
+                    page = response.pageToken
+                } while (page != null)
+            }
         }
         origins(StepsRecord::class)
         origins(SleepSessionRecord::class)
@@ -484,9 +520,10 @@ class HealthSync(
         refreshGranted()
         val weekAgo = now.minusSeconds(7 * 86_400L)
         val cardio = if (canRead(ExerciseSessionRecord::class)) runCatching {
-            readAll(ExerciseSessionRecord::class, TimeRangeFilter.between(weekAgo, now))
-                .filter { it.metadata.dataOrigin.packageName != own && it.exerciseType !in nonCardio }
-                .map { ExternalSession(it.title ?: typeLabel(it.exerciseType), it.startTime.toEpochMilli(), ((it.endTime.epochSecond - it.startTime.epochSecond) / 60).toInt()) }
+            val sessions = readAll(ExerciseSessionRecord::class, TimeRangeFilter.between(weekAgo, now))
+                .filter { it.metadata.dataOrigin.packageName != own && it.exerciseType !in nonCardio }.map(::toSession)
+            onePerTime(sessions, preferredOrigins().map { it.packageName }.toSet())
+                .map { ExternalSession(it.title, it.startedAt, ((it.endedAt - it.startedAt) / 60_000).toInt()) }
                 .sortedByDescending { it.startedAt }
         }.getOrDefault(emptyList()) else emptyList()
 
@@ -500,6 +537,9 @@ class HealthSync(
         /** v2 re-read history once for heart rate, SpO2, HRV, calories, distance and sleep stages; v3 for each stage's times. */
         private const val K_TOKEN_TYPES = "hc_token_types"
         private const val K_BACKFILLED = "backfilled_v3"
+
+        /** Set while a change hasn't reached Health Connect. */
+        private const val K_UNWRITTEN = "unwritten"
 
         /** Set once every past workout has been checked for heart rate. */
         private const val K_WORKOUT_HR = "workout_hr_v2"
@@ -536,6 +576,12 @@ class HealthSync(
             else -> null
         }
 
+        private fun toSession(r: ExerciseSessionRecord) = HealthSessionEntity(
+            hcId = r.metadata.id, title = r.title ?: typeLabel(r.exerciseType), exerciseType = r.exerciseType,
+            typeLabel = typeLabel(r.exerciseType), startedAt = r.startTime.toEpochMilli(), endedAt = r.endTime.toEpochMilli(),
+            source = r.metadata.dataOrigin.packageName,
+        )
+
         private fun toNight(r: SleepSessionRecord): Night {
             fun minutes(stages: Set<Int>) = (r.stages.filter { it.stage in stages }.sumOf { it.endTime.epochSecond - it.startTime.epochSecond } / 60).toInt()
             val awake = r.stages.filter { it.stage in awakeStages }.sumOf { it.endTime.epochSecond - it.startTime.epochSecond }
@@ -562,11 +608,33 @@ class HealthSync(
                 day.filter { it.origin in preferred }.ifEmpty { day }
             }.withoutOverlaps(preferred)
 
-        private fun List<Night>.withoutOverlaps(preferred: Set<String>): List<Night> {
-            val kept = mutableListOf<Night>()
-            sortedWith(compareByDescending<Night> { it.asleepMinutes > 0 }.thenByDescending { it.origin in preferred }.thenByDescending { it.end - it.start })
-                .forEach { n -> if (kept.none { n.start < it.end && it.start < n.end }) kept += n }
-            return kept.sortedBy { it.start }
+        private fun List<Night>.withoutOverlaps(preferred: Set<String>): List<Night> = firstOfOverlaps(
+            compareByDescending<Night> { it.asleepMinutes > 0 }.thenByDescending { it.origin in preferred }.thenByDescending { it.end - it.start },
+            { it.start }, { it.end },
+        )
+
+        /** Of recordings that overlap in time only the first in [order], by start time. */
+        private fun <T> List<T>.firstOfOverlaps(order: Comparator<T>, start: (T) -> Long, end: (T) -> Long): List<T> {
+            val kept = mutableListOf<T>()
+            sortedWith(order).forEach { n -> if (kept.none { start(n) < end(it) && start(it) < end(n) }) kept += n }
+            return kept.sortedBy(start)
+        }
+
+        /** Two apps that recorded the same run count it once: a [preferred] app's, else the longest. */
+        internal fun onePerTime(sessions: List<HealthSessionEntity>, preferred: Set<String>): List<HealthSessionEntity> = sessions.firstOfOverlaps(
+            compareByDescending<HealthSessionEntity> { it.source in preferred }.thenByDescending { it.endedAt - it.startedAt }, { it.startedAt }, { it.endedAt },
+        )
+
+        /**
+         * [fresh] sessions, and the [stored] ones Health Connect no longer has from before [recent]: it
+         * may hold less history than we do (a new phone, an app that keeps a month), which doesn't mean
+         * they were deleted. One the same app recorded again under a new id isn't kept twice.
+         */
+        internal fun keepOlder(fresh: List<HealthSessionEntity>, stored: List<HealthSessionEntity>, recent: Long): List<HealthSessionEntity> {
+            val ids = fresh.map { it.hcId }.toSet()
+            return fresh + stored.filter { o ->
+                o.startedAt < recent && o.hcId !in ids && fresh.none { it.source == o.source && it.startedAt < o.endedAt && o.startedAt < it.endedAt }
+            }
         }
 
         /** A sleep session: when it started and ended, and the minutes actually asleep. */
@@ -577,20 +645,31 @@ class HealthSync(
         )
 
         /** Which daily metrics can be read right now. */
-        private data class Readable(
+        internal data class Readable(
             val steps: Boolean, val heart: Boolean, val sleep: Boolean, val sessions: Boolean, val hr: Boolean,
             val spo2: Boolean, val hrv: Boolean, val kcal: Boolean, val distance: Boolean,
         ) {
-            val all get() = steps && heart && sleep && sessions && hr && spo2 && hrv && kcal && distance
+            /** These, less the ones [day] has no value for. */
+            fun onlyWhereIn(day: HealthDayEntity) = Readable(
+                steps && day.steps != null, heart && day.restingHeartRate != null, sleep && day.sleepMinutes != null,
+                sessions && day.exerciseMinutes != null, hr && day.heartRateAvg != null, spo2 && day.spo2 != null,
+                hrv && day.hrvMs != null, kcal && day.activeKcal != null, distance && day.distanceM != null,
+            )
         }
 
-        /** [fresh] rows, with the stored values of every metric that [r] says couldn't be read. */
-        private fun keepUnreadable(fresh: List<HealthDayEntity>, old: List<HealthDayEntity>, r: Readable): List<HealthDayEntity> {
+        /**
+         * [fresh] rows, with the stored values of every metric that [readable] says couldn't be read. On
+         * days before [recent] a stored value also stays when Health Connect has none: it may hold less
+         * history than we do (see [keepOlder]).
+         */
+        internal fun keepStored(fresh: List<HealthDayEntity>, old: List<HealthDayEntity>, readable: Readable, recent: Long): List<HealthDayEntity> {
             val newById = fresh.associateBy { it.id }
+            val oldById = old.associateBy { it.id }
             return (newById.keys + old.map { it.id }).sorted().mapNotNull { id ->
-                val o = old.firstOrNull { it.id == id }
+                val o = oldById[id]
                 val n = newById[id] ?: HealthDayEntity(id = id, date = o!!.date)
                 if (o == null) return@mapNotNull n
+                val r = if (id >= recent) readable else readable.onlyWhereIn(n)
                 val row = n.copy(
                     steps = if (r.steps) n.steps else o.steps,
                     restingHeartRate = if (r.heart) n.restingHeartRate else o.restingHeartRate,
@@ -693,7 +772,7 @@ class HealthSync(
             Equipment.REPS_ONLY, Equipment.DURATION, Equipment.WEIGHTED_BODYWEIGHT, Equipment.ASSISTED_BODYWEIGHT,
         )
 
-        /** Strength by default; calisthenics when it's all bodyweight; a cardio type for a lone cardio exercise. */
+        /** Strength by default; calisthenics when it's all bodyweight; a cardio type for a lone cardio exercise, and "other" for several. */
         internal fun exerciseType(exercises: List<Pair<String, Equipment>>): Int {
             val (name, equipment) = exercises.singleOrNull() ?: ("" to null)
             if (equipment == Equipment.CARDIO) {
@@ -712,6 +791,7 @@ class HealthSync(
                     else -> ExerciseSessionRecord.EXERCISE_TYPE_OTHER_WORKOUT
                 }
             }
+            if (exercises.isNotEmpty() && exercises.all { it.second == Equipment.CARDIO }) return ExerciseSessionRecord.EXERCISE_TYPE_OTHER_WORKOUT
             return if (exercises.isNotEmpty() && exercises.all { it.second in bodyweight }) ExerciseSessionRecord.EXERCISE_TYPE_CALISTHENICS
             else ExerciseSessionRecord.EXERCISE_TYPE_STRENGTH_TRAINING
         }

@@ -1,5 +1,7 @@
 package app.stronger.ui.workout
 
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import app.stronger.data.sectionsOf
 import app.stronger.data.DEFAULT_POOL_DRAW
 import androidx.compose.material.icons.filled.Shuffle
@@ -410,6 +412,7 @@ private fun WeekCard(workouts: List<WorkoutEntity>, goal: Int) {
                         val isToday = d == today
                         Box(
                             Modifier.size(26.dp)
+                                .clearAndSetSemantics { contentDescription = d.dayOfWeek.getDisplayName(TextStyle.FULL, Locale.getDefault()) + if (did) ", trained" else "" }
                                 .clip(if (did) MaterialShapes.Cookie6Sided.toShape() else RoundedCornerShape(50))
                                 .background(
                                     when {

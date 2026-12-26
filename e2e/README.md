@@ -1,8 +1,7 @@
 # End-to-end tests
 
 The phone tests live in `e2e/flows/`, one Maestro flow per test (`NN-name.yaml`), plus an optional
-`NN-name.sh` when a test needs the host (a server, an app kill, an install). The plan behind them
-is [`E2E_tests.md`](../E2E_tests.md).
+`NN-name.sh` when a test needs the host (a server, an app kill, an install).
 
 ## Run one test
 

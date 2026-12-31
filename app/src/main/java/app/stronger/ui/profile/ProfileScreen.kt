@@ -131,10 +131,14 @@ fun ProfileScreen(nav: Nav) {
                 }
             }
             item {
-                BodyWeightCard(
-                    measurements, unit, onOpen = { nav.body() },
-                    onLog = { logging = MeasurementEntity(kind = MeasureKind.WEIGHT, takenAt = System.currentTimeMillis(), value = 0.0) },
-                )
+                // One item for both: without health data there is no BandCard, and an item of its own would leave a double gap.
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    BandCard(settings.healthConnect, nav::health)
+                    BodyWeightCard(
+                        measurements, unit, onOpen = { nav.body() },
+                        onLog = { logging = MeasurementEntity(kind = MeasureKind.WEIGHT, takenAt = System.currentTimeMillis(), value = 0.0) },
+                    )
+                }
             }
             item {
                 // strongerCardio only looks at the last 7 days; read a day's slack more than that.
@@ -145,7 +149,6 @@ fun ProfileScreen(nav: Nav) {
                 }
                 ActivityCard(settings.healthConnect, local, onConnect = connect)
             }
-            item { BandCard(settings.healthConnect, nav::health) }
             item {
                 Surface(shape = RoundedCornerShape(28.dp), color = MaterialTheme.colorScheme.surfaceContainerLow) {
                     Column(Modifier.padding(20.dp)) {

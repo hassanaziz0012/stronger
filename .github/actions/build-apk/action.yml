@@ -57,8 +57,18 @@ runs:
       run: |
         mkdir -p ~/.gradle/init.d && cp gradle/maven-mirror.init.gradle ~/.gradle/init.d/
         rm -rf app/build/outputs app/build/reports
-        ./gradlew "assemble${VARIANT^}" -x "lintVital${VARIANT^}" -PslimIcons --no-daemon --configuration-cache \
-          -Dorg.gradle.workers.max=4 "-Dorg.gradle.jvmargs=-Xms6g -Xmx10g -XX:+UseParallelGC -XX:TieredStopAtLevel=1 -XX:ReservedCodeCacheSize=512m"
+        build() {
+          ./gradlew "assemble${VARIANT^}" -x "lintVital${VARIANT^}" -PslimIcons --no-daemon --configuration-cache \
+            -Dorg.gradle.workers.max=4 "-Dorg.gradle.jvmargs=-Xms6g -Xmx10g -XX:+UseParallelGC -XX:TieredStopAtLevel=1 -XX:ReservedCodeCacheSize=512m" \
+            2>&1 | tee "$RUNNER_TEMP/build.log"
+        }
+        # The configuration cache takes for granted that every dependency is on disk, but the dependencies are a
+        # cache of their own, sometimes another job's, and can lack one. Without it Gradle downloads what's missing.
+        build || {
+          grep -q '/\.gradle/caches/.*(No such file or directory)' "$RUNNER_TEMP/build.log" || exit 1
+          rm -rf .gradle/configuration-cache
+          build
+        }
     - name: Hand over the APK
       uses: actions/upload-artifact@v4
       with:
